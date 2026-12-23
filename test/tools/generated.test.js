@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { grant, tempDir } = require('../helpers')
+const { grant, packages, tempDir } = require('../helpers')
 const { composeFile, caddyfile, initSql } = require('../../src/engine/compose')
 const { hostnames, publicUrls, workerSettings } = require('../../src/engine/services')
 const { workerConfig } = require('../../src/engine/cloudflare')
@@ -74,4 +74,19 @@ for (const database of ['hyperdrive', 'd1']) test('Wrangler accepts the generate
   fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
   const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
   assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
+})
+
+test('Wrangler accepts the private Core service binding without a database', async () => {
+  const dir = tempDir()
+  const store = new Store(path.join(dir, 'state'))
+  const id = 'core-safety'
+  const items = await packages(dir, [id])
+  const pack = await unpackPackage({ store }, id, items[id])
+  const config = workerConfig({ id, accountId: '0'.repeat(32), variant: pack.manifest.variants.d1,
+    dir: pack.dir, database: 'd1', vars: { CORE_SAFETY_MODE: 'shadow', CORE_SAFETY_FAIL_MODE: 'closed' } })
+  const file = path.join(dir, 'safety.json')
+  fs.writeFileSync(file, JSON.stringify(config))
+  const { stdout } = await createRunner()('wrangler', ['deploy', '--dry-run', '--config', file], { cwd: dir })
+  assert.match(stdout, /env\.CORE_SERVICE/)
+  assert.doesNotMatch(stdout, /env\.(DB|HYPERDRIVE)/)
 })

@@ -9,9 +9,9 @@ const ids = services.map(({ id }) => id)
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-stack-'))
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
 
-async function packages(dir) {
+async function packages(dir, apps = ids) {
   const list = {}
-  for (const id of ids) {
+  for (const id of apps) {
     const source = path.join(dir, 'source', id)
     const variants = {}
     for (const database of ['hyperdrive', 'd1']) {

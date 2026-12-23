@@ -56,6 +56,26 @@ Choose **Install** and keep the window open. At the end you see the address of e
 
 Command Center is installed too, but you cannot sign in to it until Blasto connects an identity service.
 
+## Optional core-safety front door
+
+For a new installation, use a release that includes [core-safety](https://github.com/blastoinc/core-safety) and a version of Core that verifies signed requests. Set the environment variable `BLASTO_CORE_SAFETY=1` before launching the app or command line. For example, in a POSIX shell run
+
+```sh
+BLASTO_CORE_SAFETY=1 blasto-stack
+```
+
+Check the mode on the review screen before choosing Install. Without this option, new installs keep direct Core access. A retry remembers the original choice. If the release lacks the proxy, installation stops before creating databases.
+
+The defaults are `CORE_SAFETY_MODE=shadow` and `CORE_SAFETY_FAIL_MODE=closed`. Shadow records what would be blocked while mandatory protections remain active. If screening is unavailable, content requests fail closed. To apply all policy decisions from the start, also set `CORE_SAFETY_MODE=enforce`. The installer only supports closed failure handling. It generates the signing key and configures `BLASTO_CORE_SAFETY_PUBLIC_KEY` on Core automatically.
+
+### Cloudflare
+
+Choose Cloudflare and your domain as usual. Review Worker and AI usage charges under your Cloudflare plan before installing. The core-safety Worker gets the public Core address and calls the private Core Worker through a service binding. Keep using the displayed address for apps and Blasto Node.
+
+### On-premise with Docker
+
+Choose this computer or your team domain. On localhost, core-safety listens at `http://localhost:8765`. For a domain, Caddy forwards the Core hostname to core-safety on port 8765. Core listens only at `127.0.0.1:8766` inside Docker. Leave that port unpublished. Use the displayed Core address for every client.
+
 ## If something stops
 
 Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev. Passwords and keys the installer knows are removed from the log.

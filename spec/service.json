@@ -14,6 +14,17 @@
     "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
   },
   "installs": ["admin", "core", "bots", "pulse", "vibe", "command-center"],
+  "coreSafety": {
+    "repository": "https://github.com/blastoinc/core-safety",
+    "enabledByDefault": false,
+    "enable": "BLASTO_CORE_SAFETY=1",
+    "optionalArtifact": "core-safety",
+    "defaults": { "CORE_SAFETY_MODE": "shadow", "CORE_SAFETY_FAIL_MODE": "closed" },
+    "core": { "publicKey": "BLASTO_CORE_SAFETY_PUBLIC_KEY", "BLASTO_CORE_SAFETY_REQUIRED": "true" },
+    "cloudflare": { "publicWorker": "blasto-core-safety", "CORE_SERVICE": "blasto-core", "publicCoreRoute": false },
+    "on-premise": { "proxyPort": 8765, "UPSTREAM_CORE_URL": "http://127.0.0.1:8766", "publishCorePort": false }
+  },
+
   "account": {
     "server": "https://admin.blasto.dev",
     "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant"],

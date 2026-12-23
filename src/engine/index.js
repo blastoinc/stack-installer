@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
+const { safetyMode, safetySettings } = require('./core-safety')
 const { Stop } = require('./stop')
 const { Store, readablePassword } = require('./store')
 const { createRunner } = require('./run')
@@ -36,6 +37,7 @@ function normalizeDomain(input) {
 class Installer {
   constructor({ ui, dir, env = process.env, fetch = globalThis.fetch, sleep, run, resolverFor, resolver, connect, busy, dial, lookup } = {}) {
     this.ui = ui
+    this.env = env
     this.store = new Store(dir)
     this.abort = new AbortController()
     this.hidden = new Set()
@@ -103,16 +105,18 @@ class Installer {
   /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
   async check({ target, accountId, domain }) {
     if (!targets.includes(target)) throw new Stop('choiceInvalid')
+    const mode = safetyMode(this.env, this.saved)
+    const options = mode ? { safetyMode: mode } : {}
     if (domain) domain = normalizeDomain(domain)
     if (target === 'cloudflare') {
       if (!domain) throw new Stop('domainInvalid')
       const { hosts, zoneId } = await this.cloudflare.plan(accountId, domain)
-      await this.cloudflare.checkWorkers(accountId, ids)
-      return { domain, hosts, zoneId, urls: publicUrls(hosts) }
+      await this.cloudflare.checkWorkers(accountId, mode ? [...ids, 'core-safety'] : ids)
+      return { ...options, domain, hosts, zoneId, urls: publicUrls(hosts) }
     }
     await this.onpremise.checkDocker()
     const hosts = await this.onpremise.plan(domain)
-    return { domain: domain || null, hosts, urls: publicUrls(hosts) }
+    return { ...options, domain: domain || null, hosts, urls: publicUrls(hosts) }
   }
 
   steps(target) {
@@ -130,9 +134,15 @@ class Installer {
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
     if (database === 'own-mysql' && this.ownMysql.current?.target !== target) await this.connectMysql({ target })
     const plan = await this.check({ target, accountId, domain })
-    const choice = { target, accountId: accountId ?? null, domain: plan.domain, database }
+    const choice = { target, accountId: accountId ?? null, domain: plan.domain, database, ...(plan.safetyMode && { safetyMode: plan.safetyMode }) }
     if (this.saved && Object.keys(choice).some(key => this.saved[key] !== choice[key])) throw new Stop('installDifferent')
     const grant = await this.account.entitlements(target)
+    if (plan.safetyMode) {
+      const artifacts = target === 'cloudflare' ? grant.release.packages : grant.release.images
+      if (!artifacts?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
+      plan.safety = safetySettings(this.store, plan.safetyMode)
+      this.remember(JSON.parse(plan.safety.secrets.CORE_SAFETY_PRIVATE_KEY).d)
+    }
     this.remember(grant.license.key)
     const email = this.store.state.email ?? grant.account.email
     const owner = { email, password: this.store.secret('password', readablePassword) }
@@ -145,12 +155,17 @@ class Installer {
     return this.result
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin }) {
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety }) {
     const { cloudflare } = this
     const binding = database === 'd1' ? 'd1' : 'hyperdrive'
     const packs = await this.step('download', async () => {
       const list = {}
       for (const id of ids) list[id] = await unpackPackage(this.shared, id, grant.release.packages?.[id])
+      if (safety) {
+        const pack = await unpackPackage(this.shared, 'core-safety', grant.release.packages['core-safety'])
+        if (!pack.manifest.variants?.[binding]) throw new Stop('packageMissing', { app: 'core-safety' })
+        list['core-safety'] = pack
+      }
       return list
     })
     const databaseId = await this.step('database', async () => {
@@ -169,9 +184,16 @@ class Installer {
       return id => created[id]
     })
     const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name) })
+    if (safety) {
+      Object.assign(settings.core.vars, safety.core)
+      settings['command-center'].coreService = 'core-safety'
+    }
     for (const id of ids) await this.step(id, async () => {
       await cloudflare.deploy({ id, accountId, pack: packs[id], database: binding, databaseId: databaseId(id), settings: settings[id] })
-      await cloudflare.attach(accountId, id, hosts[id], zoneId)
+      if (safety && id === 'core') {
+        await cloudflare.deploy({ id: 'core-safety', accountId, pack: packs['core-safety'], database: binding, settings: safety })
+        await cloudflare.attach(accountId, 'core-safety', hosts.core, zoneId)
+      } else await cloudflare.attach(accountId, id, hosts[id], zoneId)
       await this.owners.claim(id, urls, owner)
     })
   }
@@ -192,7 +214,7 @@ class Installer {
     return id
   }
 
-  async installOnPremise({ database, hosts, urls, grant, owner, begin }) {
+  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety }) {
     const d1 = await this.step('database', async () => {
       if (database === 'mysql') return
       if (database === 'own-mysql') {
@@ -204,7 +226,7 @@ class Installer {
         : this.ui.choose('account', accounts.map(({ id, name }) => ({ value: id, label: name }))))
     })
     begin()
-    await this.step('start', () => this.onpremise.start({ grant, hosts, urls, d1, ...owner,
+    await this.step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined }))
     // The gateway's password already protects Vibe, so it has no first sign-in to create.
     for (const id of ids) await this.step(id, () => id === 'vibe'

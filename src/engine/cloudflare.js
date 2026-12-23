@@ -18,7 +18,7 @@ async function authoritative(servers) {
 }
 
 /** Everything a prebuilt Worker needs. Account, database and addresses are added at install time. */
-function workerConfig({ id, accountId, variant, dir, database, databaseId, vars }) {
+function workerConfig({ id, accountId, variant, dir, database, databaseId, vars, coreService = 'core' }) {
   const { config } = variant
   return {
     name: workerName(id),
@@ -39,8 +39,10 @@ function workerConfig({ id, accountId, variant, dir, database, databaseId, vars 
     ...(config.rules?.length && { rules: config.rules }),
     ...(config.assets && { assets: { ...config.assets, directory: path.join(dir, config.assets.directory) } }),
     vars: { ...config.vars, ...vars },
-    ...(id === 'command-center' && { services: [{ binding: 'CORE', service: workerName('core') }] }),
-    ...(database === 'd1'
+    ...(id === 'command-center' && { services: [{ binding: 'CORE', service: workerName(coreService) }] }),
+    ...(id === 'core-safety'
+      ? { services: [{ binding: 'CORE_SERVICE', service: workerName('core') }], ...(config.ai && { ai: config.ai }) }
+      : database === 'd1'
       ? { d1_databases: [{ binding: 'DB', database_name: workerName(id), database_id: databaseId }] }
       : { hyperdrive: [{ binding: 'HYPERDRIVE', id: databaseId }] }),
   }
@@ -191,7 +193,7 @@ class Cloudflare {
   async deploy({ id, accountId, pack, database, databaseId, settings }) {
     const variant = pack.manifest.variants[database]
     if (!variant) throw new Stop('packageMissing', { app: id })
-    const config = workerConfig({ id, accountId, variant, dir: pack.dir, database, databaseId, vars: settings.vars })
+    const config = workerConfig({ id, accountId, variant, dir: pack.dir, database, databaseId, coreService: settings.coreService, vars: settings.vars })
     const configFile = this.store.path('deploy', id + '.json')
     const secretsFile = this.store.path('deploy', id + '.secrets.json')
     writePrivate(configFile, JSON.stringify(config, null, 2))

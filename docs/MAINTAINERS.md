@@ -30,6 +30,16 @@ The Vibe container has no sign-in. Caddy asks for the password in front of it an
 
 The installer writes its own Compose file. The one in the Core repository passes database settings that the other apps do not read, and Admin refuses to start with them.
 
+## Optional core-safety deployment
+
+Use a matched release of [core-safety](https://github.com/blastoinc/core-safety) and attestation-aware Core. Supply the optional compiled artifact via the [grant](ACCOUNT_API.md). The six-app build does not produce it. Verify the package with the same compiled-output checks before publishing. The proxy must accept an Ed25519 private JWK string in `CORE_SAFETY_PRIVATE_KEY`, strip client `X-Core-Safety-*` headers and sign every request, including health checks. Protect the installer directory and backups. The key persists in `secrets.json` and goes to the proxy via a temporary Wrangler secrets file or private Compose configuration. Core receives only its raw base64url public key in `BLASTO_CORE_SAFETY_PUBLIC_KEY` and requires verification even in shadow mode.
+
+**Placement.** On Cloudflare, only `blasto-core-safety` owns the Core hostname. Its `CORE_SERVICE` binding reaches `blasto-core` without a public route, preview or workers.dev address. Command Center binds `CORE` to the proxy. Docker shares the gateway network. The proxy listens on port 8765 and uses `UPSTREAM_CORE_URL=http://127.0.0.1:8766`. Override Core's image command to keep it on loopback. Preserve public URLs for owner setup and all callers.
+
+**Upgrade order.** Back up state, secrets and the last working release. Stage compatible Core first, then the proxy with the matching key and closed failure handling. Test the signed path before switching ingress and internal bindings together. Check that the public `/api/capabilities` works and an unsigned internal request returns 403. Remove any direct routes. Validate in shadow before enforcing policy. The installer pins the mode on retry. Migrate existing installs during a maintenance window outside the new-install flow.
+
+**Rollback.** Pause ingress, restore the previous proxy and matching Core release, keys and bindings, then repeat both probes before reopening. For a deliberate return to direct access, keep ingress paused, remove the required flag and public key from Core, restore the original Core routes and Command Center binding or Docker command and port, then retire the proxy. Restore matching installer state before rerunning. Never expose a second route as a fallback.
+
 ## The customer's own MySQL server
 
 `src/engine/mysql.js` tests the server before the review step. It signs in, checks the version and creates, changes and drops one table. On-premise, that connection starts inside Docker, because the apps connect from there. On Cloudflare, Hyperdrive signs in once more before it accepts the configuration. Until then the customer can still choose another server.

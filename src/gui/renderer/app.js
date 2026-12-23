@@ -217,6 +217,7 @@ const review = () => attempt(async () => {
       el('dt', {}, t('review.place')), el('dd', {}, t('place.' + state.choice.target)),
       el('dt', {}, t('review.database')), el('dd', {}, own ? t('review.mysql', own) : t(state.plan.database),
         own && el('small', {}, t('mysql.' + own.encryption))))),
+    state.plan.safetyMode && el('p', {}, t('review.safety', { mode: state.plan.safetyMode })),
     el('h2', {}, t('review.addresses')),
     el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
       el('li', {}, el('span', { className: 'grow' }, name), el('span', { className: 'url' }, url))))),

@@ -47,6 +47,8 @@ Header: `Authorization: Bearer <access_token>`
 ```
 
 - `packages` is required for `cloudflare` and `images` for `on-premise`. Both have the keys `admin`, `core`, `bots`, `pulse`, `vibe` and `command-center`.
+- A release supporting the optional front door adds `packages["core-safety"]` for Cloudflare or `images["core-safety"]` for Docker using the same formats. The compiled Worker package uses ID `core-safety` and variants `d1` and `hyperdrive` that may share a bundle. Neither needs a database. Only pair these artifacts with Core builds that enforce attestations. No new request fields or credentials are needed.
+
 - Package links work for one hour. Admin does not return `registry` yet, so the images must be readable without a login. Registry credentials must be short-lived.
 - The registry host should be used only by Blasto. The installer signs out of it after the download.
 - Errors: `401` for an ended sign-in, `access_pending` while early access is under review, `no_license` without an active plan, `plan_incomplete` if the license does not cover every app, `INSTALLER_RELEASE_UNAVAILABLE` if no complete release is published for the target.
