@@ -29,7 +29,7 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 
 | Worker | Purpose |
 | --- | --- |
-| `blasto-vibe-heartbeat` | A Cron Trigger that tells Vibe every minute that the worker, Core and Bots connections are set up. Vibe forgets a service after five minutes. The heartbeat shows that the installer linked the service. It does not test whether Core or Bots is running. |
+| `blasto-vibe-heartbeat` | A Cron Trigger that tells Vibe every minute that the worker, Core and Bots connections are set up. Vibe forgets a service after five minutes. It reaches Vibe through its `VIBE` service binding, not over the public address. The heartbeat shows that the installer linked the service. It does not test whether Core or Bots is running. |
 | `blasto-command-center-identity` | Signs the owner in to Command Center, which asks it for `GET /session` through its `IDENTITY` binding. A route sends `/api/auth/*` on the Command Center address to this Worker, so the cookie works for both. The owner is claimed with `POST /api/auth/setup` and an invite from Admin. |
 
 Vibe accepts a different secret for each service: `VIBE_WORKER_TOKEN`, `VIBE_CORE_TOKEN` and `VIBE_BOTS_TOKEN`. Do not give Vibe `CORE_API_TOKEN`, because it would then expect that one for Core. A new Cron Trigger can take several minutes to start, so the installer sends the first heartbeats itself.

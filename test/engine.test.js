@@ -79,6 +79,7 @@ test('Vibe gets heartbeats from a scheduled Worker and the first ones from the i
   const find = name => commands.find(({ config }) => config?.name === name)
   const worker = find('blasto-vibe-heartbeat'), vibe = find('blasto-vibe')
   assert.deepEqual(worker.config.triggers, { crons: ['* * * * *'] })
+  assert.deepEqual(worker.config.services, [{ binding: 'VIBE', service: 'blasto-vibe' }])
   assert.deepEqual(worker.config.vars, { VIBE_URL: 'https://vibe.example.com' })
   assert.deepEqual(Object.keys(worker.secrets), ['VIBE_WORKER_TOKEN', 'VIBE_CORE_TOKEN', 'VIBE_BOTS_TOKEN'])
   assert.equal(new Set(Object.values(worker.secrets)).size, 3)

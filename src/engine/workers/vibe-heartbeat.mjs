@@ -2,7 +2,9 @@
 const services = { worker: 'VIBE_WORKER_TOKEN', core: 'VIBE_CORE_TOKEN', bots: 'VIBE_BOTS_TOKEN' }
 
 async function send(env, service, token) {
-  const response = await fetch(env.VIBE_URL + '/api/setup/heartbeat', {
+  // The binding reaches Vibe directly. A public request between two Workers in the same zone can fail.
+  const request = env.VIBE ? env.VIBE.fetch.bind(env.VIBE) : fetch
+  const response = await request(env.VIBE_URL + '/api/setup/heartbeat', {
     method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
     headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
     body: JSON.stringify({ service }),

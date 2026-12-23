@@ -51,7 +51,10 @@ function workerConfig({ id, accountId, variant, dir, database, databaseId, vars 
 // Settings that only one companion needs. The identity service answers for sign-in on the address of Command Center,
 // where a route comes before the app. Its cookie then works for the app too.
 const companionSettings = {
-  'vibe-heartbeat': () => ({ triggers: { crons: ['* * * * *'] } }),
+  'vibe-heartbeat': () => ({
+    triggers: { crons: ['* * * * *'] },
+    services: [{ binding: 'VIBE', service: workerName('vibe') }],
+  }),
   'command-center-identity': ({ hosts, zoneId }) => ({
     durable_objects: { bindings: [{ name: 'OWNER', class_name: 'IdentityDO' }] },
     migrations: [{ tag: 'v1', new_sqlite_classes: ['IdentityDO'] }],

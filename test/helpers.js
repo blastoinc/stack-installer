@@ -94,8 +94,9 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     if (url.pathname === '/api/auth/session') return json({ authenticated: signedIn })
     if (url.pathname === '/api/auth/token') return json({ token: 'core-user-token' })
     if (url.pathname === '/api/setup/walkthrough') return json(checklist(url))
-    // The gateway of an install on one computer protects Vibe.
-    if (url.host === 'localhost:8085' && !options.headers?.Authorization) return json({}, 401)
+    // On-premise the gateway protects Vibe, with or without a domain. On Cloudflare Vibe is a Worker with its own sign-in.
+    const gateway = /^vibe\.|:8085$/.test(url.host) && !deployed.includes('blasto-vibe')
+    if (gateway && !options.headers?.Authorization) return json({}, 401)
     if (url.pathname === '/api/admin/invites') return json({ data: { invite: { code: 'INVITE-CODE' } } }, 201)
     if (/setup$|signup$/.test(url.pathname)) {
       if (owners.has(url.host)) return json({}, 409)
