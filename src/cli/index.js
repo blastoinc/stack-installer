@@ -1,4 +1,5 @@
 const readline = require('node:readline/promises')
+const { Writable } = require('node:stream')
 const { spawn } = require('node:child_process')
 const { parseArgs } = require('node:util')
 const { Installer, Stop, services, targets, databases } = require('../engine')
@@ -21,9 +22,21 @@ function terminalUi({ t, input, output, open }) {
     reader ??= readline.createInterface({ input, output })
     return (await reader.question(question + ' ')).trim()
   }
+  /** Asks without showing what is typed. */
+  const secret = async question => {
+    if (!input.isTTY) throw new Stop('interactive')
+    reader?.close()
+    reader = undefined
+    output.write(question + ' ')
+    const silent = readline.createInterface({ input, terminal: true, output: new Writable({ write: (chunk, encoding, done) => done() }) })
+    try { return await silent.question('') } finally {
+      silent.close()
+      print()
+    }
+  }
   const shown = new Set()
   const ui = {
-    print, ask,
+    print, ask, secret,
     close: () => reader?.close(),
     browser({ service, url, code, opened, demo }) {
       if (!shown.has(service)) {
@@ -69,12 +82,40 @@ function showResult(ui, t, { urls, email, password }) {
   ui.print('\n' + t('finish.node') + '\n' + t('finish.nodeBody') + '\n  ' + nodeCommand(urls) + '\n  https://blasto.dev/node/')
 }
 
+/**
+ * Asks for the customer's own MySQL server until a connection works. Returns the server without its password.
+ * A saved server is tested first. Only its sign-in can change, because the data is there.
+ */
+async function connectMysql({ ui, t, installer, target, saved }) {
+  const explained = error => {
+    if (!/^(mysql|installDifferent)/.test(error.code)) throw error
+    ui.print('\n' + explain(t, error))
+  }
+  const known = { port: 3306, ...saved }
+  if (saved) {
+    ui.print('\n' + t('mysql.testing'))
+    try { return await installer.connectMysql({ target }) } catch (error) { explained(error) }
+  } else ui.print(`\n${t('mysql.title')}\n${t('mysql.body')}\n${t('mysql.' + target)}`)
+  for (;;) {
+    ui.print()
+    for (const name of saved ? ['user'] : ['host', 'port', 'database', 'user']) {
+      const preset = known[name] ? ` (${t('cli.default', { number: known[name] })})` : ''
+      known[name] = await ui.ask(t('mysql.' + name) + preset + ':') || known[name]
+    }
+    const password = await ui.secret(t('mysql.password') + ':')
+    ui.print(t('mysql.testing'))
+    try { return await installer.connectMysql({ ...known, target, password }) } catch (error) { explained(error) }
+  }
+}
+
 /** Asks only for what is still open. Every wrong answer can be corrected without starting over. */
 async function gather({ ui, t, installer, options }) {
   if (installer.saved) {
     ui.print('\n' + t('review.resume'))
-    if (installer.saved.target === 'cloudflare') await installer.connectCloudflare()
-    return { ...installer.saved }
+    const { mysql: saved, ...choice } = installer.saved
+    if (choice.target === 'cloudflare') await installer.connectCloudflare()
+    if (choice.database === 'own-mysql') choice.mysql = await connectMysql({ ui, t, installer, target: choice.target, saved })
+    return choice
   }
   const target = options.target ?? (options.local ? 'on-premise' : await ui.pick(t('place.title'), [
     { value: 'cloudflare', label: `${t('place.cloudflare')} (${t('place.recommended')})`, hint: t('place.cloudflareHint') },
@@ -103,6 +144,7 @@ async function gather({ ui, t, installer, options }) {
   choice.database = options.database ?? await ui.pick(t('database.title'), databases.map((value, index) => ({
     value, label: t(databaseKey(target, value)) + (index ? '' : ` (${t('place.recommended')})`), hint: t(databaseKey(target, value) + 'Hint'),
   })))
+  if (choice.database === 'own-mysql') choice.mysql = await connectMysql({ ui, t, installer, target })
   return choice
 }
 
@@ -147,7 +189,8 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     const { urls } = await installer.check(choice)
     ui.print('\n' + t('review.title'))
     ui.print(`  ${t('review.place')}: ${t('place.' + choice.target)}`)
-    ui.print(`  ${t('review.database')}: ${t(databaseKey(choice.target, choice.database))}`)
+    ui.print(`  ${t('review.database')}: ${choice.mysql ? t('review.mysql', choice.mysql) : t(databaseKey(choice.target, choice.database))}`)
+    if (choice.mysql) ui.print(`    ${t('mysql.' + choice.mysql.encryption)}`)
     ui.print(`  ${t('review.addresses')}:`)
     for (const { id } of services) ui.print('    ' + urls[id])
     if (!values.yes && !await ui.agree()) { ui.print(t('cli.stopped')); return 1 }

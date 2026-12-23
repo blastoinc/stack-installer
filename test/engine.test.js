@@ -171,6 +171,128 @@ test('on-premise D1 creates a key that can only use D1', async () => {
   assert.deepEqual(policy.resources, { 'com.cloudflare.api.account.account-1': '*' })
 })
 
+const server = { host: 'db.example.com', port: '3307', database: 'blasto', user: 'app', password: 'p@ss:$w0rd' }
+const compose = installer => JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8').replaceAll('$$', '$'))
+
+test('the customer\'s own MySQL server is connected through Hyperdrive without PlanetScale', async () => {
+  const { create, commands, requests, questions, queries } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  assert.deepEqual(await installer.connectMysql({ target: 'cloudflare', ...server }),
+    { host: 'db.example.com', port: 3307, database: 'blasto', user: 'app', encryption: 'verified' })
+  assert.equal(queries[0][0].ssl.verifyIdentity, true)
+  assert.equal(queries[0][0].stream, undefined)
+  assert.equal(installer.saved, null)
+  await installer.install({ ...cloud, database: 'own-mysql' })
+  assert.deepEqual(questions, [])
+  assert.ok(!commands.some(({ name }) => name === 'pscale'))
+  const { body } = requests.find(({ url }) => url.endsWith('/hyperdrive/configs'))
+  assert.deepEqual(body.caching, { disabled: true })
+  assert.deepEqual(body.origin, { scheme: 'mysql', ...server, port: 3307 })
+  assert.match(queries.at(-1)[1], /billing_records/)
+  const deploys = commands.filter(({ args }) => args[0] === 'deploy')
+  assert.ok(deploys.every(({ config }) => config.hyperdrive[0].id === 'hyperdrive-id' && !config.d1_databases))
+
+  assert.deepEqual(installer.saved.mysql, { host: 'db.example.com', port: 3307, database: 'blasto', user: 'app' })
+  assert.ok(!JSON.stringify([installer.saved, installer.store.state, commands]).includes(server.password))
+  installer.log(`one ${server.password} two ${encodeURIComponent(server.password)}`)
+  assert.equal(fs.readFileSync(installer.logFile, 'utf8').trim().split('\n').at(-1), 'one [hidden] two [hidden]')
+})
+
+test('a changed MySQL password updates Hyperdrive, another server is refused', async () => {
+  const { create, requests } = await world()
+  const first = create()
+  await first.signIn('en')
+  await first.connectMysql({ target: 'cloudflare', ...server })
+  await first.install({ ...cloud, database: 'own-mysql' })
+  const second = create()
+  await second.signIn('en')
+  const count = requests.length
+  await second.install(second.saved)
+  assert.ok(!requests.slice(count).some(({ url }) => url.includes('/hyperdrive/')))
+  await second.connectMysql({ target: 'cloudflare', password: 'new one' })
+  await second.install(second.saved)
+  const update = requests.find(({ method, url }) => method === 'PUT' && url.endsWith('/hyperdrive/configs/hyperdrive-id'))
+  assert.equal(update.body.origin.password, 'new one')
+  await assert.rejects(second.connectMysql({ target: 'cloudflare', ...server, host: 'other.example.com' }), code('installDifferent'))
+})
+
+test('a server that Cloudflare cannot use leaves the choices open', async () => {
+  const { create, commands } = await world({ hyperdriveError: 2011 })
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.connectMysql({ target: 'cloudflare', ...server, host: 'db.internal' }), code('mysqlPrivate'))
+  await assert.rejects(installer.connectMysql({ target: 'cloudflare', ...server, host: 'localhost' }), code('mysqlPrivate'))
+  await installer.connectMysql({ target: 'cloudflare', ...server })
+  await assert.rejects(installer.install({ ...cloud, database: 'own-mysql' }), code('mysqlBlocked'))
+  assert.equal(installer.saved, null)
+  assert.ok(!commands.some(({ args }) => args[0] === 'deploy'))
+})
+
+test('on-premise apps connect to the customer\'s own server directly', async () => {
+  const { create } = await world()
+  const installer = create({ dial: () => { throw Error('not used by the fake driver') } })
+  await installer.signIn('en')
+  const amazon = { ...server, host: 'blasto.cluster-abc.us-east-1.rds.amazonaws.com' }
+  const { encryption } = await installer.connectMysql({ target: 'on-premise', ...amazon })
+  assert.equal(encryption, 'verified')
+  await installer.install({ target: 'on-premise', domain: null, database: 'own-mysql' })
+  const { services, volumes } = compose(installer)
+  assert.equal(services.mysql, undefined)
+  assert.equal(volumes['mysql-data'], undefined)
+  assert.ok(!fs.existsSync(installer.store.path('server', 'init.sql')))
+  assert.deepEqual(Object.keys(services.core.depends_on), ['gateway'])
+  assert.match(fs.readFileSync(installer.store.path('server', 'mysql-ca.pem'), 'utf8'), /BEGIN CERTIFICATE/)
+  const base = `mysql://app:p%40ss%3A%24w0rd@${amazon.host}:3307/blasto?`
+  assert.equal(services.core.environment.MYSQL_URL, base + 'ssl_ca=/etc/blasto/mysql-ca.pem')
+  assert.equal(services.bots.environment.DATABASE_URL, base + 'ssl=true')
+  assert.equal(services.pulse.environment.DATABASE_URL, base + 'sslmode=verify-full')
+  assert.equal(JSON.parse(new URL(services.admin.environment.DATABASE_URL).searchParams.get('ssl')).verifyIdentity, true)
+  for (const id of ['admin', 'bots', 'pulse', 'vibe', 'command-center'])
+    assert.equal(services[id].environment.NODE_EXTRA_CA_CERTS, '/etc/blasto/mysql-ca.pem')
+})
+
+test('encryption is only given up on a private network', async () => {
+  const { create } = await world({ mysql: ({ ssl }) => ssl && ssl.rejectUnauthorized !== false && { code: 'HANDSHAKE_SSL_ERROR' } })
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.connectMysql({ target: 'on-premise', ...server }), code('mysqlCertificate'))
+  assert.equal((await installer.connectMysql({ target: 'cloudflare', ...server })).encryption, 'encrypted')
+  await assert.rejects(installer.connectMysql({ target: 'on-premise', ...server, host: '203.0.113.20' }), code('mysqlCertificate'))
+  assert.equal((await installer.connectMysql({ target: 'on-premise', ...server, host: 'db.internal' })).encryption, 'plain')
+  assert.equal((await installer.connectMysql({ target: 'on-premise', ...server, host: 'localhost' })).encryption, 'plain')
+  await installer.install({ target: 'on-premise', domain: null, database: 'own-mysql' })
+  assert.equal(installer.saved.mysql.host, 'localhost')
+  const { services } = compose(installer)
+  assert.deepEqual(services.gateway.extra_hosts, ['host.docker.internal:host-gateway'])
+  assert.equal(services.bots.environment.DATABASE_URL, 'mysql://app:p%40ss%3A%24w0rd@host.docker.internal:3307/blasto?ssl=false')
+})
+
+test('problems with the customer\'s own server have clear reasons', async () => {
+  const fails = async (problem, details = {}, target = 'cloudflare') => {
+    const installer = (await world({ mysql: () => problem })).create()
+    return installer.connectMysql({ target, ...server, ...details }).then(() => 'works', error => error.code)
+  }
+  assert.equal(await fails(), 'works')
+  assert.equal(await fails({ code: 'ER_ACCESS_DENIED_ERROR', errno: 1045 }), 'mysqlLogin')
+  assert.equal(await fails({ code: 'ER_BAD_DB_ERROR', errno: 1049 }), 'mysqlDatabase')
+  assert.equal(await fails({ code: 'HANDSHAKE_NO_SSL_SUPPORT' }), 'mysqlNoEncryption')
+  assert.equal(await fails({ code: 'ECONNREFUSED' }), 'mysqlUnreachable')
+  assert.equal(await fails({ code: 'PROTOCOL_CONNECTION_LOST' }, {}, 'on-premise'), 'mysqlUnreachableDocker')
+  assert.equal(await fails({ code: 'ER_CON_COUNT_ERROR', errno: 1040 }), 'mysqlRefused')
+  for (const details of [{ host: '' }, { host: 'mysql://db.example.com' }, { host: 'db.example.com:3306' }, { port: '99999' },
+    { database: 'a/b' }, { user: '' }]) assert.equal(await fails(undefined, details), 'mysqlDetails')
+  for (const password of ['', 'contraseña']) assert.equal(await fails(undefined, { password }), 'mysqlPassword')
+
+  const answers = reply => ({ connect: async () => ({ end: async () => {}, query: async sql => reply(sql) }) })
+  const { create } = await world()
+  const old = create(answers(() => [[{ version: '5.7.44' }]]))
+  await assert.rejects(old.connectMysql({ target: 'cloudflare', ...server }), code('mysqlVersion'))
+  const reader = create(answers(sql => { if (sql.startsWith('CREATE')) throw Error('read only'); return [[{ version: '8.0.36' }]] }))
+  await assert.rejects(reader.connectMysql({ target: 'cloudflare', ...server }), code('mysqlPermission'))
+  await assert.rejects(reader.install({ ...cloud, database: 'own-mysql' }), code('mysqlDetails'))
+})
+
 test('a damaged download is refused', async () => {
   const { create, grantFile, commands } = await world()
   const grant = JSON.parse(fs.readFileSync(grantFile, 'utf8'))

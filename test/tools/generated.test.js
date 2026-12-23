@@ -26,6 +26,13 @@ for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy ac
     'caddy', 'validate', '--config', '/etc/caddy/Caddyfile'])
 })
 
+test('Docker accepts the files for the customer\'s own MySQL server', async () => {
+  const dir = tempDir()
+  const mysql = { address: 'host.docker.internal', port: 3306, user: 'app', password: 'p$ss', database: 'blasto', encryption: 'verified', ca: 'certificate' }
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret, mysql }))
+  docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
+})
+
 test('the gateway protects Vibe and MySQL creates every database', async () => {
   const dir = tempDir()
   const full = JSON.parse(composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret }))

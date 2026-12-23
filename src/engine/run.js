@@ -14,17 +14,22 @@ const nodeTools = {
   cf: () => packageFile('cf', 'bin/cf'),
 }
 
+function toolEnv() {
+  const env = { ...process.env }
+  for (const name of ignored) delete env[name]
+  // Apps opened from the desktop get a short PATH that misses Docker.
+  if (process.platform !== 'win32')
+    env.PATH = [env.PATH, '/usr/local/bin', '/opt/homebrew/bin', path.join(os.homedir(), '.docker/bin')].join(':')
+  return env
+}
+
 /**
  * Runs command-line tools without a shell. Output reaches the log only after redaction.
  * `redact` receives every line, `signal` stops the running tool.
  */
 function createRunner({ log = () => {}, redact = text => text, signal } = {}) {
   return function run(command, args, { input, env = {}, cwd, onOutput, allowFailure = false } = {}) {
-    const base = { ...process.env }
-    for (const name of ignored) delete base[name]
-    // Apps opened from the desktop get a short PATH that misses Docker.
-    if (process.platform !== 'win32')
-      base.PATH = [base.PATH, '/usr/local/bin', '/opt/homebrew/bin', path.join(os.homedir(), '.docker/bin')].join(':')
+    const base = toolEnv()
     let file = command, list = args
     if (nodeTools[command]) {
       file = process.execPath
@@ -57,4 +62,4 @@ function createRunner({ log = () => {}, redact = text => text, signal } = {}) {
   }
 }
 
-module.exports = { createRunner, unpacked }
+module.exports = { createRunner, toolEnv, unpacked }

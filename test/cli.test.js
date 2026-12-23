@@ -36,6 +36,39 @@ test('guided on-premise install asks for nothing but the domain', async () => {
   assert.match(text, /https:\/\/admin\.example\.org/)
 })
 
+const own = ['db.example.com', '', 'blasto', 'app', 'p@ss:w0rd']
+
+test('the customer\'s own MySQL server is asked for only when chosen', async () => {
+  const { code, text, answers } = await cli([], { answers: ['1', '1', '3', ...own, 'y'] })
+  assert.equal(code, 0, text)
+  assert.deepEqual(answers, [])
+  assert.match(text, /3\. Use my own MySQL/)
+  assert.match(text, /MySQL at db\.example\.com, port 3306, database blasto/)
+  assert.ok(!text.includes('p@ss:w0rd'))
+  assert.doesNotMatch((await cli([], { answers: ['', '', '', 'y', 'y'] })).text, /Server address/)
+})
+
+test('wrong MySQL details can be corrected, and a changed password later too', async () => {
+  let accepted = 'p@ss:w0rd'
+  const { create } = await world({ mysql: ({ password }) => password !== accepted && { code: 'ER_ACCESS_DENIED_ERROR', errno: 1045 } })
+  const make = ui => create({ ui: { ...ui, browser() {} } })
+  const args = ['--target', 'cloudflare', '--domain', 'example.com', '--database', 'own-mysql', '--yes']
+  const first = await cli(args, { create: make, answers: [...own.slice(0, 4), 'wrong', '', '', '', '', accepted] })
+  assert.equal(first.code, 0, first.text)
+  assert.match(first.text, /did not accept the username or password/)
+  assert.equal((await cli(args, { create: make })).code, 0)
+  accepted = 'changed later'
+  const later = await cli(args, { create: make, answers: ['', accepted] })
+  assert.equal(later.code, 0, later.text)
+  assert.deepEqual(later.answers, [])
+})
+
+test('the MySQL password needs a terminal', async () => {
+  const { code, text } = await cli(['--local', '--database', 'own-mysql', '--yes'])
+  assert.equal(code, 2)
+  assert.match(text, /needs an answer/)
+})
+
 test('options replace the questions', async () => {
   const { code, text } = await cli(['--local', '--database', 'd1', '--yes', '--language', 'es'])
   assert.equal(code, 0)

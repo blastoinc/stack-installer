@@ -107,7 +107,7 @@ class Cloudflare {
     }
     if (!result.success) {
       const { code = response.status, message = '' } = result.errors?.[0] ?? {}
-      throw new Stop('cloudflareRefused', { reason: `${message} (${code})` })
+      throw new Stop('cloudflareRefused', { reason: `${message} (${code})`, number: code })
     }
     return page ? result : result.result
   }
@@ -176,13 +176,15 @@ class Cloudflare {
     return this.api('POST', `/accounts/${accountId}/d1/database/${id}/query`, { sql })
   }
 
-  async createHyperdrive(accountId, name, { host, user, password, database }) {
-    const { id } = await this.api('POST', `/accounts/${accountId}/hyperdrive/configs`, {
-      name, origin: { scheme: 'mysql', host, port: 3306, user, password, database },
+  /** Creates a Hyperdrive configuration, or replaces the one with the given ID, and returns its ID. */
+  async saveHyperdrive(accountId, name, { host, port = 3306, user, password, database }, id) {
+    const route = `/accounts/${accountId}/hyperdrive/configs`
+    const saved = await this.api(id ? 'PUT' : 'POST', id ? route + '/' + id : route, {
+      name, origin: { scheme: 'mysql', host, port, user, password, database },
       // The apps read their own writes, so cached answers would be wrong.
       caching: { disabled: true },
     })
-    return id
+    return id ?? saved.id
   }
 
   /** Uploads one app. Secrets travel in a private temporary file, never in arguments. */

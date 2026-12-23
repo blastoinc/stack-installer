@@ -48,6 +48,7 @@ const handlers = {
   signIn: () => installer.signIn(lang),
   connectCloudflare: change => installer.connectCloudflare({ change: change === true }),
   domains: accountId => installer.domains(String(accountId)),
+  connectMysql: details => installer.connectMysql(details),
   async check(choice) {
     const { domain, urls } = await installer.check(choice)
     const t = translator(lang)

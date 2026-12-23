@@ -14,7 +14,7 @@ function writePrivate(file, text) {
 
 const read = file => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {}
 
-// state.json records what was created. secrets.json holds generated values and is readable by this user only.
+// state.json records what was created. secrets.json holds passwords and keys and is readable by this user only.
 class Store {
   constructor(dir = defaultDir()) {
     this.dir = dir
@@ -33,11 +33,13 @@ class Store {
 
   /** Returns a generated secret, creating it once so that repeated installs keep working. */
   secret(name, make = () => crypto.randomBytes(32).toString('hex')) {
-    if (!this.secrets[name]) {
-      this.secrets[name] = make()
-      writePrivate(this.secretsFile, JSON.stringify(this.secrets, null, 2) + '\n')
-    }
+    if (!this.secrets[name]) this.keep(name, make())
     return this.secrets[name]
+  }
+
+  keep(name, value) {
+    this.secrets[name] = value
+    writePrivate(this.secretsFile, JSON.stringify(this.secrets, null, 2) + '\n')
   }
 }
 

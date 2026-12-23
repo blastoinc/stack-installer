@@ -41,8 +41,12 @@ async function grant(dir) {
   }
 }
 
-/** Fake Cloudflare, PlanetScale, Docker and apps. Records every request and command. */
-async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'] } = {}) {
+/**
+ * Fake Cloudflare, PlanetScale, MySQL, Docker and apps. Records every request and command.
+ * `mysql` receives the connection options and may return the error that the server answers with.
+ */
+async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
+  mysql = () => undefined, hyperdriveError } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -60,6 +64,8 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       if (route === '/zones') return reply(domains.map(name => ({ id: 'zone-' + name, name, name_servers: [] })))
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
       if (route.endsWith('/d1/database')) return reply({ uuid: 'd1-' + body.name })
+      if (route.endsWith('/hyperdrive/configs') && hyperdriveError)
+        return json({ success: false, errors: [{ code: hyperdriveError, message: 'Refused' }] }, 400)
       if (route.endsWith('/hyperdrive/configs')) return reply({ id: 'hyperdrive-id' })
       if (route.endsWith('/changeset')) return reply({ added: [], updated: [], conflicting: conflicts ? [{}] : [] })
       return reply({})
@@ -115,7 +121,12 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       dir: path.join(dir, 'state'), env: { BLASTO_STACK_GRANT: grantFile }, fetch, run, sleep: async () => {},
       resolverFor: async () => nowhere, busy: async () => false,
       resolver: { resolve4: async () => ['203.0.113.9'], resolve6: () => Promise.reject(Error()) },
-      connect: async options => ({ query: async sql => queries.push([options, sql]), end: async () => {} }),
+      connect: async options => {
+        const problem = mysql(options)
+        if (problem) throw Object.assign(Error(problem.code), problem)
+        return { query: async sql => { queries.push([options, sql]); return [[{ version: '8.4.0' }]] }, end: async () => {} }
+      },
+      lookup: async host => [{ address: host.endsWith('.internal') ? '10.0.0.5' : '203.0.113.20' }],
       ui: {
         browser() {}, step: (id, status) => steps.push(id + ':' + status),
         async choose(kind) { throw Error('Unexpected question: ' + kind) },

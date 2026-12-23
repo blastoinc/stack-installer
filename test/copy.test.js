@@ -2,7 +2,9 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { catalogs, explain, translator } = require('../src/shared/i18n')
+const { catalogs, explain, translator, databaseKey } = require('../src/shared/i18n')
+const { targets, databases } = require('../src/engine')
+const { signInProblems, cloudflareProblems } = require('../src/engine/mysql')
 
 const root = path.join(__dirname, '../src')
 const read = dir => fs.readdirSync(dir, { recursive: true }).filter(name => name.endsWith('.js'))
@@ -23,6 +25,14 @@ test('every error and text used in the code is translated', () => {
   const surfaces = read(path.join(root, 'cli')) + read(path.join(root, 'gui'))
   for (const [, key] of surfaces.matchAll(/(?:\bt|text|heading|button)\('([\w.-]+\.[\w-]+)'/g))
     assert.ok(catalogs.en[key], key)
+})
+
+test('every answer from a customer\'s MySQL server is translated', () => {
+  for (const code of [...Object.values(signInProblems), ...Object.values(cloudflareProblems)])
+    assert.ok(catalogs.en['error.' + code], 'error.' + code)
+  for (const target of targets) for (const database of databases) for (const suffix of ['', 'Hint'])
+    assert.ok(catalogs.en[databaseKey(target, database) + suffix])
+  for (const mode of ['verified', 'encrypted', 'plain']) assert.ok(catalogs.en['mysql.' + mode])
 })
 
 test('no text asks for a key, token or connection string', () => {

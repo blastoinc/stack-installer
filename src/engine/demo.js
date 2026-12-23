@@ -1,5 +1,6 @@
 const { Installer, Stop, normalizeDomain } = require('./index')
 const { hostnames, publicUrls } = require('./services')
+const { normalizeServer } = require('./mysql')
 
 // Plays the whole journey without a network, an account or any change outside memory.
 class DemoInstaller {
@@ -24,6 +25,12 @@ class DemoInstaller {
   }
 
   async domains() { return [{ id: '1', name: 'example.com' }, { id: '2', name: 'example.org' }] }
+
+  async connectMysql(details) {
+    const { password, ...server } = normalizeServer(details)
+    await this.wait(900)
+    return { ...server, encryption: 'verified' }
+  }
 
   async check({ domain }) {
     if (domain) domain = normalizeDomain(domain)

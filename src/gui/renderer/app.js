@@ -86,7 +86,9 @@ async function signIn() {
     if (!info.saved) return place()
     state.choice = { ...info.saved }
     if (state.choice.target === 'cloudflare') await call('connectCloudflare')
-    await review()
+    if (state.choice.database !== 'own-mysql') return review()
+    state.mysql = info.saved.mysql
+    await testMysql({})
   }, { step: 0, back: welcome, waiting: 'browser.blasto' })
 }
 
@@ -162,27 +164,59 @@ function audience() {
 
 function database() {
   const cloud = state.choice.target === 'cloudflare'
-  const [mysql, d1] = cloud ? ['database.mysql', 'database.d1'] : ['database.localMysql', 'database.localD1']
+  const [mysql, d1, own] = cloud ? ['database.mysql', 'database.d1', 'database.own']
+    : ['database.localMysql', 'database.localD1', 'database.localOwn']
   show(() => [
     heading('database.title'),
     options('database', [
       { value: 'mysql', label: t(mysql), hint: t(mysql + 'Hint'), tag: t('place.recommended') },
       { value: 'd1', label: t(d1), hint: t(d1 + 'Hint') },
+      { value: 'own-mysql', label: t(own), hint: t(own + 'Hint') },
     ], state.choice.database),
     actions(button('action.continue', () => {
       state.choice.database = picked('database')
-      review()
+      return state.choice.database === 'own-mysql' ? mysqlForm() : review()
     }, 'primary'), button('action.back', () => cloud ? domains(state.choice.accountId) : audience())),
   ], 2)
 }
 
+/** The customer's own MySQL server. After an install has started only its sign-in can change, because the data is there. */
+function mysqlForm() {
+  state.mysql ??= { port: '3306' }
+  const field = (name, props) => el('label', { className: 'field' }, t('mysql.' + name), el('input', {
+    name, value: state.mysql[name] ?? '', autocomplete: 'off', spellcheck: false,
+    oninput: event => { if (name !== 'password') state.mysql[name] = event.target.value }, ...props,
+  }))
+  const fixed = { readOnly: Boolean(info.saved) }
+  show(() => {
+    const form = el('form', { noValidate: true }, field('host', { placeholder: 'db.example.com', ...fixed }),
+      field('port', { inputMode: 'numeric', ...fixed }), field('database', fixed), field('user'), field('password', { type: 'password' }),
+      actions(el('button', { type: 'submit', className: 'primary' }, t('action.test')), button('action.back', info.saved ? welcome : database)))
+    form.onsubmit = event => {
+      event.preventDefault()
+      const inputs = [...form.querySelectorAll('input')]
+      const empty = inputs.find(({ value }) => !value)
+      if (empty) return empty.focus()
+      testMysql(Object.fromEntries(inputs.map(({ name, value }) => [name, value])))
+    }
+    return [heading('mysql.title'), text('mysql.body'), text('mysql.' + state.choice.target, {}, 'muted'), form]
+  }, 2)
+}
+
+const testMysql = details => attempt(async () => {
+  state.mysql = await call('connectMysql', { ...details, target: state.choice.target })
+  await review()
+}, { step: 2, back: mysqlForm, waiting: 'mysql.testing' })
+
 const review = () => attempt(async () => {
   state.plan = await call('check', state.choice)
+  const own = state.choice.database === 'own-mysql' && state.mysql
   show(() => [
     heading('review.title'), info.saved && text('review.resume'),
     el('div', { className: 'card' }, el('dl', {},
       el('dt', {}, t('review.place')), el('dd', {}, t('place.' + state.choice.target)),
-      el('dt', {}, t('review.database')), el('dd', {}, t(state.plan.database)))),
+      el('dt', {}, t('review.database')), el('dd', {}, own ? t('review.mysql', own) : t(state.plan.database),
+        own && el('small', {}, t('mysql.' + own.encryption))))),
     el('h2', {}, t('review.addresses')),
     el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
       el('li', {}, el('span', { className: 'grow' }, name), el('span', { className: 'url' }, url))))),

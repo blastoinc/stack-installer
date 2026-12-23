@@ -52,34 +52,52 @@ function workerSettings({ grant, database, urls, secret }) {
 const databases = ['core', 'admin', 'bots', 'pulse', 'command_center', 'vibe', 'website']
 const databaseOf = id => id.replace('-', '_')
 
+const mysqlCa = '/etc/blasto/mysql-ca.pem'
+// The name under which containers reach the computer they run on.
+const dockerHost = 'host.docker.internal'
+
+/** Database addresses for containers. `mysql` is the customer's own server. Each app names its encryption settings differently. */
+function mysqlUrls({ secret, mysql }) {
+  const { user, password, address, port } = mysql ?? { user: 'blasto', password: secret('mysql'), address: 'mysql', port: 3306 }
+  const driver = 'allowPublicKeyRetrieval=true'
+  const query = mysql?.encryption === 'verified' ? {
+    admin: 'ssl=' + encodeURIComponent('{"verifyIdentity":true}'), vibe: 'ssl=' + encodeURIComponent('{"verifyIdentity":true}'),
+    bots: 'ssl=true', pulse: 'sslmode=verify-full', 'command-center': 'sslmode=verify-full',
+    core: 'ssl_ca=' + (mysql.ca ? mysqlCa : '/etc/ssl/certs/ca-certificates.crt'),
+  } : { admin: driver, vibe: driver, bots: 'ssl=false', pulse: 'sslmode=disable', 'command-center': 'sslmode=disable' }
+  return byId(({ id }) => `mysql://${encodeURIComponent(user)}:${encodeURIComponent(password)}@${address}:${port}/` +
+    (mysql?.database ?? databaseOf(id)) + (query[id] ? '?' + query[id] : ''))
+}
+
 /** Container settings per app. The Node servers use other names than the Workers. */
-function nodeSettings({ grant, urls, secret, local, d1 }) {
+function nodeSettings({ grant, urls, secret, local, d1, mysql }) {
   const licensed = { ...license(grant), BLASTO_LICENSE_KEY: grant.license.key }
   const mode = { BLASTO_LOCAL_MODE: String(local) }
   const invites = { ADMIN_API_URL: urls.admin, BLASTO_INVITE_SERVICE_SECRET: secret('inviteService') }
   const core = { CORE_URL: urls.core, CORE_API_TOKEN: secret('coreToken') }
-  const mysql = id => `mysql://blasto:${secret('mysql')}@mysql:3306/${databaseOf(id)}`
+  const database = mysqlUrls({ secret, mysql })
+  const trust = mysql?.ca && { NODE_EXTRA_CA_CERTS: mysqlCa }
   const port = id => String(services.find(service => service.id === id).port)
-  const node = (id, query = '') => ({ ...mode, PORT: port(id), STORAGE_BACKEND: 'mysql', DATABASE_URL: mysql(id) + query })
+  const node = id => ({ ...mode, ...trust, PORT: port(id), STORAGE_BACKEND: 'mysql', DATABASE_URL: database[id] })
   return {
     admin: { ...node('admin'), ...core, ADMIN_PUBLIC_URL: urls.admin, BLASTO_INVITE_SERVICE_SECRET: secret('inviteService') },
     core: {
       ...mode, ...licensed, ...invites, BLASTO_PUBLIC_URL: urls.core,
       CORE_API_TOKEN: secret('coreToken'), CORE_SECRET_KEY: secret('coreKey'), BLASTO_ENABLE_LOCAL_WORKER: 'false',
       ...(d1 ? { BLASTO_DATABASE: 'd1', CF_ACCOUNT_ID: d1.accountId, D1_DATABASE_ID: d1.id, CF_API_TOKEN: d1.token }
-        : { BLASTO_DATABASE: 'hyperdrive_mysql', MYSQL_URL: mysql('core') }),
+        : { BLASTO_DATABASE: 'hyperdrive_mysql', MYSQL_URL: database.core }),
     },
-    bots: { ...node('bots', '?ssl=false'), ...licensed, ...invites, ...core, PUBLIC_URL: urls.bots },
-    pulse: { ...node('pulse', '?sslmode=disable'), ...licensed, ...invites, ...core },
+    bots: { ...node('bots'), ...licensed, ...invites, ...core, PUBLIC_URL: urls.bots },
+    pulse: { ...node('pulse'), ...licensed, ...invites, ...core },
     // Vibe has no sign-in of its own here. It listens on loopback behind the gateway, which asks for the password.
     vibe: {
-      ...licensed, BLASTO_LOCAL_MODE: 'false', VIBE_HOST: '127.0.0.1', PORT: '3000',
-      BLASTO_ADMIN_URL: license(grant).ADMIN_PUBLIC_URL, VIBE_DATABASE: 'mysql', VIBE_DATABASE_URL: mysql('vibe'),
+      ...licensed, ...trust, BLASTO_LOCAL_MODE: 'false', VIBE_HOST: '127.0.0.1', PORT: '3000',
+      BLASTO_ADMIN_URL: license(grant).ADMIN_PUBLIC_URL, VIBE_DATABASE: 'mysql', VIBE_DATABASE_URL: database.vibe,
     },
-    'command-center': { ...node('command-center', '?sslmode=disable'), ...licensed },
+    'command-center': { ...node('command-center'), ...licensed },
   }
 }
 
 module.exports = {
-  services, workerName, hostnames, publicUrls, workerSettings, nodeSettings, databases,
+  services, workerName, hostnames, publicUrls, workerSettings, nodeSettings, databases, mysqlCa, dockerHost,
 }

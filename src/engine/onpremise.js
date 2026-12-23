@@ -2,10 +2,13 @@ const dns = require('node:dns/promises')
 const fs = require('node:fs')
 const net = require('node:net')
 const path = require('node:path')
+const { spawn } = require('node:child_process')
+const { Duplex } = require('node:stream')
 const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
+const { toolEnv } = require('./run')
 const { composeFile, caddyfile, initSql } = require('./compose')
-const { services, hostnames } = require('./services')
+const { services, hostnames, dockerHost } = require('./services')
 
 const portInUse = (port, host) => new Promise(resolve => {
   const server = net.createServer()
@@ -14,9 +17,27 @@ const portInUse = (port, host) => new Promise(resolve => {
   server.listen(port, host, () => server.close(() => resolve(false)))
 })
 
+/** Opens a connection from inside Docker. Errors only close the stream, because the driver reports a lost connection. */
+function dialFromDocker(host, port) {
+  const child = spawn('docker', ['run', '--rm', '-i', '--init', '--add-host', dockerHost + ':host-gateway', 'caddy:2',
+    'nc', '-w', '15', host, String(port)], { stdio: ['pipe', 'pipe', 'ignore'], env: toolEnv(), windowsHide: true })
+  const stream = new Duplex({
+    read() { child.stdout.resume() },
+    write(chunk, encoding, done) { child.stdin.write(chunk, () => done()) },
+    final(done) { child.stdin.end(); done() },
+    destroy(error, done) { child.kill(); done() },
+  })
+  child.stdout.on('data', chunk => { if (!stream.push(chunk)) child.stdout.pause() })
+  child.stdin.on('error', () => {})
+  child.on('error', () => stream.destroy())
+  child.on('close', () => stream.destroy())
+  return stream
+}
+
 class OnPremise {
-  constructor({ run, fetch = globalThis.fetch, store, resolver, busy = portInUse, remember = () => {} }) {
+  constructor({ run, fetch = globalThis.fetch, store, resolver, busy = portInUse, dial = dialFromDocker, remember = () => {} }) {
     this.run = run
+    this.dial = dial
     this.fetch = fetch
     this.store = store
     this.busy = busy
@@ -30,6 +51,14 @@ class OnPremise {
       if ((await this.run('docker', ['compose', 'version'], { allowFailure: true })).code) throw new Stop('dockerMissing')
     } catch (error) { throw error.code === 'toolMissing' ? new Stop('dockerMissing') : error }
     if ((await this.run('docker', ['info'], { allowFailure: true })).code) throw new Stop('dockerStopped')
+  }
+
+  /** Downloads the image that `dial` uses, so that the download does not count as waiting for the server. */
+  async prepareDial() {
+    await this.checkDocker()
+    try { await this.run('docker', ['run', '--rm', 'caddy:2', 'true']) } catch (error) {
+      throw error.code === 'toolFailed' ? new Stop('downloadFailed') : error
+    }
   }
 
   async publicAddress() {
@@ -62,7 +91,7 @@ class OnPremise {
     return this.run('docker', ['compose', '--file', this.store.path('server', 'compose.json'), ...args], options)
   }
 
-  async start({ grant, hosts, urls, email, password, d1 }) {
+  async start({ grant, hosts, urls, email, password, d1, mysql }) {
     const missing = services.find(({ id }) => !grant.release.images?.[id])
     if (missing) throw new Stop('packageMissing', { app: missing.id })
     const { registry } = grant.release
@@ -73,12 +102,16 @@ class OnPremise {
       if (!hash) throw new Stop('toolFailed', { tool: 'docker' })
       this.store.secret('vibeHash', () => hash)
     }
-    writePrivate(this.store.path('server', 'compose.json'), composeFile({ grant, hosts, urls, secret, d1 }))
+    writePrivate(this.store.path('server', 'compose.json'), composeFile({ grant, hosts, urls, secret, d1, mysql }))
     writePrivate(this.store.path('server', 'Caddyfile'), caddyfile({ hosts, email, passwordHash: this.store.secrets.vibeHash }))
-    const init = this.store.path('server', 'init.sql')
-    fs.writeFileSync(init, initSql())
-    // The database container reads this as another user. It holds no secrets.
-    fs.chmodSync(init, 0o644)
+    // Containers read these as another user. They hold no secrets.
+    const publish = (name, text) => {
+      const file = this.store.path('server', name)
+      fs.writeFileSync(file, text)
+      fs.chmodSync(file, 0o644)
+    }
+    if (!mysql) publish('init.sql', initSql())
+    if (mysql?.ca) publish('mysql-ca.pem', mysql.ca)
 
     if (registry) {
       this.remember(registry.password)

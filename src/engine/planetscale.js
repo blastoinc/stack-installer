@@ -100,7 +100,7 @@ class PlanetScale {
     if (!access.host || !access.user || !access.password) throw new Stop('databaseProvider')
     this.remember(access.password)
     await this.createBilling(access)
-    const id = await cloudflare.createHyperdrive(accountId, 'blasto-stack', access)
+    const id = await cloudflare.saveHyperdrive(accountId, 'blasto-stack', access)
     this.store.update({ hyperdriveId: id })
     return id
   }

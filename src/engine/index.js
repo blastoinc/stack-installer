@@ -7,6 +7,7 @@ const { createRunner } = require('./run')
 const { Account } = require('./account')
 const { Cloudflare } = require('./cloudflare')
 const { PlanetScale } = require('./planetscale')
+const { OwnMysql, cloudflareProblem } = require('./mysql')
 const { OnPremise } = require('./onpremise')
 const { Owners } = require('./owners')
 const { unpackPackage } = require('./packages')
@@ -14,7 +15,7 @@ const { services, publicUrls, workerSettings, workerName } = require('./services
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
 const targets = ['cloudflare', 'on-premise']
-const databases = ['mysql', 'd1']
+const databases = ['mysql', 'd1', 'own-mysql']
 const ids = services.map(({ id }) => id)
 
 /** Accepts whatever people type or copy: capitals, https://, www. and a trailing path. */
@@ -33,14 +34,16 @@ function normalizeDomain(input) {
  * `ui` has browser(details), choose(kind, options), confirm(kind, details) and step(id, status).
  */
 class Installer {
-  constructor({ ui, dir, env = process.env, fetch = globalThis.fetch, sleep, run, resolverFor, resolver, connect, busy } = {}) {
+  constructor({ ui, dir, env = process.env, fetch = globalThis.fetch, sleep, run, resolverFor, resolver, connect, busy, dial, lookup } = {}) {
     this.ui = ui
     this.store = new Store(dir)
     this.abort = new AbortController()
     this.hidden = new Set()
     const remember = value => { if (value && String(value).length > 5) this.hidden.add(String(value)) }
     const redact = text => {
-      for (const value of [...this.hidden, ...Object.values(this.store.secrets)]) text = text.replaceAll(value, '[hidden]')
+      // Longest first, so that a short value cannot break up a longer one and leave the rest readable.
+      const values = [...this.hidden, ...Object.values(this.store.secrets)].sort((a, b) => b.length - a.length)
+      for (const value of values) text = text.replaceAll(value, '[hidden]')
       return text
     }
     const signal = this.abort.signal
@@ -56,14 +59,20 @@ class Installer {
     this.account = new Account({ env, fetch, sleep: pause, signal })
     this.cloudflare = new Cloudflare({ ...shared, resolverFor })
     this.planetscale = new PlanetScale({ ...shared, connect })
-    this.onpremise = new OnPremise({ ...shared, resolver, busy })
+    this.onpremise = new OnPremise({ ...shared, resolver, busy, dial })
+    // A password chosen by a person can be short, and addresses contain it in encoded form.
+    const hide = password => { for (const value of [password, encodeURIComponent(password)]) this.hidden.add(value) }
+    this.ownMysql = new OwnMysql({ store: this.store, log, hide, onpremise: this.onpremise, connect, lookup })
     this.owners = new Owners({ fetch, store: this.store, sleep: pause, signal })
     if (sleep) this.planetscale.sleep = sleep
   }
 
   get logFile() { return this.store.path('install.log') }
   /** Choices of an install that already created something. A rerun continues with them. */
-  get saved() { return this.store.state.install ?? null }
+  get saved() {
+    const { install, mysqlServer } = this.store.state
+    return install ? { ...install, ...(install.database === 'own-mysql' && { mysql: mysqlServer }) } : null
+  }
   /** Addresses and sign-in of a finished install. */
   get result() {
     const { result } = this.store.state
@@ -79,6 +88,17 @@ class Installer {
 
   connectCloudflare(options) { return this.cloudflare.signIn(this.ui, options) }
   domains(accountId) { return this.cloudflare.domains(accountId) }
+
+  /**
+   * Tests the customer's own MySQL server for the "own-mysql" choice and keeps it for the install.
+   * A rerun may leave out the details to use the saved ones. The password is never returned.
+   */
+  async connectMysql({ target, host, port, database, user, password }) {
+    if (!targets.includes(target)) throw new Stop('choiceInvalid')
+    const details = { host, port, database, user, password }
+    for (const name of Object.keys(details)) if (details[name] === undefined) delete details[name]
+    return this.ownMysql.test({ target, ...details })
+  }
 
   /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
   async check({ target, accountId, domain }) {
@@ -108,6 +128,7 @@ class Installer {
 
   async install({ target, accountId, domain, database }) {
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
+    if (database === 'own-mysql' && this.ownMysql.current?.target !== target) await this.connectMysql({ target })
     const plan = await this.check({ target, accountId, domain })
     const choice = { target, accountId: accountId ?? null, domain: plan.domain, database }
     if (this.saved && Object.keys(choice).some(key => this.saved[key] !== choice[key])) throw new Stop('installDifferent')
@@ -126,7 +147,7 @@ class Installer {
 
   async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin }) {
     const { cloudflare } = this
-    const binding = database === 'mysql' ? 'hyperdrive' : 'd1'
+    const binding = database === 'd1' ? 'd1' : 'hyperdrive'
     const packs = await this.step('download', async () => {
       const list = {}
       for (const id of ids) list[id] = await unpackPackage(this.shared, id, grant.release.packages?.[id])
@@ -135,6 +156,10 @@ class Installer {
     const databaseId = await this.step('database', async () => {
       if (database === 'mysql') {
         const id = await this.planetscale.provision(this.ui, cloudflare, accountId, begin)
+        return () => id
+      }
+      if (database === 'own-mysql') {
+        const id = await this.connectHyperdrive(accountId, begin)
         return () => id
       }
       begin()
@@ -151,14 +176,36 @@ class Installer {
     })
   }
 
+  /** Points Hyperdrive at the customer's own server. Cloudflare signs in once before it accepts the configuration. */
+  async connectHyperdrive(accountId, begin) {
+    const { store, ownMysql } = this
+    let id = store.state.hyperdriveId
+    if (!id || !ownMysql.unchanged) {
+      try {
+        id = await this.cloudflare.saveHyperdrive(accountId, 'blasto-stack', ownMysql.current, id)
+      } catch (error) { throw cloudflareProblem(error, ownMysql.current.host) }
+      begin()
+      store.update({ hyperdriveId: id })
+      ownMysql.save()
+    }
+    await ownMysql.createBilling()
+    return id
+  }
+
   async installOnPremise({ database, hosts, urls, grant, owner, begin }) {
     const d1 = await this.step('database', async () => {
       if (database === 'mysql') return
+      if (database === 'own-mysql') {
+        begin()
+        this.ownMysql.save()
+        return this.ownMysql.createBilling()
+      }
       return this.onpremise.createD1(this.ui, accounts => accounts.length === 1 ? accounts[0].id
         : this.ui.choose('account', accounts.map(({ id, name }) => ({ value: id, label: name }))))
     })
     begin()
-    await this.step('start', () => this.onpremise.start({ grant, hosts, urls, d1, ...owner }))
+    await this.step('start', () => this.onpremise.start({ grant, hosts, urls, d1, ...owner,
+      mysql: database === 'own-mysql' ? this.ownMysql.current : undefined }))
     // The gateway's password already protects Vibe, so it has no first sign-in to create.
     for (const id of ids) await this.step(id, () => id === 'vibe'
       ? this.owners.waitFor(urls.vibe, id, { authorization: 'Basic ' + Buffer.from(`${owner.email}:${owner.password}`).toString('base64') })
