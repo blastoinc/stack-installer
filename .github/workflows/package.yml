@@ -132,6 +132,9 @@ jobs:
         env:
           AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME }}
 
+      - name: Check that the app contains only compiled output
+        run: node scripts/verify-compiled.js --dir dist
+
       - name: Start the packaged command line
         shell: bash
         run: |

@@ -5,14 +5,20 @@ asar: true
 asarUnpack:
   - node_modules/**/*
 npmRebuild: false
+extraMetadata:
+  main: dist-app/main.js
+# Customers receive compiled output only. scripts/verify-compiled.js checks the result.
 files:
-  - src/**/*
-  - bin/**/*
+  - dist-app/**/*
   - assets/**/*
   - build/icon.png
   - LICENSE
   - package.json
+  - "!{src,bin,test,spec,scripts}/**/*"
   - "!**/*.map"
+  # Dependencies publish source that nothing runs, except the templates that Wrangler reads.
+  - "!node_modules/!(wrangler)/**/*.{ts,tsx,mts,cts,py}"
+  - "!node_modules/wrangler/!(templates)/**/*.{ts,tsx,mts,cts,py}"
 icon: build/icon.png
 artifactName: "Blasto-Stack-${version}-${os}-${arch}.${ext}"
 mac:

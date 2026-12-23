@@ -21,5 +21,6 @@
     "implementation": "https://github.com/blastoinc/admin/pull/9"
   },
   "packageSchema": "blasto.stack.package.v1",
+  "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
   "i18n": "spec/i18n.json"
 }
