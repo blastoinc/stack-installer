@@ -43,6 +43,7 @@ This installer does not set up compute. [Blasto Node](https://blasto.dev/node/) 
 
 - [Installation guide](docs/INSTALL.md) for customers
 - [Maintainer guide](docs/MAINTAINERS.md): how it works, releases, known limits
+- [Sign and distribute the installers](docs/SIGNING.md)
 - [Account service contract](docs/ACCOUNT_API.md): the browser sign-in the installer needs
 
 Use is governed by the [commercial license](LICENSE).

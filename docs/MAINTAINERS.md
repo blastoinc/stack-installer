@@ -51,7 +51,7 @@ Host, port and database are fixed once an install has started. A changed user or
 
 ## Release the installer
 
-CI builds the Mac, Windows and Linux packages for every pull request. They are unsigned. Sign them before giving them to customers, otherwise Mac and Windows show a warning.
+CI builds the Mac, Windows and Linux packages for every pull request. They are unsigned. Give customers only signed packages, otherwise Mac and Windows show a warning. [Sign and distribute the installers](SIGNING.md) explains the signing option, its setup on each system and the public download location.
 
 Update `pscale` by changing the version and all hashes in `src/engine/pscale.json` together.
 
@@ -66,4 +66,5 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 - On-premise D1 covers Core only. If Cloudflare does not let the installer create the D1 key, it asks the customer to choose MySQL.
 - Hyperdrive to a MySQL server on a private network would need a Cloudflare Tunnel, which the installer does not set up.
 - Own MySQL servers were tested with MySQL 8.4 in Docker, not with live Amazon Aurora, Google Cloud SQL or Hyperdrive.
+- Signing has not run with real Apple and Azure credentials.
 - There is no uninstall command. Cloudflare apps, the database and the Docker volumes must be removed by hand.
