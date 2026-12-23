@@ -29,6 +29,7 @@ const recipes = {
   admin: { prepare: install, setup: setup('scripts/setup.mjs'), config: 'wrangler.jsonc' },
   // Core and Bots use one bundle for both databases.
   core: { prepare: dir => install(path.join(dir, 'cloudflare')), config: 'cloudflare/wrangler.jsonc' },
+  'core-safety': { prepare: install, config: 'wrangler.toml' },
   bots: { prepare: install, config: 'wrangler.jsonc' },
   pulse: { prepare: install, setup: setup('scripts/setup.js'), config: 'wrangler.jsonc' },
   vibe: {
@@ -95,6 +96,7 @@ async function build(id, source) {
         compatibility_date: config.compatibility_date, compatibility_flags: config.compatibility_flags,
         durable_objects: config.durable_objects, migrations: config.migrations, rules: config.rules,
         observability: config.observability, vars: config.vars,
+        ...(id === 'core-safety' && { ai: config.ai }),
         ...(config.assets?.directory && { assets: { directory: 'assets', run_worker_first: config.assets.run_worker_first,
           not_found_handling: config.assets.not_found_handling } }),
       },

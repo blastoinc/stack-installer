@@ -1,5 +1,6 @@
 // Runs in CI, where Docker is available. Signs in to a real MySQL server the way an install does.
 const test = require('node:test')
+const dockerOptions = require('./docker')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
@@ -37,6 +38,7 @@ function create(options = {}) {
 const code = expected => error => error.code === expected
 
 test.before(async () => {
+  if (dockerOptions.skip) return
   createCertificates()
   docker(['run', '--detach', '--name', name, '--publish', '33306:3306', '--volume', certificates + ':/certs:ro',
     '--env', 'MYSQL_RANDOM_ROOT_PASSWORD=yes', '--env', 'MYSQL_DATABASE=blasto', '--env', 'MYSQL_USER=app', '--env', 'MYSQL_PASSWORD',
@@ -50,7 +52,7 @@ test.before(async () => {
     await new Promise(resolve => setTimeout(resolve, 2000))
   }
 })
-test.after(() => docker(['rm', '--force', '--volumes', name]))
+test.after(() => !dockerOptions.skip && docker(['rm', '--force', '--volumes', name]))
 
 /** Connects from a container with the address and files that an app would get. */
 async function checkApps(server, encrypted) {
@@ -72,7 +74,7 @@ with sqlalchemy.create_engine(url).connect() as db: print("cipher:" + db.exec_dr
     ['sh', '-c', 'pip install --quiet --root-user-action=ignore sqlalchemy pymysql cryptography && python -c "$0"', python]), encrypted ? cipher : /^cipher:/)
 }
 
-test('a server with an unknown certificate works on a private network', async () => {
+test('a server with an unknown certificate works on a private network', dockerOptions, async () => {
   const mysql = create()
   assert.deepEqual(await mysql.test({ target: 'on-premise', ...details }),
     { host: 'localhost', port: 33306, database: 'blasto', user: 'app', encryption: 'plain' })
@@ -83,7 +85,7 @@ test('a server with an unknown certificate works on a private network', async ()
   await checkApps(mysql.current, false)
 })
 
-test('real answers of the server become clear reasons', async () => {
+test('real answers of the server become clear reasons', dockerOptions, async () => {
   const mysql = create()
   const fails = (changes, expected) => assert.rejects(mysql.test({ target: 'on-premise', ...details, ...changes }), code(expected))
   await fails({ password: 'wrong' }, 'mysqlLogin')
@@ -91,7 +93,7 @@ test('real answers of the server become clear reasons', async () => {
   await fails({ port: 33307 }, 'mysqlUnreachableDocker')
 })
 
-test('Cloudflare installs accept encryption without a known certificate', async () => {
+test('Cloudflare installs accept encryption without a known certificate', dockerOptions, async () => {
   const mysql = create({ lookup: async () => [{ address: '203.0.113.20' }] })
   // Docker's own network address, where the published port answers without the relay.
   const host = docker(['network', 'inspect', 'bridge', '--format', '{{(index .IPAM.Config 0).Gateway}}']).trim()
@@ -99,7 +101,7 @@ test('Cloudflare installs accept encryption without a known certificate', async 
   await assert.rejects(mysql.test({ target: 'cloudflare', ...details, host, password: 'wrong' }), code('mysqlLogin'))
 })
 
-test('a certificate that can be verified is verified by the installer and the apps', async () => {
+test('a certificate that can be verified is verified by the installer and the apps', dockerOptions, async () => {
   tls.setDefaultCACertificates([...tls.getCACertificates('default'), fs.readFileSync(path.join(certificates, 'ca.pem'), 'utf8')])
   const mysql = create()
   assert.equal((await mysql.test({ target: 'on-premise', ...details })).encryption, 'verified')

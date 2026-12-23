@@ -56,17 +56,13 @@ Choose **Install** and keep the window open. At the end you see the address of e
 
 Command Center is installed too, but you cannot sign in to it until Blasto connects an identity service.
 
-## Optional core-safety front door
+## Core-safety front door
 
-For a new installation, use a release that includes [core-safety](https://github.com/blastoinc/core-safety) and a version of Core that verifies signed requests. Set the environment variable `BLASTO_CORE_SAFETY=1` before launching the app or command line. For example, in a POSIX shell run
+[core-safety](https://github.com/blastoinc/core-safety) is always on. Every request to Blasto Core goes through it in `enforce` mode. It blocks harmful content and refuses content requests when screening is unavailable. Core stays private and verifies each request with an Ed25519 public key. The installer generates the matching keys and reuses them on retries.
 
-```sh
-BLASTO_CORE_SAFETY=1 blasto-stack
-```
+To upgrade an older installation, run the installer again from the same account with your saved installer folder. Confirm the review screen to put core-safety in front of Core at the same address. Allow for a brief interruption during the switch. If the release lacks core-safety, the installer stops before creating databases.
 
-Check the mode on the review screen before choosing Install. Without this option, new installs keep direct Core access. A retry remembers the original choice. If the release lacks the proxy, installation stops before creating databases.
-
-The defaults are `CORE_SAFETY_MODE=shadow` and `CORE_SAFETY_FAIL_MODE=closed`. Shadow records what would be blocked while mandatory protections remain active. If screening is unavailable, content requests fail closed. To apply all policy decisions from the start, also set `CORE_SAFETY_MODE=enforce`. The installer only supports closed failure handling. It generates the signing key and configures `BLASTO_CORE_SAFETY_PUBLIC_KEY` on Core automatically.
+No settings are needed. Remove `BLASTO_CORE_SAFETY=0` or any settings that conflict with `CORE_SAFETY_MODE=enforce` and `CORE_SAFETY_FAIL_MODE=closed` before starting the installer.
 
 ### Cloudflare
 
