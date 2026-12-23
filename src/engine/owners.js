@@ -54,15 +54,12 @@ class Owners {
   async claim(id, urls, { email, password }) {
     const claimed = this.store.state.claimed ?? {}
     await this.waitFor(urls[id], id)
-    if (claimed[id]) return
+    // Command Center has no first sign-in to create.
+    if (claimed[id] || id === 'command-center') return
     let path, body
     if (id === 'admin') [path, body] = ['/api/auth/setup', { username: email, password }]
-    else {
-      const setup = this.setups({ email, password, code: await this.invite(urls.admin, { email, password }),
-        secret: name => this.store.secret(name) })[id]
-      if (!setup) return
-      ;[path, body] = setup
-    }
+    else [path, body] = this.setups({ email, password, code: await this.invite(urls.admin, { email, password }),
+      secret: name => this.store.secret(name) })[id]
     const { status } = await this.request(urls[id], path, { body })
     if (status === 402) throw new Stop('licenseRefused')
     if (status >= 300) {
