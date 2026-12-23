@@ -84,6 +84,8 @@ class Account {
     if (status === 401) throw new Stop('signInFirst')
     if (error === 'access_pending') throw new Stop('accessPending')
     if (error === 'no_license') throw new Stop('noLicense')
+    if (error === 'plan_incomplete') throw new Stop('planIncomplete')
+    if (error === 'INSTALLER_RELEASE_UNAVAILABLE') throw new Stop('releaseUnavailable')
     if (status !== 200) throw new Stop('accountResponse')
     return validateGrant(data)
   }

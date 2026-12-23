@@ -40,7 +40,8 @@ test('account problems have their own explanations', async () => {
   assert.deepEqual(foreign.pages, [])
   const denied = account([json({ data: device }), json({ error: 'access_denied' }, 400)])
   await assert.rejects(denied.value.signIn(denied.ui), code('accountDenied'))
-  for (const [error, expected] of [['no_license', 'noLicense'], ['access_pending', 'accessPending']]) {
+  for (const [error, expected] of [['no_license', 'noLicense'], ['access_pending', 'accessPending'],
+    ['plan_incomplete', 'planIncomplete'], ['INSTALLER_RELEASE_UNAVAILABLE', 'releaseUnavailable']]) {
     const { value } = account([json({ error }, 403)])
     value.token = 'access'
     await assert.rejects(value.entitlements('cloudflare'), code(expected))

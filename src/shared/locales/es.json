@@ -108,6 +108,8 @@
   "error.signInFirst": "Su sesión terminó. Inicie sesión de nuevo en su cuenta de Blasto.",
   "error.accessPending": "Su solicitud de acceso anticipado aún está en revisión. Recibirá un correo cuando se apruebe.",
   "error.noLicense": "Su cuenta de Blasto aún no tiene un plan activo. Elija uno en blasto.dev e intente de nuevo.",
+  "error.planIncomplete": "Su plan de Blasto no incluye todas las aplicaciones que instala este programa. No se cambió nada. Escriba a support@blasto.dev para cambiar su plan.",
+  "error.releaseUnavailable": "Esta versión de Blasto aún no está lista para la opción que eligió. No se cambió nada. Intente de nuevo más tarde o escriba a support@blasto.dev.",
   "error.licenseRefused": "Blasto no aceptó la licencia de esta cuenta. Escriba a support@blasto.dev.",
   "error.packageMissing": "{app} falta en esta versión. Escriba a support@blasto.dev.",
   "error.downloadFailed": "La descarga no terminó. Revise su conexión a internet e intente de nuevo.",

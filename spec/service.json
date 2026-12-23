@@ -13,7 +13,8 @@
   "account": {
     "server": "https://admin.blasto.dev",
     "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant"],
-    "status": "proposed"
+    "status": "in_review",
+    "implementation": "https://github.com/blastoinc/admin/pull/9"
   },
   "packageSchema": "blasto.stack.package.v1",
   "i18n": "spec/i18n.json"

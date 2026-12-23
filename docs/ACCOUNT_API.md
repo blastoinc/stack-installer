@@ -1,6 +1,6 @@
 # Account service contract
 
-The installer signs the customer in with their browser and fetches the license and the release. This needs three endpoints on `https://admin.blasto.dev`. **They are not implemented yet.** Until they are, the installer stops at sign-in with a clear message and changes nothing.
+The installer signs the customer in with their browser and fetches the license and the release. This uses three endpoints on `https://admin.blasto.dev`. They are implemented in [blastoinc/admin #9](https://github.com/blastoinc/admin/pull/9). **They are not deployed yet.** Until they are deployed and configured, the installer stops at sign-in with a clear message and changes nothing.
 
 All answers use the Admin envelope: `{"ok": true, "api_version": "1", "data": {...}}` or `{"ok": false, "api_version": "1", "error": "code"}`.
 
@@ -12,13 +12,13 @@ Body: `{"client": "stack-installer", "language": "en"}`
 {
   "device_code": "opaque",
   "user_code": "ABCD-1234",
-  "verification_uri_complete": "https://admin.blasto.dev/device?code=ABCD-1234",
+  "verification_uri_complete": "https://admin.blasto.dev/device?code=ABCD-1234&lang=en",
   "expires_in": 900,
   "interval": 5
 }
 ```
 
-The page must be HTTPS on `blasto.dev` or one of its subdomains. It lets the customer sign in, sign up or use an invite code, shows the code and asks for approval. Show the page in `language`.
+The page must be HTTPS on `blasto.dev` or one of its subdomains. It shows the code, confirms the customer with a code sent by email and asks for approval. New customers find a link to sign up on blasto.dev. The page is shown in `language`.
 
 ## Wait: `POST /api/v1/installer/device/token`
 
@@ -47,9 +47,9 @@ Header: `Authorization: Bearer <access_token>`
 ```
 
 - `packages` is required for `cloudflare` and `images` for `on-premise`. Both have the keys `admin`, `core`, `bots`, `pulse`, `vibe` and `command-center`.
-- Package links and registry credentials should be short-lived. Leave out `registry` if the images are public.
+- Package links work for one hour. Admin does not return `registry` yet, so the images must be readable without a login. Registry credentials must be short-lived.
 - The registry host should be used only by Blasto. The installer signs out of it after the download.
-- Errors: `401` for an ended sign-in, `access_pending` while early access is under review, `no_license` without an active plan.
+- Errors: `401` for an ended sign-in, `access_pending` while early access is under review, `no_license` without an active plan, `plan_incomplete` if the license does not cover every app, `INSTALLER_RELEASE_UNAVAILABLE` if no complete release is published for the target.
 
 ## Without the service
 

@@ -33,7 +33,7 @@ The installer writes its own Compose file. The one in the Core repository passes
 1. Merge the database choice pull requests of the apps. `release.json` builds from `main`, which needs their setup scripts.
 2. Add the repository secret `STACK_READ_TOKEN` with read access to the six app repositories.
 3. Run the **Build stack packages** workflow. It produces one `.tgz` per app and a `release.json` with their hashes.
-4. Publish the packages and the container images, and return them from the [account service](ACCOUNT_API.md).
+4. Publish the container images. Add them to `release.json` and upload it with the packages to the storage of Blasto Admin. The steps are in [Installer sign-in](https://github.com/blastoinc/admin/blob/cursor/installer-sign-in-a6a7/docs/INSTALLER.md) in the Admin repository.
 
 ## Release the installer
 
@@ -43,7 +43,9 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 
 ## Known limits
 
-- The account service does not exist yet, so customers cannot finish an install today.
+- Customers cannot finish an install until the [sign-in service in Admin](https://github.com/blastoinc/admin/pull/9) is deployed and configured and a release is published there.
+- A license must include every app. Blasto Complete on the website does not include Command Center, so its customers would be told that their plan is not enough.
+- Admin returns no registry login, so on-premise images must be readable without one.
 - Installs against live Cloudflare, PlanetScale and Docker registries have not been tested. CI checks the generated files with the real tools and the full flow with fakes.
 - Command Center has no first sign-in. It needs an identity service or a registered SSO client.
 - Vibe on Cloudflare writes its fixed public address in emails, not the address of the customer.
