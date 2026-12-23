@@ -1,0 +1,275 @@
+const screen = document.getElementById('screen')
+const stepper = document.getElementById('steps')
+const languages = document.getElementById('language')
+const theme = document.getElementById('theme')
+const state = { choice: {}, tasks: {} }
+let info, render
+
+const t = (key, vars = {}) => info.catalogs[info.language][key].replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? '')
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props)
+  node.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false))
+  return node
+}
+const button = (key, onclick, className = '') => el('button', { type: 'button', className, onclick }, t(key))
+const actions = (...children) => el('div', { className: 'actions' }, ...children)
+const text = (key, vars, className = '') => el('p', { className }, t(key, vars))
+
+async function call(name, ...args) {
+  const { ok, value, code, message } = await blasto.call(name, ...args)
+  if (!ok) throw Object.assign(new Error(message), { code })
+  return value
+}
+
+/** Shows a screen. `render` is kept so that a language change redraws the same screen. */
+function show(draw, step) {
+  render = () => {
+    document.documentElement.lang = info.language
+    document.getElementById('demo').textContent = t('app.demo')
+    languages.setAttribute('aria-label', t('app.language'))
+    theme.setAttribute('aria-label', t('app.theme'))
+    theme.title = t('app.theme')
+    stepper.hidden = step === undefined
+    stepper.replaceChildren(...['account', 'place', 'database', 'install'].map((name, index) => {
+      const item = el('li', { className: index < step ? 'past' : '' }, t('step.' + name))
+      if (index === step) item.setAttribute('aria-current', 'step')
+      return item
+    }))
+    screen.replaceChildren(...[draw()].flat().filter(Boolean))
+  }
+  render()
+  screen.focus()
+  scrollTo(0, 0)
+}
+const heading = (key, vars) => el('h1', {}, t(key, vars))
+
+/** Runs a slow step behind a waiting screen and offers a retry when it fails. */
+async function attempt(work, { step, back, waiting = 'domain.checking' }) {
+  show(() => [heading(waiting)], step)
+  try { return await work() } catch (error) {
+    failure(error, { step, back, retry: () => attempt(work, { step, back, waiting }) })
+  }
+}
+
+function failure(error, { step, back, retry }) {
+  show(() => [
+    heading('error.title'),
+    el('div', { className: 'card error', role: 'alert' }, el('p', {}, error.message)),
+    actions(button('action.retry', error.code === 'signInFirst' ? signIn : retry, 'primary'), back && button('action.back', back),
+      error.code === 'dockerMissing' && button('action.getDocker', () => call('open', 'docker')),
+      error.code === 'noLicense' && button('action.signUp', () => call('open', 'signUp')),
+      button('action.details', () => call('log'), 'quiet')),
+  ], step)
+}
+
+function options(name, list, selected) {
+  return el('fieldset', { className: 'options' }, list.map(({ value, label, hint, tag }, index) =>
+    el('label', { className: 'option' },
+      el('input', { type: 'radio', name, value, checked: selected ? value === selected : index === 0 }),
+      el('strong', {}, label, tag && el('span', { className: 'tag' }, tag)), hint && el('small', {}, hint))))
+}
+const picked = name => screen.querySelector(`input[name="${name}"]:checked`).value
+
+function welcome() {
+  show(() => [
+    heading('welcome.title'), text('welcome.body'), text('welcome.need'),
+    actions(button('action.start', signIn, 'primary'),
+      info.finished && button('action.showSignIn', async () => finish(await call('result')))),
+    el('div', { className: 'card' }, text('welcome.noAccount'), button('action.signUp', () => call('open', 'signUp'))),
+  ])
+}
+
+async function signIn() {
+  await attempt(async () => {
+    state.user = await call('signIn')
+    if (!info.saved) return place()
+    state.choice = { ...info.saved }
+    if (state.choice.target === 'cloudflare') await call('connectCloudflare')
+    await review()
+  }, { step: 0, back: welcome, waiting: 'browser.blasto' })
+}
+
+function browserScreen({ service, code, canOpen }) {
+  show(() => [
+    heading('browser.' + service),
+    service === 'planetscale' && text('browser.planetscaleHint'),
+    code && el('div', { className: 'card' }, text('browser.code'), el('p', { className: 'code' }, code)),
+    text('browser.wait', {}, 'muted'),
+    canOpen && actions(button('action.openAgain', () => call('open', 'browser'))),
+  ], service === 'blasto' ? 0 : state.installing ? 3 : 1)
+}
+
+function place() {
+  show(() => [
+    heading('place.title'), text('place.signedIn', { email: state.user.email }, 'muted'),
+    options('target', [
+      { value: 'cloudflare', label: t('place.cloudflare'), hint: t('place.cloudflareHint'), tag: t('place.recommended') },
+      { value: 'on-premise', label: t('place.on-premise'), hint: t('place.on-premiseHint') },
+    ], state.choice.target),
+    actions(button('action.continue', () => {
+      state.choice = { target: picked('target') }
+      return state.choice.target === 'cloudflare' ? cloudflare() : audience()
+    }, 'primary')),
+  ], 1)
+}
+
+const cloudflare = change => attempt(async () => {
+  const { accounts } = await call('connectCloudflare', change)
+  state.accounts = accounts
+  await domains(accounts[0].id)
+}, { step: 1, back: place, waiting: 'browser.cloudflare' })
+
+const domains = accountId => attempt(async () => {
+  state.choice.accountId = accountId
+  const list = await call('domains', accountId)
+  show(() => [
+    heading('domain.title'), text('domain.body'),
+    state.accounts.length > 1 && el('label', { className: 'field' }, t('domain.account'),
+      el('select', { onchange: event => domains(event.target.value) },
+        state.accounts.map(({ id, name }) => el('option', { value: id, selected: id === accountId }, name)))),
+    list.length ? options('domain', list.map(({ name }) => ({ value: name, label: name })), state.choice.domain)
+      : el('div', { className: 'card', role: 'alert' }, text('domain.none')),
+    actions(list.length ? button('action.continue', () => {
+      state.choice.domain = picked('domain')
+      database()
+    }, 'primary') : button('action.retry', () => domains(accountId), 'primary'),
+    button('action.back', place), button('action.changeCloudflare', () => cloudflare(true), 'quiet')),
+  ], 1)
+}, { step: 1, back: place })
+
+function audience() {
+  show(() => {
+    const field = el('label', { className: 'field', hidden: !state.choice.domain }, t('domain.label'),
+      el('input', { id: 'domain', placeholder: 'example.com', autocomplete: 'off', spellcheck: false, value: state.choice.domain ?? '' }))
+    const choices = options('audience', [
+      { value: 'local', label: t('domain.local'), hint: t('domain.localHint') },
+      { value: 'public', label: t('domain.public'), hint: t('domain.publicHint') },
+    ], state.choice.domain ? 'public' : 'local')
+    choices.onchange = () => {
+      field.hidden = picked('audience') === 'local'
+      if (!field.hidden) field.querySelector('input').focus()
+    }
+    const next = () => {
+      state.choice.domain = picked('audience') === 'public' ? field.querySelector('input').value : null
+      if (state.choice.domain === '') return field.querySelector('input').focus()
+      database()
+    }
+    field.onkeydown = event => { if (event.key === 'Enter') next() }
+    return [heading('domain.localTitle'), choices, field, actions(button('action.continue', next, 'primary'), button('action.back', place))]
+  }, 1)
+}
+
+function database() {
+  const cloud = state.choice.target === 'cloudflare'
+  const [mysql, d1] = cloud ? ['database.mysql', 'database.d1'] : ['database.localMysql', 'database.localD1']
+  show(() => [
+    heading('database.title'),
+    options('database', [
+      { value: 'mysql', label: t(mysql), hint: t(mysql + 'Hint'), tag: t('place.recommended') },
+      { value: 'd1', label: t(d1), hint: t(d1 + 'Hint') },
+    ], state.choice.database),
+    actions(button('action.continue', () => {
+      state.choice.database = picked('database')
+      review()
+    }, 'primary'), button('action.back', () => cloud ? domains(state.choice.accountId) : audience())),
+  ], 2)
+}
+
+const review = () => attempt(async () => {
+  state.plan = await call('check', state.choice)
+  show(() => [
+    heading('review.title'), info.saved && text('review.resume'),
+    el('div', { className: 'card' }, el('dl', {},
+      el('dt', {}, t('review.place')), el('dd', {}, t('place.' + state.choice.target)),
+      el('dt', {}, t('review.database')), el('dd', {}, t(state.plan.database)))),
+    el('h2', {}, t('review.addresses')),
+    el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
+      el('li', {}, el('span', { className: 'grow' }, name), el('span', { className: 'url' }, url))))),
+    actions(button('action.install', install, 'primary'), !info.saved && button('action.back', database)),
+  ], 3)
+}, { step: 3, back: info.saved ? welcome : state.choice.target === 'cloudflare' ? () => domains(state.choice.accountId) : audience })
+
+function progress() {
+  show(() => [
+    heading('progress.title'), text('progress.body'),
+    el('div', { className: 'card' }, el('ul', { className: 'list', ariaLive: 'polite' }, state.plan.steps.map(({ id }) =>
+      el('li', { className: state.tasks[id] ?? '' }, el('span', { className: 'mark', ariaHidden: 'true' }), taskName(id))))),
+  ], 3)
+}
+function taskName(id) {
+  const app = state.plan.apps.find(item => item.id === id)
+  return app ? t('task.app', { app: app.name }) : t('task.' + id)
+}
+
+async function install() {
+  state.tasks = {}
+  state.installing = true
+  progress()
+  try { finish(await call('install', state.choice)) } catch (error) {
+    // Something may have been created, which fixes the choices for the next try.
+    info = { ...await call('info'), language: info.language }
+    failure(error, { step: 3, retry: install, back: info.saved ? undefined : database })
+  } finally { state.installing = false }
+}
+
+function finish(result) {
+  const copy = value => {
+    const node = button('action.copy', async () => {
+      await call('copy', value)
+      node.textContent = t('action.copied')
+    })
+    return node
+  }
+  show(() => [
+    heading('finish.title'), text('finish.body'),
+    el('div', { className: 'card' },
+      el('ul', { className: 'list' },
+        el('li', {}, el('span', { className: 'grow' }, el('small', {}, t('finish.user')), result.email), copy(result.email)),
+        el('li', {}, el('span', { className: 'grow' }, el('small', {}, t('finish.password')), result.password), copy(result.password))),
+      text('finish.keep', {}, 'muted')),
+    el('div', { className: 'card' }, el('ul', { className: 'list' }, result.apps.map(({ id, name, url }) => {
+      const open = button('action.open', () => call('open', id))
+      open.setAttribute('aria-label', t('action.open') + ' ' + name)
+      return el('li', {}, el('span', { className: 'grow' }, name, el('div', { className: 'url' }, url)), open)
+    })), text('finish.commandCenter', {}, 'muted')),
+    el('h2', {}, t('finish.node')), text('finish.nodeBody'), el('pre', {}, result.command),
+    actions(button('finish.nodeLink', () => call('open', 'node')), copy(result.command)),
+  ])
+}
+
+function ask({ id, name, kind, options: list, price }) {
+  const reply = value => {
+    call('answer', id, value)
+    progress()
+  }
+  show(() => name === 'confirm' ? [
+    heading('cost.title'), price ? text('cost.price', { price }) : text('cost.unknown'), text('cost.note'),
+    actions(button('action.agree', () => reply(true), 'primary'), button('action.decline', () => reply(false))),
+  ] : [
+    heading('choose.' + kind), options('answer', list), actions(button('action.continue', () => reply(picked('answer')), 'primary')),
+  ], 3)
+}
+
+blasto.onEvent((name, value) => {
+  if (name === 'browser') browserScreen(value)
+  if (name === 'question') ask(value)
+  if (name === 'step') {
+    state.tasks[value.id] = value.status
+    progress()
+  }
+})
+
+theme.onclick = () => document.documentElement.classList.toggle('dark')
+languages.onchange = async () => {
+  info.language = languages.value
+  await call('language', info.language)
+  render()
+}
+blasto.call('info').then(({ value }) => {
+  info = value
+  languages.value = info.language
+  document.getElementById('demo').hidden = !info.demo
+  document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches)
+  welcome()
+})
