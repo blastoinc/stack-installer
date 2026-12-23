@@ -50,7 +50,7 @@ const minifiedProblem = ({ name, read }) => workerFile.test(name) && /^([ \t]+\S
 
 function verifyAsar(file) {
   report(file, readAsar(file), ['dist-app/main.js', 'dist-app/preload.js', 'dist-app/cli.js', 'dist-app/renderer/index.html',
-    'dist-app/workers/vibe-heartbeat.mjs', 'dist-app/workers/command-center-identity.mjs'], entry => {
+    'dist-app/workers/vibe-heartbeat.mjs'], entry => {
     // Published dependencies keep their own folder names, such as wrangler/bin.
     if (entry.name.startsWith('node_modules/')) return runtimeSource.test(entry.name) ? undefined : rawProblem(entry)
     return rawProblem(entry) ?? testProblem(entry) ?? (sourcePath.test(entry.name) ? `${entry.name} is raw source` : mapProblem(entry) ?? minifiedProblem(entry))

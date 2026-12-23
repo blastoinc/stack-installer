@@ -3,7 +3,7 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { Installer, services } = require('../engine')
 const { DemoInstaller } = require('../engine/demo')
-const { catalogs, language, translator, explain, taskName, databaseKey, nodeCommand, appPage } = require('../shared/i18n')
+const { catalogs, language, translator, explain, taskName, databaseKey, nodeCommand, commandCenterClosed } = require('../shared/i18n')
 
 const demo = process.argv.includes('--demo')
 const page = path.join(__dirname, 'renderer/index.html')
@@ -37,7 +37,8 @@ const ui = {
 }
 
 const present = result => result && {
-  ...result, apps: services.map(({ id, name }) => ({ id, name, url: appPage(result, id) })), command: nodeCommand(result.urls),
+  ...result, apps: services.map(({ id, name }) => ({ id, name, url: result.urls[id] })), command: nodeCommand(result.urls),
+  commandCenterClosed: commandCenterClosed(result),
 }
 
 const handlers = {
@@ -66,7 +67,7 @@ const handlers = {
   },
   open(name) {
     const app = services.find(({ id }) => id === name)
-    const url = name === 'browser' ? lastPage : app ? installer.result && appPage(installer.result, name) : pages[name]
+    const url = name === 'browser' ? lastPage : app ? installer.result?.urls[name] : pages[name]
     if (url && !demo) return shell.openExternal(url)
   },
   copy: text => clipboard.writeText(String(text)),

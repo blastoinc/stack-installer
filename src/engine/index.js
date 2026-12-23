@@ -12,7 +12,7 @@ const { OwnMysql, cloudflareProblem } = require('./mysql')
 const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
-const { services, publicUrls, workerSettings, workerName } = require('./services')
+const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
 const targets = ['cloudflare', 'on-premise']
@@ -148,20 +148,27 @@ class Installer {
     const owner = { email, password: this.store.secret('password', readablePassword) }
     // Recorded with the first thing that is created, so a stopped attempt can still be changed.
     const begin = () => this.store.update({ install: choice, email, domain: plan.domain, hosts: plan.hosts ?? null })
+    const apps = ssoApps(target, plan.urls)
 
-    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin })
-    else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin })
+    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin, apps })
+    else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps })
     await this.step('verify', async () => {
       // On-premise the vibe-heartbeat container sends the first ones when it starts.
       if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe)
-      await this.owners.verify(target, plan.urls, owner)
+      await this.owners.verify(target, plan.urls, owner, apps)
     })
     // Reusing Hyperdrive can skip begin() on upgrades.
     this.store.update({ install: choice, result: { target, database, email, version: grant.release.version, urls: plan.urls } })
     return this.result
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety }) {
+  /** Creates the owner in Core and registers the apps there. The other apps have no accounts of their own. */
+  async prepareCore({ urls, grant, owner, apps }) {
+    await this.owners.claim(urls.core, owner)
+    await this.owners.register(urls, apps, grant.license.tenant_id)
+  }
+
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps }) {
     const { cloudflare } = this
     // Capture ownership before begin() or deploy() records anything from this attempt.
     const { deployed, hosts: previousHosts } = this.store.state
@@ -194,20 +201,23 @@ class Installer {
       return id => created[id]
     })
     const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name) })
-    const companion = id => cloudflare.deployCompanion({ id, accountId, settings: settings[id], hosts, zoneId })
     Object.assign(settings.core.vars, safety.core)
     for (const id of ids) await this.step(id, async () => {
-      // Command Center is bound to its identity service, which must exist first.
-      if (id === 'command-center') await companion('command-center-identity')
       await cloudflare.deploy({ id, accountId, pack: packs[id], database: binding, databaseId: databaseId(id), settings: settings[id] })
       if (id === 'core') {
+        // Core has no address of its own. Everything, including the setup below, reaches it through core-safety.
         await cloudflare.deploy({ id: 'core-safety', accountId, pack: packs['core-safety'], database: binding, settings: safety })
         await cloudflare.attach(accountId, 'core-safety', hosts.core, zoneId, { migrateCore })
-      } else await cloudflare.attach(accountId, id, hosts[id], zoneId)
-      await this.owners.claim(id, urls, owner)
+        await this.prepareCore({ urls, grant, owner, apps })
+      } else {
+        // An earlier version put its own sign-in in front of Command Center.
+        if (id === 'command-center') await cloudflare.retire(accountId, 'command-center-identity', zoneId)
+        await cloudflare.attach(accountId, id, hosts[id], zoneId)
+        await this.owners.open(id, urls, owner)
+      }
       if (id === 'pulse') await this.owners.link(urls, owner)
-      if (id === 'vibe') await companion('vibe-heartbeat')
-      if (id === 'command-center') await this.owners.openCommandCenter(urls, owner)
+      if (id === 'vibe')
+        await cloudflare.deployCompanion({ id: 'vibe-heartbeat', accountId, settings: settings['vibe-heartbeat'] })
       if (database === 'd1') await cloudflare.verifyD1(accountId, id, databaseId(id))
     })
   }
@@ -228,7 +238,7 @@ class Installer {
     return id
   }
 
-  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety }) {
+  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps }) {
     const d1 = await this.step('database', async () => {
       if (database === 'mysql') return
       if (database === 'own-mysql') {
@@ -243,11 +253,10 @@ class Installer {
     await this.step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined }))
     for (const id of ids) await this.step(id, async () => {
-      // The gateway's password already protects Vibe, so it has no first sign-in to create.
-      if (id === 'vibe') return this.owners.waitFor(urls.vibe, id, { authorization: basicAuth(owner) })
-      // Its identity service runs only on Cloudflare.
-      if (id === 'command-center') return this.owners.waitFor(urls[id], id)
-      await this.owners.claim(id, urls, owner)
+      if (id === 'core') return this.prepareCore({ urls, grant, owner, apps })
+      // Here the gateway asks for the password of Vibe. See ssoApps for the apps without shared sign-in.
+      if (!apps.includes(id)) return this.owners.waitFor(urls[id], id, id === 'vibe' ? { authorization: basicAuth(owner) } : {})
+      await this.owners.open(id, urls, owner)
       if (id === 'pulse') await this.owners.link(urls, owner)
     })
   }
