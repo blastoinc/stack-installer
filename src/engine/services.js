@@ -33,6 +33,25 @@ const ssoClient = (id, urls) => ({
   backchannel_logout_uri: urls[id] + ssoPath + 'backchannel-logout',
 })
 
+/**
+ * The desktop and mobile apps as clients in Core, the same in every install. They are public: an app on a customer's
+ * device cannot keep a secret, so they have none and use PKCE. Core accepts any port in place of the star.
+ */
+const nativeClients = [
+  { id: 'vibe', name: 'Blasto Vibe', link: 'blasto-vibe://auth/callback', desktopLink: true },
+  { id: 'bots', name: 'Blasto Bots', link: 'blasto-bots://auth/callback', desktopLink: true },
+  { id: 'pulse', name: 'Blasto Pulse', link: 'blasto-pulse://auth/callback', desktopLink: true },
+  { id: 'command-center', name: 'Command Center', link: 'blasto-command-center://auth/callback', desktopLink: false },
+].flatMap(({ id, name, link, desktopLink }) => {
+  const app = id.replace('-', '_')
+  return [
+    { client_id: id + '-desktop', app, name: name + ' Desktop', public: true,
+      redirect_uris: ['http://127.0.0.1:*/auth/callback', ...(desktopLink ? [link] : [])], post_logout_redirect_uris: [] },
+    { client_id: id + '-mobile', app, name: name + ' Mobile', public: true,
+      redirect_uris: [link], post_logout_redirect_uris: [link] },
+  ]
+})
+
 function license(grant) {
   return {
     ADMIN_PUBLIC_URL: new URL(grant.license.server).origin,
@@ -149,5 +168,5 @@ function nodeSettings({ grant, urls, secret, local, d1, mysql }) {
 
 module.exports = {
   services, companions, workerName, hostnames, publicUrls, workerSettings, nodeSettings, heartbeatTokens, d1Tables, databases, mysqlCa,
-  dockerHost, ssoApps, ssoPath, ssoSecret, ssoClient,
+  dockerHost, ssoApps, ssoPath, ssoSecret, ssoClient, nativeClients,
 }

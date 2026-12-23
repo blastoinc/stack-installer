@@ -57,10 +57,10 @@ const redirect = (location, cookie) =>
 
 /**
  * Fake Core and the sign-in of the other apps, with the rules of the real ones that matter here. `settings` returns the
- * settings that the installer gave an app. Returns nothing for requests that have to do with something else.
+ * settings that the installer gave an app, and `builtin` are the clients that Core has by itself. Returns nothing for requests that have to do with something else.
  */
-function sharedSignIn(settings) {
-  const core = { owner: null, clients: new Map(), apps: { bots: { role: 'owner' } }, codes: new Map(), logouts: 0 }
+function sharedSignIn(settings, builtin) {
+  const core = { owner: null, clients: new Map(builtin.map(client => [client.client_id, client])), apps: { bots: { role: 'owner' } }, codes: new Map(), logouts: 0 }
   const coreCookie = 'blasto_core=core-session', appCookie = 'blasto_session=abc'
   const known = ({ username, email, password }) => core.owner && [username, email].includes(core.owner.email) && password === core.owner.password
 
@@ -83,6 +83,7 @@ function sharedSignIn(settings) {
         if (method === 'PATCH') core.apps = body.apps
         return json({ id: 'owner', apps: core.apps })
       }
+      if (method === 'POST' && body.public && 'client_secret' in body) return json({}, 400)
       if (method === 'POST') core.clients.set(body.client_id, { ...core.clients.get(body.client_id), ...body })
       return json({ clients: [...core.clients.values()].map(({ client_secret, ...client }) => ({ ...client, has_secret: Boolean(client_secret) })) })
     }
@@ -126,9 +127,11 @@ function sharedSignIn(settings) {
  * `mysql` receives the connection options and may return the error that the server answers with.
  * `tables` changes the tables of a D1 database, and `answer` may replace the response of an app.
  * `routes` are the Worker routes of the domain, and `core` in the result is the state of the fake Core.
+ * `builtin` are the clients that a newer Core has before the installer registers any.
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
-  mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [] } = {}) {
+  mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [],
+  builtin = [] } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -139,7 +142,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     const compose = fs.readFileSync(path.join(dir, 'state', 'server', 'compose.json'), 'utf8')
     return JSON.parse(compose.replaceAll('$$', '$')).services[id].environment
   }
-  const shared = sharedSignIn(settings)
+  const shared = sharedSignIn(settings, builtin)
 
   async function fetch(input, options = {}) {
     const url = new URL(input)

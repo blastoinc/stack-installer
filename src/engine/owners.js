@@ -1,5 +1,7 @@
 const { Stop } = require('./stop')
-const { services, heartbeatTokens, ssoPath, ssoSecret, ssoClient } = require('./services')
+const { services, heartbeatTokens, ssoPath, ssoSecret, ssoClient, nativeClients } = require('./services')
+
+const clientsPath = '/api/admin/sso/clients'
 
 const basicAuth = ({ email, password }) => 'Basic ' + Buffer.from(`${email}:${password}`).toString('base64')
 
@@ -81,18 +83,27 @@ class Owners {
     store.update({ claimed: { ...claimed, core: true } })
   }
 
-  /** Registers the apps in Core. Every run sends the same clients and secrets and keeps addresses added by the customer. */
+  /** Calls Core with its service token and returns the data. `accepts` may ask for more than a successful answer. */
+  async askCore(urls, path, { accepts = Boolean, ...options } = {}) {
+    const { data } = await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, path, { ...options,
+      authorization: 'Bearer ' + this.store.secret('coreToken'), ready: (status, data) => status < 300 && Boolean(accepts(data)) })
+    return data
+  }
+
+  /**
+   * Registers the apps in Core, and their desktop and mobile apps as public clients without a secret. Newer versions of
+   * Core list those already. Every run sends the same clients and secrets and keeps names and addresses of the customer.
+   */
   async register(urls, apps, tenant) {
-    const secret = name => this.store.secret(name)
-    const call = async (path, options) => (await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, path,
-      { ...options, authorization: 'Bearer ' + secret('coreToken'), ready: (status, data) => status < 300 && Boolean(data) })).data
-    const clients = '/api/admin/sso/clients', user = '/api/users/owner'
-    const { clients: saved = [] } = await call(clients)
-    for (const id of apps) {
-      const client = ssoClient(id, urls), known = saved.find(({ client_id }) => client_id === client.client_id)
-      for (const list of ['redirect_uris', 'post_logout_redirect_uris'])
-        client[list] = [...new Set([...client[list], ...known?.[list] ?? []])]
-      await call(clients, { body: { ...client, name: known?.name ?? client.name, client_secret: ssoSecret(id, secret) } })
+    const call = (path, options) => this.askCore(urls, path, options)
+    const user = '/api/users/owner'
+    const { clients: saved = [] } = await call(clientsPath)
+    const web = apps.map(id => ({ ...ssoClient(id, urls), client_secret: ssoSecret(id, name => this.store.secret(name)) }))
+    for (const client of [...web, ...nativeClients]) {
+      const known = saved.find(({ client_id }) => client_id === client.client_id)
+      const merged = list => [...new Set([...client[list], ...known?.[list] ?? []])]
+      await call(clientsPath, { body: { ...client, name: known?.name ?? client.name,
+        redirect_uris: merged('redirect_uris'), post_logout_redirect_uris: merged('post_logout_redirect_uris') } })
     }
     if (!tenant || !apps.includes('command-center')) return
     // The owner may open every app already. Command Center also compares the tenant with the one in the license.
@@ -165,12 +176,15 @@ class Owners {
   }
 
   /**
-   * The last step. Signs in to Core once and opens every app with that session. Then asks each app whether it is healthy
-   * and has finished its setup. `apps` are the ones that sign in through Core.
+   * The last step. Checks that Core knows the desktop and mobile apps as public clients. Signs in to Core once and opens
+   * every app with that session. Then asks each app whether it is healthy and has finished its setup. `apps` are the ones
+   * that sign in through Core.
    */
   async verify(target, urls, owner, apps) {
     await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, '/.well-known/openid-configuration', { ready: (status, data) =>
       status < 300 && data?.issuer === urls.core && data.authorization_endpoint === urls.core + '/authorize' })
+    await this.askCore(urls, clientsPath, { accepts: data => nativeClients.every(native =>
+      data?.clients?.some(client => client.client_id === native.client_id && client.public === true)) })
     const coreCookie = await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
     for (const { id: app } of services) {
       const { health, page, finished } = checks[app]

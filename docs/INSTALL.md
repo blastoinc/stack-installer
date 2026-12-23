@@ -54,7 +54,7 @@ If the password changes later, open the installer again and sign in. It notices 
 
 Choose **Install** and keep the window open. The apps are connected to each other for you. The last step, **Check every app**, confirms that each app is healthy, opens with your Blasto account and has finished its setup. Only then does the installer say that Blasto is ready.
 
-At the end you see the address of each app and your account. One account opens every app: sign in once, and the other apps know you. When you sign out of one, you are signed out of all of them. You add other people in Core and choose there which apps each person may open. Save the password in your password manager. You can open the installer again on the same computer to see it.
+At the end you see the address of each app and your account. One account opens every app: sign in once, and the other apps know you. When you sign out of one, you are signed out of all of them. The installer also registers the desktop and mobile apps of Vibe, Bots, Pulse and Command Center in Core for this shared sign-in. You do not need to set that up yourself. You add other people in Core and choose there which apps each person may open. Save the password in your password manager. You can open the installer again on the same computer to see it.
 
 Two things are different on your own computer or server:
 
@@ -85,4 +85,4 @@ Read the message and choose **Try again**. The installer continues where it stop
 
 To repair an existing install, open the installer on the same computer, sign in and choose **Install** again. The last check signs in to Core with the password from this installer. If you changed that password, or turned on a second sign-in step, the check stops at Core. Undo that change before a repair and make it again afterwards.
 
-If an older version of this installer set up your apps, a repair moves them to the shared account. Command Center loses its separate sign-in.
+If an older version of this installer set up your apps, a repair moves them to the shared account. Command Center loses its separate sign-in. A repair also registers the desktop and mobile apps in Core. Names and addresses that you changed there stay.

@@ -93,13 +93,29 @@ test('Vibe gets heartbeats from a scheduled Worker and the first ones from the i
 })
 
 const ssoIds = ['admin', 'bots', 'pulse', 'vibe', 'command-center']
+// Written out in full, because the installed apps depend on these exact values.
+const loopback = 'http://127.0.0.1:*/auth/callback'
+const native = [
+  ['vibe-desktop', 'vibe', 'Blasto Vibe Desktop', [loopback, 'blasto-vibe://auth/callback'], []],
+  ['vibe-mobile', 'vibe', 'Blasto Vibe Mobile', ['blasto-vibe://auth/callback'], ['blasto-vibe://auth/callback']],
+  ['bots-desktop', 'bots', 'Blasto Bots Desktop', [loopback, 'blasto-bots://auth/callback'], []],
+  ['bots-mobile', 'bots', 'Blasto Bots Mobile', ['blasto-bots://auth/callback'], ['blasto-bots://auth/callback']],
+  ['pulse-desktop', 'pulse', 'Blasto Pulse Desktop', [loopback, 'blasto-pulse://auth/callback'], []],
+  ['pulse-mobile', 'pulse', 'Blasto Pulse Mobile', ['blasto-pulse://auth/callback'], ['blasto-pulse://auth/callback']],
+  ['command-center-desktop', 'command_center', 'Command Center Desktop', [loopback], []],
+  ['command-center-mobile', 'command_center', 'Command Center Mobile',
+    ['blasto-command-center://auth/callback'], ['blasto-command-center://auth/callback']],
+].map(([client_id, app, name, redirect_uris, post_logout_redirect_uris]) =>
+  ({ client_id, app, name, public: true, redirect_uris, post_logout_redirect_uris }))
+const nativeIds = native.map(({ client_id }) => client_id)
+const onPremise = { target: 'on-premise', domain: null, database: 'mysql' }
 
 test('Core knows every app as a client, and every app signs in through Core', async () => {
   const { create, commands, requests, core } = await world()
   const installer = create()
   await installer.signIn('en')
   const { urls } = await installer.install({ ...cloud, database: 'd1' })
-  assert.deepEqual([...core.clients.keys()], ssoIds)
+  assert.deepEqual([...core.clients.keys()], [...ssoIds, ...nativeIds])
   const deploys = appDeploys(commands)
   for (const id of ssoIds) {
     const { config, secrets } = deploys.find(({ config }) => config.name === 'blasto-' + id)
@@ -153,7 +169,7 @@ test('a repair keeps the clients, their secrets and addresses that the customer 
   const third = create()
   await third.signIn('en')
   await third.install(third.saved)
-  assert.equal(core.clients.size, 6)
+  assert.equal(core.clients.size, ssoIds.length + nativeIds.length + 1)
   assert.equal(core.clients.get('bots').name, 'Our bots')
   assert.deepEqual(core.clients.get('bots').redirect_uris,
     ['https://bots.example.com/api/auth/sso/callback', 'https://bots.example.net/api/auth/sso/callback'])
@@ -162,6 +178,60 @@ test('a repair keeps the clients, their secrets and addresses that the customer 
   const uploads = appDeploys(commands).filter(({ config }) => config.name === 'blasto-bots')
   assert.equal(uploads.length, 3)
   assert.equal(new Set(uploads.map(({ secrets }) => secrets.CORE_SSO_CLIENT_SECRET)).size, 1)
+})
+
+test('the desktop and mobile apps are public clients without a secret on both targets', async () => {
+  for (const choice of [{ ...cloud, database: 'd1' }, onPremise]) {
+    // A newer Core has these clients before the installer sends them.
+    for (const builtin of [[], structuredClone(native)]) {
+      const { create, requests, core } = await world({ builtin })
+      const installer = create()
+      await installer.signIn('en')
+      await installer.install(choice)
+      assert.deepEqual(nativeIds.map(id => core.clients.get(id)), native)
+      const sent = requests.filter(({ method, url, body }) =>
+        method === 'POST' && url.endsWith('/api/admin/sso/clients') && nativeIds.includes(body.client_id))
+      assert.deepEqual(sent.map(({ body }) => body), native)
+      assert.deepEqual(Object.keys(installer.store.secrets).filter(name => /desktop|mobile/.test(name)), [])
+    }
+  }
+})
+
+test('a repair adds missing desktop and mobile apps and keeps what the customer changed', async () => {
+  for (const choice of [{ ...cloud, database: 'd1' }, onPremise]) {
+    const { create, core } = await world()
+    const first = create()
+    await first.signIn('en')
+    await first.install(choice)
+    // An install by an earlier version has only the web clients.
+    core.clients.delete('pulse-mobile')
+    const desktop = core.clients.get('vibe-desktop'), mobile = core.clients.get('bots-mobile')
+    desktop.name = 'Our Vibe'
+    desktop.redirect_uris = [...desktop.redirect_uris, 'http://localhost:*/auth/callback']
+    mobile.post_logout_redirect_uris = [...mobile.post_logout_redirect_uris, 'https://bots.example.net/']
+    const expected = native.map(client => structuredClone(core.clients.get(client.client_id) ?? client))
+    const again = create()
+    await again.signIn('en')
+    await again.install(again.saved)
+    assert.deepEqual(nativeIds.map(id => core.clients.get(id)), expected)
+  }
+})
+
+test('the final check stops when Core does not list a desktop or mobile app as a public client', async () => {
+  const lists = [
+    [],
+    native.filter(({ client_id }) => client_id !== 'command-center-mobile'),
+    native.map(client => client.client_id === 'vibe-desktop' ? { ...client, public: false } : client),
+  ]
+  for (const choice of [{ ...cloud, database: 'd1' }, onPremise]) for (const clients of lists) {
+    const { create, steps } = await world({ answer: ({ url, method }) =>
+      method === 'GET' && url.pathname === '/api/admin/sso/clients' ? json({ clients }) : undefined })
+    const installer = create()
+    await installer.signIn('en')
+    await assert.rejects(installer.install(choice), failed('ssoFailed', 'core'))
+    assert.ok(steps.includes('verify:active'))
+    assert.equal(installer.result, null)
+  }
 })
 
 test('the sign-in Worker of earlier versions is removed, but only if this installer created it', async () => {
@@ -388,7 +458,7 @@ test('on-premise for one computer keeps everything on loopback', async () => {
   assert.equal(requests.filter(({ url }) => url.endsWith('/api/settings')).length, 2)
   assert.equal(steps.at(-1), 'verify:done')
   // Vibe and Command Center cannot use the shared sign-in here.
-  assert.deepEqual([...core.clients.keys()], ['admin', 'bots', 'pulse'])
+  assert.deepEqual([...core.clients.keys()], ['admin', 'bots', 'pulse', ...nativeIds])
   for (const id of ['admin', 'bots', 'pulse']) {
     assert.equal(services[id].environment.CORE_SSO_URL, 'http://localhost:8765')
     assert.equal(services[id].environment.CORE_SSO_CLIENT_ID, id)
@@ -423,7 +493,7 @@ test('on-premise with a domain checks DNS first and shares the sign-in with Comm
   const file = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8'))
   assert.deepEqual(file.services.gateway.ports, ['80:80', '443:443'])
   assert.ok(file.services.gateway.networks.default.aliases.includes('admin.example.com'))
-  assert.deepEqual([...core.clients.keys()], ['admin', 'bots', 'pulse', 'command-center'])
+  assert.deepEqual([...core.clients.keys()], ['admin', 'bots', 'pulse', 'command-center', ...nativeIds])
   assert.equal(file.services['command-center'].environment.CORE_SSO_URL, 'https://core.example.com')
   assert.equal(file.services.vibe.environment.CORE_SSO_URL, undefined)
 })

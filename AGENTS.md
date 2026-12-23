@@ -7,6 +7,7 @@ The user knows at most their domain. Never add a question for a key, token, conn
 - Never replace a DNS record, app or database that this installer did not create.
 - Secrets go to `secrets.json`, standard input or private temporary files. Never put them in arguments, logs or error text.
 - Core owns every account and permission. Never create an owner in another app. A new app signs in through Core: add it to `services`, `ssoApps` and the checks in `src/engine/owners.js`, and update `spec/shared-sign-in.blastospec`.
+- The desktop and mobile apps are public clients in Core: `nativeClients` in `src/engine/services.js`. Register all of them on both targets in every run, check them in `Owners.verify`, and never create or send a secret for them. Keep them the same as in Core and `spec/shared-sign-in.blastospec`.
 - Repeated installs must keep client secrets and whatever the customer changed in Core.
 - Report expected problems as `Stop` codes with one plain sentence in both languages. Spanish uses formal usted. No em dashes.
 - Blasto Node installs compute and AI workers. Refer to its app and its command line, and do not install it here.

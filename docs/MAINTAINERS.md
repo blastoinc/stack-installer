@@ -42,7 +42,7 @@ Earlier versions also uploaded `blasto-command-center-identity`, with a route fo
 Each person has one account, in Core. Core is an OpenID Connect provider and decides who may open which app and with which role. The apps create no accounts. The full contract is in [spec/shared-sign-in.blastospec](../spec/shared-sign-in.blastospec).
 
 1. `Owners.claim` creates the owner with `POST /auth/setup` in Core. This needs `CORE_API_TOKEN` and an invite code. Admin cannot issue the code, because nobody can sign in to Admin before Core works. The installer therefore generates one code and gives it to Core as `BLASTO_INVITE_CODES`. Core describes that variable as an override for offline use and logs a warning about it. The code opens nothing by itself: setup also needs the token and is refused once there is an owner.
-2. `Owners.register` saves one confidential client per app with `POST /api/admin/sso/clients`, authorized by `CORE_API_TOKEN`. The client secrets are generated here and stay in `secrets.json`, so every run sends the same ones. Core updates a client that it already knows. Addresses and names that the customer added in Core stay.
+2. `Owners.register` saves one confidential client per app with `POST /api/admin/sso/clients`, authorized by `CORE_API_TOKEN`. The client secrets are generated here and stay in `secrets.json`, so every run sends the same ones. Core updates a client that it already knows. Addresses and names that the customer added in Core stay. The same step registers the [desktop and mobile apps](#desktop-and-mobile-apps).
 3. Core compares the tenant of the license when somebody opens Command Center. The installer saves it as `scopes.tenant_id` in the access of the owner. **Anyone else who gets access to Command Center needs the same scope in Core.**
 4. `Owners.open` signs in to an app like a browser that knows only Core. This also makes the app create its tables.
 
@@ -60,6 +60,14 @@ Older phone and desktop apps still send the email and password to the app, which
 - **Vibe on-premise.** Its image has no sign-in pages, so the gateway keeps asking for the password.
 - **Command Center on one computer.** It accepts only a Core with an HTTPS address. With a domain it takes part.
 
+### Desktop and mobile apps
+
+`nativeClients` in `src/engine/services.js` lists eight more clients: `vibe`, `bots`, `pulse` and `command-center`, each with `-desktop` and `-mobile`. `Owners.register` sends them in every install and repair on both targets, also where the web app itself cannot use the shared sign-in.
+
+They are public clients. An app on somebody's device cannot keep a secret, so the installer never creates or sends one, and Core refuses a public client that comes with one. PKCE protects the sign-in instead. Desktop apps return to `http://127.0.0.1:*/auth/callback`, where Core accepts any port, and all except Command Center also to their own link, such as `blasto-vibe://auth/callback`. Mobile apps use only that link.
+
+Newer versions of Core have these clients built in and list them from the start. The installer still sends them, together with the names and addresses that Core lists, so both versions end with the same clients. Core then stores them, and the stored ones replace the built-in ones. If the addresses change, change them in Core and here.
+
 ## Links between the apps
 
 Bots and Pulse get `CORE_URL`, `VIBE_URL` and `CORE_API_TOKEN` in their environment. After both run, the installer also creates a Core token for that owner and saves `core_url`, `core_token` and `vibe_url` with `PUT /api/settings` in Bots and `PATCH /api/settings` in Pulse. It does this once per app, so later changes by the customer stay.
@@ -69,9 +77,10 @@ Bots and Pulse get `CORE_URL`, `VIBE_URL` and `CORE_API_TOKEN` in their environm
 The `verify` step runs on both targets. The result is saved only after it.
 
 1. Core publishes `/.well-known/openid-configuration` with its own address as the issuer.
-2. The owner can sign in to Core with the generated password. A refusal is not repeated.
-3. Every app with shared sign-in reports `sso_enabled: true` and `/api/auth/sso/login` in `GET /api/auth/session`. That address leads to `/authorize` in Core with the right `client_id` and `redirect_uri`, and the owner arrives in the app without typing the password again.
-4. Every app is healthy and has finished its setup, as listed below.
+2. Core lists the eight desktop and mobile apps in `GET /api/admin/sso/clients`, each with `public: true`.
+3. The owner can sign in to Core with the generated password. A refusal is not repeated.
+4. Every app with shared sign-in reports `sso_enabled: true` and `/api/auth/sso/login` in `GET /api/auth/session`. That address leads to `/authorize` in Core with the right `client_id` and `redirect_uri`, and the owner arrives in the app without typing the password again.
+5. Every app is healthy and has finished its setup, as listed below.
 
 Problems with the shared sign-in stop with `ssoFailed`, everything else with `verifyFailed`. Both name the app. At the end the installer signs out of Core, which also ends its sessions in the apps.
 
