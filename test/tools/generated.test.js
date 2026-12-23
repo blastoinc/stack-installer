@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process')
 const { grant, packages, tempDir } = require('../helpers')
 const { composeFile, caddyfile, initSql } = require('../../src/engine/compose')
 const { hostnames, publicUrls, workerSettings } = require('../../src/engine/services')
-const { workerConfig } = require('../../src/engine/cloudflare')
+const { workerConfig, companionConfig } = require('../../src/engine/cloudflare')
 const { createRunner } = require('../../src/engine/run')
 const { unpackPackage } = require('../../src/engine/packages')
 const { Store } = require('../../src/engine/store')
@@ -39,9 +39,11 @@ test('the gateway protects Vibe and MySQL creates every database', dockerOptions
   const dir = tempDir()
   const full = JSON.parse(composeFile({ safety: safetySettings(new Store(dir)), grant: await grant(dir), hosts: null, urls: publicUrls(null), secret }))
   const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
-  const vibe = 'require("http").createServer((q,r)=>r.end([q.headers["x-blasto-user-id"],q.headers.authorization,process.env.TOKEN].join())).listen(3000,"127.0.0.1")'
+  // Stands in for Vibe and also lists the heartbeats that arrive.
+  const vibe = 'let beats=[];require("http").createServer((q,r)=>q.method==="POST"?(q.on("data",d=>beats.push(q.headers.authorization+" "+d)),r.end()):r.end(q.url==="/beats"?beats.join():[q.headers["x-blasto-user-id"],q.headers.authorization,process.env.TOKEN].join())).listen(3000,"127.0.0.1")'
   const { gateway, mysql } = full.services
   const file = { name: 'blasto-stack-test', volumes: { 'gateway-data': {}, 'mysql-data': {} }, services: { gateway, mysql,
+    'vibe-heartbeat': { ...full.services['vibe-heartbeat'], image: 'node:22-alpine' },
     vibe: { ...full.services.vibe, image: 'node:22-alpine', command: ['node', '-e', vibe], environment: { TOKEN: full.services.core.environment.CORE_API_TOKEN }, volumes: [] } } }
   fs.writeFileSync(path.join(dir, 'compose.json'), JSON.stringify(file))
   fs.writeFileSync(path.join(dir, 'Caddyfile'), caddyfile({ hosts: null, email: 'owner@example.com', passwordHash: hash }))
@@ -61,6 +63,14 @@ test('the gateway protects Vibe and MySQL creates every database', dockerOptions
     }
     assert.equal(await response.text(), 'owner@example.com,,coreToken$ecret')
     assert.equal((await fetch('http://localhost:8085/')).status, 401)
+    let beats = ''
+    for (let attempt = 0; attempt < 80 && !beats.includes('bots'); attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 1000))
+      beats = await (await fetch('http://localhost:8085/beats', {
+        headers: { Authorization: 'Basic ' + Buffer.from('owner@example.com:password').toString('base64') } })).text()
+    }
+    for (const [service, name] of [['worker', 'vibeWorkerToken'], ['core', 'vibeCoreToken'], ['bots', 'vibeBotsToken']])
+      assert.ok(beats.includes(`Bearer ${name}$ecret {"service":"${service}"}`), beats)
   } finally { compose(['down', '--volumes']) }
 })
 
@@ -76,6 +86,18 @@ for (const database of ['hyperdrive', 'd1']) test('Wrangler accepts the generate
   fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
   const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
   assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
+})
+
+for (const id of ['vibe-heartbeat', 'command-center-identity']) test('Wrangler accepts the companion Worker ' + id, async () => {
+  const dir = tempDir(), hosts = hostnames('example.com')
+  const settings = workerSettings({ grant: await grant(dir), database: 'd1', urls: publicUrls(hosts), secret })[id]
+  const main = path.join(dir, id, 'index.mjs'), file = path.join(dir, id + '.json'), secrets = path.join(dir, id + '.secrets.json')
+  fs.mkdirSync(path.dirname(main))
+  fs.copyFileSync(path.join(__dirname, '../../src/engine/workers', id + '.mjs'), main)
+  fs.writeFileSync(file, JSON.stringify(companionConfig({ id, accountId: '0'.repeat(32), main, vars: settings.vars, hosts, zoneId: '0'.repeat(32) })))
+  fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
+  const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
+  assert.match(stdout, id === 'vibe-heartbeat' ? /env\.VIBE_URL/ : /env\.OWNER/)
 })
 
 test('Wrangler accepts the private Core service binding without a database', async () => {

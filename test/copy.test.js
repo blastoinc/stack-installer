@@ -2,8 +2,8 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
-const { catalogs, explain, translator, databaseKey } = require('../src/shared/i18n')
-const { targets, databases } = require('../src/engine')
+const { catalogs, explain, translator, databaseKey, taskName } = require('../src/shared/i18n')
+const { Installer, Stop, targets, databases } = require('../src/engine')
 const { signInProblems, cloudflareProblems } = require('../src/engine/mysql')
 
 const root = path.join(__dirname, '../src')
@@ -33,6 +33,15 @@ test('every answer from a customer\'s MySQL server is translated', () => {
   for (const target of targets) for (const database of databases) for (const suffix of ['', 'Hint'])
     assert.ok(catalogs.en[databaseKey(target, database) + suffix])
   for (const mode of ['verified', 'encrypted', 'plain']) assert.ok(catalogs.en['mysql.' + mode])
+})
+
+test('every install step and app has a name', () => {
+  for (const language of ['en', 'es']) {
+    const t = translator(language)
+    for (const target of targets) for (const id of Installer.prototype.steps(target)) assert.doesNotMatch(taskName(t, id), /^task\./, id)
+    assert.match(explain(t, new Stop('verifyFailed', { app: 'vibe' })), /^Blasto Vibe /)
+    assert.match(explain(t, new Stop('databaseIncomplete', { app: 'website' })), / Blasto /)
+  }
 })
 
 test('no text asks for a key, token or connection string', () => {

@@ -4,6 +4,7 @@ const path = require('node:path')
 const tar = require('tar')
 const { sha256 } = require('../src/engine/packages')
 const { Installer, services } = require('../src/engine')
+const { d1Tables } = require('../src/engine/services')
 
 const ids = [...services.map(({ id }) => id), 'core-safety']
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-stack-'))
@@ -41,12 +42,21 @@ async function grant(dir) {
   }
 }
 
+/** The setup checklist right after an install. Workers and email are still open, as in the real apps. */
+function checklist({ host }) {
+  if (/^(blasto-)?pulse\.|:8083$/.test(host)) return { checklist: { owner: true, core: true, vibe: true, email: false } }
+  const worker = /^(blasto-)?vibe\./.test(host) ? 'complete' : 'pending'
+  return { steps: Object.entries({ owner: 'complete', storage: 'complete', email: 'pending', worker, services: 'complete', mobile: 'optional' })
+    .map(([id, status]) => ({ id, status })) }
+}
+
 /**
  * Fake Cloudflare, PlanetScale, MySQL, Docker and apps. Records every request and command.
  * `mysql` receives the connection options and may return the error that the server answers with.
+ * `tables` changes the tables of a D1 database, and `answer` may replace the response of an app.
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
-  mysql = () => undefined, hyperdriveError, coreDomain } = {}) {
+  mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -64,6 +74,11 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       if (route === '/zones') return reply(domains.map(name => ({ id: 'zone-' + name, name, name_servers: [] })))
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
       if (route.endsWith('/d1/database')) return reply({ uuid: 'd1-' + body.name })
+      if (route.endsWith('/query')) {
+        const id = route.split('/').at(-2).replace('d1-blasto-', '')
+        const names = d1Tables[id].map(name => name.startsWith('_') ? 'app' + name : name)
+        return reply([{ results: body.sql.startsWith('SELECT') ? tables(id, names).map(name => ({ name })) : [] }])
+      }
       if (route.endsWith('/hyperdrive/configs') && hyperdriveError)
         return json({ success: false, errors: [{ code: hyperdriveError, message: 'Refused' }] }, 400)
       if (route.endsWith('/hyperdrive/configs')) return reply({ id: 'hyperdrive-id' })
@@ -74,7 +89,17 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       return reply({})
     }
     if (url.pathname === '/cdn-cgi/trace') return new Response('fl=1\nip=203.0.113.9\n')
-    if (url.pathname === '/api/auth/login') return json({}, 200, { 'set-cookie': 'blasto_session=abc; Path=/; Secure' })
+    const replaced = answer({ url, method, body, headers: options.headers })
+    if (replaced) return replaced
+    if (/\/login$/.test(url.pathname)) return json({}, 200, { 'set-cookie': 'blasto_session=abc; Path=/; Secure' })
+    const signedIn = options.headers?.Cookie === 'blasto_session=abc'
+    if (['/api/setup/walkthrough', '/api/settings', '/api/auth/token', '/api/home'].includes(url.pathname) && !signedIn) return json({}, 401)
+    if (url.pathname === '/api/auth/session') return json({ authenticated: signedIn })
+    if (url.pathname === '/api/auth/token') return json({ token: 'core-user-token' })
+    if (url.pathname === '/api/setup/walkthrough') return json(checklist(url))
+    // On-premise the gateway protects Vibe, with or without a domain. On Cloudflare Vibe is a Worker with its own sign-in.
+    const gateway = /^(blasto-)?vibe\.|:8085$/.test(url.host) && !deployed.includes('blasto-vibe')
+    if (gateway && !options.headers?.Authorization) return json({}, 401)
     if (url.pathname === '/api/admin/invites') return json({ data: { invite: { code: 'INVITE-CODE' } } }, 201)
     if (/setup$|signup$/.test(url.pathname)) {
       if (owners.has(url.host)) return json({}, 409)
@@ -143,4 +168,4 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
   return { dir, create, requests, commands, steps, questions, queries, grantFile }
 }
 
-module.exports = { world, grant, packages, json, tempDir, ids }
+module.exports = { world, grant, packages, checklist, json, tempDir, ids }

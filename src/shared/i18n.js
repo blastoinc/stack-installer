@@ -11,7 +11,8 @@ function translator(code) {
 /** Turns any error into one plain sentence. */
 function explain(t, error) {
   if (error?.name !== 'Stop') return t('error.unexpected')
-  const app = error.vars.app === 'core-safety' ? 'core-safety' : services.find(({ id }) => id === error.vars.app)?.name
+  // The billing database belongs to the website, which is not one of the apps.
+  const app = error.vars.app === 'core-safety' ? 'core-safety' : services.find(({ id }) => id === error.vars.app)?.name ?? 'Blasto'
   return t('error.' + error.code, { ...error.vars, app })
 }
 
@@ -28,4 +29,7 @@ const databaseKey = (target, database) => databaseKeys[target][database]
 
 const nodeCommand = urls => `blasto-node worker --control-plane ${urls.core} --execute`
 
-module.exports = { catalogs, language, translator, explain, taskName, databaseKey, nodeCommand }
+/** Where to open an app. Command Center has no sign-in screen of its own, so on Cloudflare its sign-in page comes first. */
+const appPage = ({ target, urls }, id) => urls[id] + (id === 'command-center' && target === 'cloudflare' ? '/api/auth/login' : '')
+
+module.exports = { catalogs, language, translator, explain, taskName, databaseKey, nodeCommand, appPage }

@@ -37,7 +37,8 @@ test('only core-safety gets the Core hostname and a binding to private Core', as
   assert.deepEqual(proxy.config.ai, { binding: 'AI' })
   assert.equal(proxy.config.d1_databases, undefined)
   assert.deepEqual(proxy.config.services, [{ binding: 'CORE_SERVICE', service: 'blasto-core' }])
-  assert.deepEqual(deploys.at(-1).config.services, [{ binding: 'CORE', service: 'blasto-core-safety' }])
+  assert.deepEqual(deploys.at(-1).config.services, [{ binding: 'CORE', service: 'blasto-core-safety' },
+    { binding: 'IDENTITY', service: 'blasto-command-center-identity' }])
   const routes = requests.filter(({ url }) => url.endsWith('/domains/records'))
   assert.equal(routes.length, 6)
   assert.match(routes.find(({ body }) => body.origins[0].hostname === 'core.example.com').url, /blasto-core-safety\/domains/)
