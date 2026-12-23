@@ -72,28 +72,30 @@ test('the gateway protects Vibe and MySQL creates every database', async () => {
   } finally { compose(['down', '--volumes']) }
 })
 
-for (const database of ['hyperdrive', 'd1']) test('Wrangler accepts the generated configuration for ' + database, async () => {
-  const dir = tempDir()
-  const store = new Store(path.join(dir, 'state'))
-  const access = await grant(dir)
-  const pack = await unpackPackage({ store }, 'core', access.release.packages.core)
-  const settings = workerSettings({ grant: access, database, urls: publicUrls(hostnames('example.com')), secret }).core
-  const file = path.join(dir, 'core.json'), secrets = path.join(dir, 'core.secrets.json')
-  fs.writeFileSync(file, JSON.stringify(workerConfig({ id: 'core', accountId: '0'.repeat(32), variant: pack.manifest.variants[database],
-    dir: pack.dir, database, databaseId: '0'.repeat(32), vars: settings.vars })))
-  fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
-  const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
-  assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
-})
+for (const [id, database] of [['core', 'hyperdrive'], ['core', 'd1'], ['command-center', 'd1']])
+  test(`Wrangler accepts the generated configuration of ${id} for ${database}`, async () => {
+    const dir = tempDir()
+    const store = new Store(path.join(dir, 'state'))
+    const access = await grant(dir)
+    const pack = await unpackPackage({ store }, id, access.release.packages[id])
+    const settings = workerSettings({ grant: access, database, urls: publicUrls(hostnames('example.com')), secret })[id]
+    const file = path.join(dir, id + '.json'), secrets = path.join(dir, id + '.secrets.json')
+    fs.writeFileSync(file, JSON.stringify(workerConfig({ id, accountId: '0'.repeat(32), variant: pack.manifest.variants[database],
+      dir: pack.dir, database, databaseId: '0'.repeat(32), vars: settings.vars })))
+    fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
+    const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
+    assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
+    if (id !== 'core') assert.match(stdout, /env\.CORE\b/)
+  })
 
-for (const id of ['vibe-heartbeat', 'command-center-identity']) test('Wrangler accepts the companion Worker ' + id, async () => {
-  const dir = tempDir(), hosts = hostnames('example.com')
-  const settings = workerSettings({ grant: await grant(dir), database: 'd1', urls: publicUrls(hosts), secret })[id]
+test('Wrangler accepts the companion Worker vibe-heartbeat', async () => {
+  const id = 'vibe-heartbeat', dir = tempDir()
+  const settings = workerSettings({ grant: await grant(dir), database: 'd1', urls: publicUrls(hostnames('example.com')), secret })[id]
   const main = path.join(dir, id, 'index.mjs'), file = path.join(dir, id + '.json'), secrets = path.join(dir, id + '.secrets.json')
   fs.mkdirSync(path.dirname(main))
   fs.copyFileSync(path.join(__dirname, '../../src/engine/workers', id + '.mjs'), main)
-  fs.writeFileSync(file, JSON.stringify(companionConfig({ id, accountId: '0'.repeat(32), main, vars: settings.vars, hosts, zoneId: '0'.repeat(32) })))
+  fs.writeFileSync(file, JSON.stringify(companionConfig({ id, accountId: '0'.repeat(32), main, vars: settings.vars })))
   fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
   const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
-  assert.match(stdout, id === 'vibe-heartbeat' ? /env\.VIBE_URL/ : /env\.OWNER/)
+  assert.match(stdout, /env\.VIBE_URL/)
 })

@@ -13,7 +13,8 @@
     "recommended": "mysql",
     "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
   },
-  "installs": ["admin", "core", "bots", "pulse", "vibe", "command-center"],
+  "installs": ["core", "admin", "bots", "pulse", "vibe", "command-center"],
+  "signIn": "spec/shared-sign-in.blastospec",
   "account": {
     "server": "https://admin.blasto.dev",
     "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant"],

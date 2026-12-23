@@ -5,7 +5,7 @@
 | Path | Purpose |
 | --- | --- |
 | `src/engine` | The install. No user interface and no wording. Problems are `Stop` errors with a code. |
-| `src/engine/workers` | Two small Workers that the installer uploads itself. Each file is one module without imports. |
+| `src/engine/workers` | A small Worker that the installer uploads itself. The file is one module without imports. |
 | `src/cli`, `src/gui` | Two front ends for the same engine. |
 | `src/shared` | English and Spanish text. |
 | `release.json`, `scripts/build-release.js` | Builds the app packages that customers download. |
@@ -19,30 +19,61 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 1. Wrangler signs in through the browser. Cloudflare variables already set in the environment are ignored.
 2. Packages are downloaded and checked against their SHA-256.
 3. The database is created. For MySQL, `pscale` (a pinned download) signs in through the browser and creates a `PS_10` database billed to the Cloudflare account. Hyperdrive caching is off, because the apps must read their own writes. All apps share one database and one Hyperdrive configuration, since their table names differ. With **Use my own MySQL** there is no `pscale` step. Hyperdrive points at the customer's server, also without caching.
-4. Each app is uploaded with Wrangler, gets its address and receives its first sign-in immediately. Admin goes first. It issues the short-lived invite that the other five apps require.
+4. Each app is uploaded with Wrangler and gets its address. Core goes first and receives the only owner account immediately. The installer registers the other apps there, and opens each one as the owner once it runs. See [Shared sign-in](#shared-sign-in).
 5. With D1, the installer reads the table names of each database and stops with `databaseIncomplete` if an app has not created its tables. Command Center creates them on its first signed-in request, so the installer opens `GET /api/home` as the owner first. A new app or table belongs in `d1Tables` in `src/engine/services.js`.
 6. The final check runs. See below.
 
 `wrangler deploy --domain` replaces existing DNS records without asking when it runs unattended. The installer attaches addresses through the API instead, with replacement off.
 
-### Companion Workers
+### Companion Worker
 
 | Worker | Purpose |
 | --- | --- |
 | `blasto-vibe-heartbeat` | A Cron Trigger that tells Vibe every minute that the worker, Core and Bots connections are set up. Vibe forgets a service after five minutes. It reaches Vibe through its `VIBE` service binding, not over the public address. The heartbeat shows that the installer linked the service. It does not test whether Core or Bots is running. |
-| `blasto-command-center-identity` | Signs the owner in to Command Center, which asks it for `GET /session` through its `IDENTITY` binding. A route sends `/api/auth/*` on the Command Center address to this Worker, so the cookie works for both. The owner is claimed with `POST /api/auth/setup` and an invite from Admin. |
 
 Vibe accepts a different secret for each service: `VIBE_WORKER_TOKEN`, `VIBE_CORE_TOKEN` and `VIBE_BOTS_TOKEN`. Do not give Vibe `CORE_API_TOKEN`, because it would then expect that one for Core. A new Cron Trigger can take several minutes to start, so the installer sends the first heartbeats itself.
 
-`scripts/bundle-app.js` minifies both Workers without source maps. `scripts/verify-compiled.js` fails if one is missing, has comments or indentation, or refers to a source map. Keep template text in these files free of indentation, because minifying does not change it.
+`scripts/bundle-app.js` minifies this Worker without source maps. `scripts/verify-compiled.js` fails if it is missing, has comments or indentation, or refers to a source map. Keep template text in the file free of indentation, because minifying does not change it.
+
+Earlier versions also uploaded `blasto-command-center-identity`, with a route for `/api/auth/*` on the Command Center address. That route would catch the shared sign-in, so a repair deletes the route and the Worker with its stored account. It does so only if `state.json` shows that this installer created the Worker.
+
+## Shared sign-in
+
+Each person has one account, in Core. Core is an OpenID Connect provider and decides who may open which app and with which role. The apps create no accounts. The full contract is in [spec/shared-sign-in.blastospec](../spec/shared-sign-in.blastospec).
+
+1. `Owners.claim` creates the owner with `POST /auth/setup` in Core. This needs `CORE_API_TOKEN` and an invite code. Admin cannot issue the code, because nobody can sign in to Admin before Core works. The installer therefore generates one code and gives it to Core as `BLASTO_INVITE_CODES`. Core describes that variable as an override for offline use and logs a warning about it. The code opens nothing by itself: setup also needs the token and is refused once there is an owner.
+2. `Owners.register` saves one confidential client per app with `POST /api/admin/sso/clients`, authorized by `CORE_API_TOKEN`. The client secrets are generated here and stay in `secrets.json`, so every run sends the same ones. Core updates a client that it already knows. Addresses and names that the customer added in Core stay.
+3. Core compares the tenant of the license when somebody opens Command Center. The installer saves it as `scopes.tenant_id` in the access of the owner. **Anyone else who gets access to Command Center needs the same scope in Core.**
+4. `Owners.open` signs in to an app like a browser that knows only Core. This also makes the app create its tables.
+
+| Setting | Value |
+| --- | --- |
+| `CORE_SSO_URL` | The public address of Core, which is also the issuer |
+| `CORE_SSO_CLIENT_ID` | `admin`, `bots`, `pulse`, `vibe` or `command-center` |
+| `CORE_SSO_CLIENT_SECRET` | `sso-<app>` in `secrets.json` |
+| `CORE` | Service binding to the Core Worker, only on Cloudflare |
+
+Older phone and desktop apps still send the email and password to the app, which lets Core check them. The step that links Bots and Pulse signs in this way.
+
+`ssoApps` in `src/engine/services.js` lists the apps that take part. Two do not everywhere:
+
+- **Vibe on-premise.** Its image has no sign-in pages, so the gateway keeps asking for the password.
+- **Command Center on one computer.** It accepts only a Core with an HTTPS address. With a domain it takes part.
 
 ## Links between the apps
 
-Bots and Pulse get `CORE_URL`, `VIBE_URL` and `CORE_API_TOKEN` in their environment. After both have an owner, the installer also creates a Core token for that owner and saves `core_url`, `core_token` and `vibe_url` with `PUT /api/settings` in Bots and `PATCH /api/settings` in Pulse. It does this once per app, so later changes by the customer stay.
+Bots and Pulse get `CORE_URL`, `VIBE_URL` and `CORE_API_TOKEN` in their environment. After both run, the installer also creates a Core token for that owner and saves `core_url`, `core_token` and `vibe_url` with `PUT /api/settings` in Bots and `PATCH /api/settings` in Pulse. It does this once per app, so later changes by the customer stay.
 
 ## The final check
 
-The `verify` step runs on both targets. For every app it reads the health address, signs in with the generated password and reads the setup state. It stops with `verifyFailed` and the name of the app if something is unfinished. The result is saved only after this step.
+The `verify` step runs on both targets. The result is saved only after it.
+
+1. Core publishes `/.well-known/openid-configuration` with its own address as the issuer.
+2. The owner can sign in to Core with the generated password. A refusal is not repeated.
+3. Every app with shared sign-in reports `sso_enabled: true` and `/api/auth/sso/login` in `GET /api/auth/session`. That address leads to `/authorize` in Core with the right `client_id` and `redirect_uri`, and the owner arrives in the app without typing the password again.
+4. Every app is healthy and has finished its setup, as listed below.
+
+Problems with the shared sign-in stop with `ssoFailed`, everything else with `verifyFailed`. Both name the app. At the end the installer signs out of Core, which also ends its sessions in the apps.
 
 | App | Must be complete |
 | --- | --- |
@@ -52,8 +83,8 @@ The `verify` step runs on both targets. For every app it reads the health addres
 | Pulse | `owner`, `core`, `vibe` |
 | Vibe on Cloudflare | `owner`, `storage`, `worker`, `services` |
 | Vibe on-premise | The gateway refuses visitors without the password and accepts the owner |
-| Command Center on Cloudflare | Signed-in `GET /api/home` |
-| Command Center on-premise | Health only |
+| Command Center | Signed-in `GET /api/home` |
+| Command Center on one computer | Health only |
 
 Email, compute workers, AI providers and phones are not checked. The customer adds them later.
 
@@ -61,7 +92,7 @@ Email, compute workers, AI providers and phones are not checked. The customer ad
 
 Docker Compose runs the apps, MySQL and Caddy from files in `~/.blasto/stack/server`. All apps share the network of the Caddy container, so an address means the same thing to a browser and to the other apps. MySQL is never published.
 
-The Vibe container has no sign-in. Caddy asks for the password in front of it and sets the user, and Vibe listens only inside the shared network.
+The Vibe container has no sign-in pages. Caddy asks for the password in front of it and sets the user, and Vibe listens only inside the shared network.
 
 The `vibe-heartbeat` container does the work of the Cron Worker with the Vibe image and the same three secrets. It sends the first heartbeats when it starts and logs only changes.
 
@@ -100,9 +131,10 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 - A license must include every app. Blasto Complete on the website does not include Command Center, so its customers would be told that their plan is not enough.
 - Admin returns no registry login, so on-premise images must be readable without one.
 - Installs against live Cloudflare, PlanetScale and Docker registries have not been tested. CI checks the generated files with the real tools and the full flow with fakes.
-- Command Center has a sign-in only on Cloudflare, for one owner and without a password reset. On-premise it still needs an identity service or a registered SSO client.
+- The release must contain app versions with shared sign-in. With older ones the install stops with `ssoFailed`.
+- On one computer nobody can sign in to Command Center. On-premise, Vibe asks for the owner's password at the gateway, does not know the other accounts of Core and does not take part in signing out everywhere. A password changed in Core does not change it at the gateway.
 - The published Vibe image runs `ai/vibe-server.mjs`, which has no `/api/setup/heartbeat` and no setup checklist. On-premise heartbeats get the answer 404 until the image includes them.
-- The final check signs in with the generated password. A repair stops with `verifyFailed` if the customer changed it in an app or turned on a second sign-in step there.
+- The final check signs in with the generated password. A repair stops with `verifyFailed` for Core if the customer changed it or turned on a second sign-in step.
 - Vibe on Cloudflare writes its fixed public address in emails, not the address of the customer.
 - On-premise D1 covers Core only. If Cloudflare does not let the installer create the D1 key, it asks the customer to choose MySQL.
 - Hyperdrive to a MySQL server on a private network would need a Cloudflare Tunnel, which the installer does not set up.

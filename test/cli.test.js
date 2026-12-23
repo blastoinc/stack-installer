@@ -27,9 +27,9 @@ test('guided install with default answers uses Cloudflare and MySQL', async () =
   assert.match(text, /MySQL with Hyperdrive \(Recommended\)/)
   assert.match(text, /Blasto is ready/)
   assert.match(text, /https:\/\/core\.example\.com/)
-  assert.match(text, /https:\/\/command\.example\.com\/api\/auth\/login/)
+  assert.match(text, /https:\/\/command\.example\.com\n/)
   assert.match(text, /Check every app/)
-  assert.doesNotMatch(text, /only available on Cloudflare/)
+  assert.doesNotMatch(text, /without your own domain/)
   assert.match(text, /blasto-node worker --control-plane/)
 })
 
@@ -38,7 +38,7 @@ test('guided on-premise install asks for nothing but the domain', async () => {
   assert.equal(code, 0)
   assert.match(text, /https:\/\/admin\.example\.org/)
   assert.match(text, /https:\/\/command\.example\.org\n/)
-  assert.match(text, /only available on Cloudflare/)
+  assert.doesNotMatch(text, /without your own domain/)
 })
 
 const own = ['db.example.com', '', 'blasto', 'app', 'p@ss:w0rd']
@@ -79,6 +79,8 @@ test('options replace the questions', async () => {
   assert.equal(code, 0)
   assert.match(text, /Blasto está listo/)
   assert.match(text, /http:\/\/localhost:8765/)
+  // Command Center needs a Core with HTTPS.
+  assert.match(text, /sin su propio dominio/)
 })
 
 test('costs need an answer even with --yes', async () => {

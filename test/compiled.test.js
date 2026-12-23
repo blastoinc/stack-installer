@@ -9,7 +9,7 @@ const { verifyAsar, verifyFolder, verifyTarball } = require('../scripts/verify-c
 
 const root = path.join(__dirname, '..')
 const app = { 'dist-app/main.js': '1', 'dist-app/preload.js': '1', 'dist-app/cli.js': '1', 'dist-app/renderer/index.html': '1',
-  'dist-app/workers/vibe-heartbeat.mjs': '1', 'dist-app/workers/command-center-identity.mjs': '1' }
+  'dist-app/workers/vibe-heartbeat.mjs': '1' }
 
 function asar(files) {
   const header = { files: {} }

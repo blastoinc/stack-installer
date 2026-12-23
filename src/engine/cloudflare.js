@@ -39,30 +39,23 @@ function workerConfig({ id, accountId, variant, dir, database, databaseId, vars 
     ...(config.rules?.length && { rules: config.rules }),
     ...(config.assets && { assets: { ...config.assets, directory: path.join(dir, config.assets.directory) } }),
     vars: { ...config.vars, ...vars },
-    ...(id === 'command-center' && { services: [
-      { binding: 'CORE', service: workerName('core') }, { binding: 'IDENTITY', service: workerName('command-center-identity') },
-    ] }),
+    // Apps ask Core about sign-ins directly, not over the public network.
+    ...(id !== 'core' && { services: [{ binding: 'CORE', service: workerName('core') }] }),
     ...(database === 'd1'
       ? { d1_databases: [{ binding: 'DB', database_name: workerName(id), database_id: databaseId }] }
       : { hyperdrive: [{ binding: 'HYPERDRIVE', id: databaseId }] }),
   }
 }
 
-// Settings that only one companion needs. The identity service answers for sign-in on the address of Command Center,
-// where a route comes before the app. Its cookie then works for the app too.
+// Settings that only one companion needs.
 const companionSettings = {
-  'vibe-heartbeat': () => ({
+  'vibe-heartbeat': {
     triggers: { crons: ['* * * * *'] },
     services: [{ binding: 'VIBE', service: workerName('vibe') }],
-  }),
-  'command-center-identity': ({ hosts, zoneId }) => ({
-    durable_objects: { bindings: [{ name: 'OWNER', class_name: 'IdentityDO' }] },
-    migrations: [{ tag: 'v1', new_sqlite_classes: ['IdentityDO'] }],
-    routes: [{ pattern: hosts['command-center'] + '/api/auth/*', zone_id: zoneId }],
-  }),
+  },
 }
 
-function companionConfig({ id, accountId, main, vars, hosts, zoneId }) {
+function companionConfig({ id, accountId, main, vars }) {
   return {
     name: workerName(id),
     account_id: accountId,
@@ -76,7 +69,7 @@ function companionConfig({ id, accountId, main, vars, hosts, zoneId }) {
     compatibility_flags: ['global_fetch_strictly_public'],
     observability: { enabled: true },
     vars,
-    ...companionSettings[id]({ hosts, zoneId }),
+    ...companionSettings[id],
   }
 }
 
@@ -244,12 +237,24 @@ class Cloudflare {
   }
 
   /** Uploads one of the small Workers in the workers folder. Wrangler cannot read inside the packaged app, so it gets a copy. */
-  async deployCompanion({ id, accountId, settings, hosts, zoneId }) {
+  async deployCompanion({ id, accountId, settings }) {
     // Wrangler uploads every module next to the main one, so each has its own folder.
     const main = this.store.path('deploy', id, 'index.mjs')
     writePrivate(main, fs.readFileSync(path.join(__dirname, 'workers', id + '.mjs'), 'utf8'))
-    const config = companionConfig({ id, accountId, main, vars: settings.vars, hosts, zoneId })
+    const config = companionConfig({ id, accountId, main, vars: settings.vars })
     await this.upload(id, companions.find(companion => companion.id === id).app, config, settings.secrets)
+  }
+
+  /** Removes a Worker that only earlier installer versions used, with its routes. Others are left alone. */
+  async retire(accountId, id, zoneId) {
+    const name = workerName(id), { [name]: created, ...deployed } = this.store.state.deployed ?? {}
+    if (!created) return
+    const routes = `/zones/${zoneId}/workers/routes`, scripts = `/accounts/${accountId}/workers/scripts`
+    for (const route of await this.api('GET', routes))
+      if (route.script === name) await this.api('DELETE', routes + '/' + route.id)
+    // Its upload may have failed. Cloudflare needs force to delete a Worker together with its storage.
+    if ((await this.api('GET', scripts)).some(script => script.id === name)) await this.api('DELETE', `${scripts}/${name}?force=true`)
+    this.store.update({ deployed })
   }
 
   async upload(id, app, config, secrets) {
