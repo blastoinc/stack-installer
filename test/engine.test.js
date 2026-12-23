@@ -19,7 +19,7 @@ test('Cloudflare with D1 installs every app without asking anything', async () =
 
   const deploys = commands.filter(({ args }) => args[0] === 'deploy')
   assert.deepEqual(deploys.map(({ config }) => config.name),
-    ['blasto-admin', 'blasto-core', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-command-center'])
+    ['blasto-admin', 'blasto-core', 'blasto-core-safety', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-command-center'])
   const [admin, core] = deploys
   assert.equal(admin.config.vars.ADMIN_PUBLIC_URL, 'https://admin.example.com')
   assert.equal(core.config.vars.ADMIN_PUBLIC_URL, 'https://admin.blasto.dev')
@@ -28,7 +28,7 @@ test('Cloudflare with D1 installs every app without asking anything', async () =
   assert.deepEqual(core.config.d1_databases, [{ binding: 'DB', database_name: 'blasto-core', database_id: 'd1-blasto-core' }])
   assert.equal(core.secrets.BLASTO_LICENSE_KEY, 'license-key-value')
   assert.equal(admin.secrets.BLASTO_LICENSE_KEY, undefined)
-  assert.equal(core.secrets.CORE_API_TOKEN, deploys[2].secrets.CORE_API_TOKEN)
+  assert.equal(core.secrets.CORE_API_TOKEN, deploys[3].secrets.CORE_API_TOKEN)
 
   // Secrets never appear in process arguments, configuration files or left-over files.
   const secrets = Object.values(installer.store.secrets)
@@ -61,7 +61,8 @@ test('Hyperdrive with MySQL shows the price, shares one database and keeps its p
   assert.equal(JSON.parse(create1.input).signature, 'signed-proof')
   assert.ok(!commands.some(({ args }) => /database-password|signed-proof/.test(args.join(' '))))
   const deploys = commands.filter(({ args }) => args[0] === 'deploy')
-  assert.ok(deploys.every(({ config }) => config.hyperdrive[0].id === 'hyperdrive-id' && !config.d1_databases))
+  assert.ok(deploys.every(({ config }) => !config.d1_databases && (config.name === 'blasto-core-safety'
+    ? !config.hyperdrive : config.hyperdrive[0].id === 'hyperdrive-id')))
   assert.equal(deploys[1].config.vars.BLASTO_DATABASE, 'hyperdrive_mysql')
 })
 
@@ -82,7 +83,7 @@ test('a repeated install reuses the databases, the sign-in and the choices', asy
   const count = requests.length
   const second = create()
   await second.signIn('en')
-  assert.deepEqual(second.saved, { ...cloud, database: 'd1' })
+  assert.deepEqual(second.saved, { ...cloud, database: 'd1', safetyMode: 'enforce' })
   await assert.rejects(second.install({ ...cloud, database: 'mysql' }), code('installDifferent'))
   assert.deepEqual(await second.install(second.saved), before)
   const repeated = requests.slice(count)
@@ -191,7 +192,8 @@ test('the customer\'s own MySQL server is connected through Hyperdrive without P
   assert.deepEqual(body.origin, { scheme: 'mysql', ...server, port: 3307 })
   assert.match(queries.at(-1)[1], /billing_records/)
   const deploys = commands.filter(({ args }) => args[0] === 'deploy')
-  assert.ok(deploys.every(({ config }) => config.hyperdrive[0].id === 'hyperdrive-id' && !config.d1_databases))
+  assert.ok(deploys.every(({ config }) => !config.d1_databases && (config.name === 'blasto-core-safety'
+    ? !config.hyperdrive : config.hyperdrive[0].id === 'hyperdrive-id')))
 
   assert.deepEqual(installer.saved.mysql, { host: 'db.example.com', port: 3307, database: 'blasto', user: 'app' })
   assert.ok(!JSON.stringify([installer.saved, installer.store.state, commands]).includes(server.password))

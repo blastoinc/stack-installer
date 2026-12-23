@@ -84,6 +84,7 @@
   "cost.note": "Usted paga hasta que elimine la base de datos, aunque nadie la use.",
   "choose.organization": "¿Qué organización de PlanetScale debe ser la dueña de la base de datos?",
   "choose.account": "¿Qué cuenta de Cloudflare debe usar Blasto?",
+  "review.safety": "core-safety siempre protege el acceso a Blasto Core en modo {mode}. Si no puede revisar el contenido, bloquea la solicitud. Cloudflare puede cobrarle por el uso de Workers e IA según su plan.",
   "review.title": "Todo listo para instalar",
   "review.place": "Lugar",
   "review.database": "Base de datos",
@@ -173,6 +174,7 @@
   "error.toolMissing": "Falta una parte del instalador. Descargue el instalador de nuevo.",
   "error.appNotReady": "{app} no respondió a tiempo. Espere unos minutos e intente de nuevo. Si es su propio servidor, compruebe que su router o firewall permita el tráfico web en los puertos 80 y 443.",
   "error.ownerFailed": "No se pudieron crear sus datos de acceso para {app}. Intente de nuevo o escriba a support@blasto.dev.",
+  "error.safetyConfig": "core-safety siempre está activo, por lo que debe eliminar BLASTO_CORE_SAFETY=0 y cualquier ajuste que reduzca la protección o permita contenido sin revisar.",
   "error.choiceInvalid": "Esa opción no está disponible.",
   "error.installDifferent": "Ya hay una instalación de Blasto con otras opciones en esta computadora. Continúe con esas opciones."
 }

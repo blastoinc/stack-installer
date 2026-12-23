@@ -56,6 +56,22 @@ Choose **Install** and keep the window open. At the end you see the address of e
 
 Command Center is installed too, but you cannot sign in to it until Blasto connects an identity service.
 
+## Core-safety front door
+
+[core-safety](https://github.com/blastoinc/core-safety) is always on. Every request to Blasto Core goes through it in `enforce` mode. It blocks harmful content and refuses content requests when screening is unavailable. Core stays private and verifies each request with an Ed25519 public key. The installer generates the matching keys and reuses them on retries.
+
+To upgrade an older installation, run the installer again from the same account with your saved installer folder. Confirm the review screen to put core-safety in front of Core at the same address. Allow for a brief interruption during the switch. If the release lacks core-safety, the installer stops before creating databases.
+
+No settings are needed. Remove `BLASTO_CORE_SAFETY=0` or any settings that conflict with `CORE_SAFETY_MODE=enforce` and `CORE_SAFETY_FAIL_MODE=closed` before starting the installer.
+
+### Cloudflare
+
+Choose Cloudflare and your domain as usual. Review Worker and AI usage charges under your Cloudflare plan before installing. The core-safety Worker gets the public Core address and calls the private Core Worker through a service binding. Keep using the displayed address for apps and Blasto Node.
+
+### On-premise with Docker
+
+Choose this computer or your team domain. On localhost, core-safety listens at `http://localhost:8765`. For a domain, Caddy forwards the Core hostname to core-safety on port 8765. Core listens only at `127.0.0.1:8766` inside Docker. Leave that port unpublished. Use the displayed Core address for every client.
+
 ## If something stops
 
 Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev. Passwords and keys the installer knows are removed from the log.

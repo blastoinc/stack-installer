@@ -5,13 +5,13 @@ const tar = require('tar')
 const { sha256 } = require('../src/engine/packages')
 const { Installer, services } = require('../src/engine')
 
-const ids = services.map(({ id }) => id)
+const ids = [...services.map(({ id }) => id), 'core-safety']
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-stack-'))
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
 
-async function packages(dir) {
+async function packages(dir, apps = ids) {
   const list = {}
-  for (const id of ids) {
+  for (const id of apps) {
     const source = path.join(dir, 'source', id)
     const variants = {}
     for (const database of ['hyperdrive', 'd1']) {
@@ -46,7 +46,7 @@ async function grant(dir) {
  * `mysql` receives the connection options and may return the error that the server answers with.
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
-  mysql = () => undefined, hyperdriveError } = {}) {
+  mysql = () => undefined, hyperdriveError, coreDomain } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -67,6 +67,9 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       if (route.endsWith('/hyperdrive/configs') && hyperdriveError)
         return json({ success: false, errors: [{ code: hyperdriveError, message: 'Refused' }] }, 400)
       if (route.endsWith('/hyperdrive/configs')) return reply({ id: 'hyperdrive-id' })
+      if (coreDomain && route.endsWith('/blasto-core-safety/domains/changeset'))
+        return reply({ updated: [{ modified: true, id: 'original' }] })
+      if (route.endsWith('/workers/domains/records/original')) return reply(coreDomain)
       if (route.endsWith('/changeset')) return reply({ added: [], updated: [], conflicting: conflicts ? [{}] : [] })
       return reply({})
     }
