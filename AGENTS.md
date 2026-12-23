@@ -10,6 +10,6 @@ The user knows at most their domain. Never add a question for a key, token, conn
 - Blasto Node installs compute and AI workers. Refer to its app and its command line, and do not install it here.
 - Everything customers receive is compiled and minified production output: no raw source, source maps, tests or specs. This covers the installers (`scripts/bundle-app.js`) and the app packages (`scripts/build-release.js`). `scripts/verify-compiled.js` enforces it in CI. Never weaken or skip that check to make a build pass.
 - Signing stays optional and off by default. A signed build must fail without its settings. Keep `scripts/signing.js`, `.github/workflows/package.yml` and `docs/SIGNING.md` in step.
-- Update `docs/ACCOUNT_API.md` and `spec/service.json` together with the wire contract.
+- Update `docs/ACCOUNT_API.md` and `spec/service.blastospec` together with the wire contract. Keep `spec/i18n.blastospec` in step with the locale catalogs.
 
 Dependency installation, tests, screenshots and packaging run on GitHub Actions.
