@@ -1,0 +1,157 @@
+name: Packages
+on:
+  workflow_call:
+    inputs:
+      sign:
+        type: boolean
+        default: false
+# Without its own permissions this workflow gets those of the calling job. Only a signed build may request an identity token.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Wrangler ships a program per processor type, so each Mac type builds its own package.
+        os: [macos-15, macos-15-intel, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Check the signing settings
+        if: inputs.sign
+        env:
+          MAC_CERTIFICATE: ${{ secrets.MAC_CERTIFICATE }}
+          MAC_PASSWORD: ${{ secrets.MAC_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME }}
+        run: node scripts/signing.js check
+      - run: npm ci --no-audit --no-fund
+      - run: npm test
+
+      - name: Build without signatures
+        if: ${{ !inputs.sign }}
+        run: npm run build
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      - name: Build, sign and notarize for Mac
+        if: inputs.sign && runner.os == 'macOS'
+        run: npm run build -- -c.forceCodeSigning=true
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      - name: Check the Mac signature and notarization
+        if: inputs.sign && runner.os == 'macOS'
+        run: |
+          app=$(echo dist/mac*/"Blasto Stack.app")
+          codesign --verify --deep --strict --verbose=2 "$app"
+          spctl --assess --type execute --verbose=2 "$app"
+          xcrun stapler validate "$app"
+
+      - name: Build for Linux
+        if: inputs.sign && runner.os == 'Linux'
+        run: npm run build
+      - name: Sign the Linux packages
+        if: inputs.sign && runner.os == 'Linux'
+        run: node scripts/signing.js linux
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+
+      # Azure signs finished files, so the programs are signed first and the installer is then built again around them.
+      - name: Build the Windows programs
+        if: inputs.sign && runner.os == 'Windows'
+        shell: bash # PowerShell would change the arguments.
+        run: npm run build -- -c.win.signtoolOptions.sign=./scripts/windows-uninstaller.js
+      - name: List the programs without a signature
+        if: inputs.sign && runner.os == 'Windows'
+        working-directory: dist
+        run: |
+          @(Get-ChildItem win-unpacked, uninstaller -Recurse -File | Where-Object Extension -in '.exe', '.dll', '.node' |
+            Where-Object { (Get-AuthenticodeSignature -LiteralPath $_.FullName).Status -eq 'NotSigned' } |
+            Resolve-Path -Relative) | Tee-Object unsigned.txt
+      - name: Sign in to Azure
+        if: inputs.sign && runner.os == 'Windows'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3
+        env:
+          AZURE_CORE_OUTPUT: none
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign the Windows programs
+        if: inputs.sign && runner.os == 'Windows'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files-catalog: ${{ github.workspace }}\dist\unsigned.txt
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+      - name: Build the Windows installer with the signed programs
+        if: inputs.sign && runner.os == 'Windows'
+        shell: bash
+        run: npm run build -- --win nsis --prepackaged dist/win-unpacked -c.win.signtoolOptions.sign=./scripts/windows-uninstaller.js
+      - name: Sign the Windows installer
+        if: inputs.sign && runner.os == 'Windows'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2
+        with:
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-azure-cli-credential: false
+      - name: Install the Windows package and check its signatures
+        if: inputs.sign && runner.os == 'Windows'
+        run: ./scripts/verify-windows.ps1
+        env:
+          AZURE_SIGNER_NAME: ${{ secrets.AZURE_SIGNER_NAME }}
+
+      - name: Start the packaged command line
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            macOS) cli=$(echo dist/mac*/"Blasto Stack.app"/Contents/Resources/bin/blasto-stack) ;;
+            Windows) cli=dist/win-unpacked/resources/bin/blasto-stack.cmd ;;
+            Linux)
+              sudo apt-get install -y ./dist/*.deb
+              cli=/usr/bin/blasto-stack ;;
+          esac
+          "$cli" --version | grep -F "$(node -p "require('./package.json').version")"
+          "$cli" --demo --yes --language en --target cloudflare --domain example.com --database d1 | grep -F "Blasto is ready"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Blasto-Stack-${{ inputs.sign && 'signed-' || '' }}${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            dist/*.dmg
+            dist/*.zip
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.asc

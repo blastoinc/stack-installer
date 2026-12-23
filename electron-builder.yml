@@ -33,6 +33,8 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   include: build/installer.nsh
+  # Only automatic updates use this helper, and the app has none.
+  packElevateHelper: false
 linux:
   executableName: blasto-stack-app
   category: Utility

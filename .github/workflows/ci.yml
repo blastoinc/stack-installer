@@ -3,6 +3,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the packages. Needs the settings in docs/SIGNING.md
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -35,43 +41,17 @@ jobs:
           path: screenshots
           if-no-files-found: error
   package:
+    if: ${{ !inputs.sign }}
     needs: verify
-    strategy:
-      fail-fast: false
-      matrix:
-        # Wrangler ships a program per processor type, so each Mac type builds its own package.
-        os: [macos-15, macos-15-intel, windows-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci --no-audit --no-fund
-      - run: npm test
-      - run: npm run build
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: "false"
-      - name: Start the packaged command line
-        shell: bash
-        run: |
-          case "$RUNNER_OS" in
-            macOS) cli=$(echo dist/mac*/"Blasto Stack.app"/Contents/Resources/bin/blasto-stack) ;;
-            Windows) cli=dist/win-unpacked/resources/bin/blasto-stack.cmd ;;
-            Linux)
-              sudo apt-get install -y ./dist/*.deb
-              cli=/usr/bin/blasto-stack ;;
-          esac
-          "$cli" --version | grep -F "$(node -p "require('./package.json').version")"
-          "$cli" --demo --yes --language en --target cloudflare --domain example.com --database d1 | grep -F "Blasto is ready"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Blasto-Stack-${{ matrix.os }}
-          if-no-files-found: error
-          path: |
-            dist/*.dmg
-            dist/*.zip
-            dist/*.exe
-            dist/*.AppImage
-            dist/*.deb
+    uses: ./.github/workflows/package.yml
+  signed-package:
+    if: ${{ inputs.sign }}
+    needs: verify
+    permissions:
+      contents: read
+      # Lets Azure recognize this workflow without a stored password.
+      id-token: write
+    uses: ./.github/workflows/package.yml
+    with:
+      sign: true
+    secrets: inherit
