@@ -19,7 +19,7 @@
     "test:tools": "node --test test/tools/*.test.js",
     "screenshots": "node scripts/screenshots.js",
     "release:stack": "node scripts/build-release.js",
-    "build": "electron-builder --publish never"
+    "build": "node scripts/bundle-app.js && electron-builder --publish never"
   },
   "dependencies": {
     "aws-ssl-profiles": "1.1.2",

@@ -7,6 +7,7 @@ const { execFileSync } = require('node:child_process')
 const { parseArgs } = require('node:util')
 const tar = require('tar')
 const { sha256 } = require('../src/engine/packages')
+const { verifyTarball } = require('./verify-compiled')
 
 const { values } = parseArgs({ options: {
   version: { type: 'string' }, only: { type: 'string' },
@@ -56,6 +57,19 @@ function checkout(id, { repository, ref }) {
   return dir
 }
 
+// Wrangler always writes a source map and a comment that refers to it.
+const mapComment = /^[ \t]*(\/\/[#@]\s*sourceMappingURL=\S+|\/\*[#@]\s*sourceMappingURL=[^*\n]+\*\/)[ \t]*$/gm
+function stripSourceMaps(dir) {
+  for (const entry of fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())) {
+    const file = path.join(entry.parentPath, entry.name)
+    if (entry.name.endsWith('.map')) fs.rmSync(file)
+    else if (/\.([cm]?js|css)$/.test(entry.name)) {
+      const text = fs.readFileSync(file, 'utf8'), clean = text.replace(mapComment, '')
+      if (clean !== text) fs.writeFileSync(file, clean)
+    }
+  }
+}
+
 async function build(id, source) {
   const { unstable_readConfig: readConfig } = await import('wrangler')
   const dir = checkout(id, source)
@@ -70,12 +84,11 @@ async function build(id, source) {
     const outdir = path.join(target, database)
     execFileSync('node', [wrangler, 'deploy', '--dry-run', '--minify', '--config', file, '--outdir', outdir],
       { cwd: path.dirname(file), stdio: 'inherit', env: { ...process.env, WRANGLER_SEND_METRICS: 'false' } })
-    for (const name of fs.readdirSync(outdir)) if (/\.map$|^README\.md$/.test(name)) fs.rmSync(path.join(outdir, name))
+    for (const name of fs.readdirSync(outdir)) if (name === 'README.md') fs.rmSync(path.join(outdir, name))
     const config = readConfig({ config: file })
     const main = path.basename(config.main).replace(/\.\w+$/, '.js')
     if (!fs.existsSync(path.join(outdir, main))) throw Error(`${id}: ${main} is missing from the bundle`)
-    if (config.assets?.directory) fs.cpSync(path.resolve(path.dirname(file), config.assets.directory), path.join(target, 'assets'),
-      { recursive: true, filter: name => !name.endsWith('.map') })
+    if (config.assets?.directory) fs.cpSync(path.resolve(path.dirname(file), config.assets.directory), path.join(target, 'assets'), { recursive: true })
     variants[database] = {
       dir: database, main,
       config: {
@@ -87,11 +100,13 @@ async function build(id, source) {
       },
     }
   }
+  stripSourceMaps(target)
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).trim()
   fs.writeFileSync(path.join(target, 'blasto-package.json'),
     JSON.stringify({ schema: 'blasto.stack.package.v1', id, version: values.version, commit, variants }, null, 2))
   const file = `blasto-${id}-${values.version}.tgz`
   await tar.c({ gzip: true, portable: true, file: path.resolve(values.out, file), cwd: target }, fs.readdirSync(target).sort())
+  await verifyTarball(path.resolve(values.out, file))
   return { file, sha256: sha256(fs.readFileSync(path.resolve(values.out, file))) }
 }
 

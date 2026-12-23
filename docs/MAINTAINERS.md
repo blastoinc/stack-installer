@@ -8,6 +8,8 @@
 | `src/cli`, `src/gui` | Two front ends for the same engine. |
 | `src/shared` | English and Spanish text. |
 | `release.json`, `scripts/build-release.js` | Builds the app packages that customers download. |
+| `scripts/bundle-app.js` | Bundles and minifies `src` into `dist-app`, the only Blasto code in the installers. |
+| `scripts/verify-compiled.js` | Fails CI when a customer package contains raw source, source maps, tests or specs. |
 
 State lives in `~/.blasto/stack`. `state.json` records what was created, `secrets.json` holds generated values and the password of a customer's own MySQL server, and is readable only by the user, and `install.log` is redacted. Deleting this folder makes the installer forget an existing install, so move it rather than delete it.
 

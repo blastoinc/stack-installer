@@ -77,7 +77,7 @@ function createWindow() {
   window = new BrowserWindow({
     width: 980, height: 760, minWidth: 720, minHeight: 600, show: false, title: 'Blasto Stack',
     backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1e1d' : '#f7f6f2',
-    icon: path.join(__dirname, '../../build/icon.png'), autoHideMenuBar: true,
+    icon: path.join(app.getAppPath(), 'build/icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
   window.once('ready-to-show', () => window.show())

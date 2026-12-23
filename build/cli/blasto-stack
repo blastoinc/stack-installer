@@ -7,4 +7,4 @@ while [ -L "$self" ]; do
 done
 resources=$(cd "$(dirname "$self")/.." && pwd)
 if [ "$(uname)" = Darwin ]; then app="$resources/../MacOS/Blasto Stack"; else app="$resources/../blasto-stack-app"; fi
-ELECTRON_RUN_AS_NODE=1 exec "$app" "$resources/app.asar/bin/blasto-stack.js" "$@"
+ELECTRON_RUN_AS_NODE=1 exec "$app" "$resources/app.asar/dist-app/cli.js" "$@"
