@@ -46,6 +46,26 @@ async function cloudflare() {
   await app.close()
 }
 
+async function ownMysql() {
+  const { app, page, title, press, save } = await open()
+  await press('Sign in and start')
+  await title('Where should Blasto run?')
+  await press('Continue')
+  await title('Which domain')
+  await press('Continue')
+  await title('Where should Blasto keep its data?')
+  await page.getByText('Use my own MySQL').click()
+  await press('Continue')
+  await title('Connect your MySQL server')
+  for (const [name, value] of Object.entries({ host: 'db.example.com', database: 'blasto', user: 'blasto', password: 'demo-only' }))
+    await page.locator(`input[name="${name}"]`).fill(value)
+  await save('13-own-mysql')
+  await press('Test and continue')
+  await title('Ready to install')
+  await save('14-own-mysql-review')
+  await app.close()
+}
+
 async function onPremise() {
   const { app, page, title, press, save } = await open()
   await page.locator('#language').selectOption('es')
@@ -61,6 +81,13 @@ async function onPremise() {
   await press('Continuar')
   await title('¿Dónde debe guardar Blasto sus datos?')
   await save('11-on-premise-database-es-dark')
+  await page.getByText('Usar mi propio MySQL').click()
+  await press('Continuar')
+  await title('Conecte su servidor MySQL')
+  await save('15-own-mysql-es-dark')
+  await press('Atrás')
+  await title('¿Dónde debe guardar Blasto sus datos?')
+  await page.getByText('MySQL en este servidor').click()
   await press('Continuar')
   await title('Todo listo para instalar')
   await press('Instalar')
@@ -70,7 +97,7 @@ async function onPremise() {
 }
 
 fs.mkdirSync(out, { recursive: true })
-cloudflare().then(onPremise).catch(error => {
+cloudflare().then(onPremise).then(ownMysql).catch(error => {
   console.error(error)
   process.exit(1)
 })
