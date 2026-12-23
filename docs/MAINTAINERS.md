@@ -33,7 +33,7 @@ The installer writes its own Compose file. The one in the Core repository passes
 1. Merge the database choice pull requests of the apps. `release.json` builds from `main`, which needs their setup scripts.
 2. Add the repository secret `STACK_READ_TOKEN` with read access to the six app repositories.
 3. Run the **Build stack packages** workflow. It produces one `.tgz` per app and a `release.json` with their hashes.
-4. Publish the container images. Add them to `release.json` and upload it with the packages to the storage of Blasto Admin. The steps are in [Installer sign-in](https://github.com/blastoinc/admin/blob/cursor/installer-sign-in-a6a7/docs/INSTALLER.md) in the Admin repository.
+4. Publish the container images. Add them to `release.json` and upload it with the packages to the storage of Blasto Admin. The steps are in `docs/INSTALLER.md` in the Admin repository, added by [admin #9](https://github.com/blastoinc/admin/pull/9).
 
 ## Release the installer
 
