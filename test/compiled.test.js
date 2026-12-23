@@ -8,7 +8,8 @@ const { tempDir } = require('./helpers')
 const { verifyAsar, verifyFolder, verifyTarball } = require('../scripts/verify-compiled')
 
 const root = path.join(__dirname, '..')
-const app = { 'dist-app/main.js': '1', 'dist-app/preload.js': '1', 'dist-app/cli.js': '1', 'dist-app/renderer/index.html': '1' }
+const app = { 'dist-app/main.js': '1', 'dist-app/preload.js': '1', 'dist-app/cli.js': '1', 'dist-app/renderer/index.html': '1',
+  'dist-app/workers/vibe-heartbeat.mjs': '1', 'dist-app/workers/command-center-identity.mjs': '1' }
 
 function asar(files) {
   const header = { files: {} }
@@ -50,6 +51,13 @@ test('the bundled command line runs and the bundled window finds its files', () 
     assert.ok(files.length, name)
     for (const file of files) assert.ok(fs.existsSync(path.join(dir, file)), file)
   }
+  // The real output passes the check of the packages, the source of the same Workers does not.
+  const source = path.join(root, 'src/engine/workers'), names = fs.readdirSync(source)
+  const workers = from => Object.fromEntries(names.map(name => ['dist-app/workers/' + name, fs.readFileSync(path.join(from, name), 'utf8')]))
+  assert.deepEqual(fs.readdirSync(path.join(root, 'dist-app/workers')), names)
+  verifyAsar(asar({ ...app, ...workers(path.join(root, 'dist-app/workers')) }))
+  for (const [name, text] of Object.entries(workers(source)))
+    assert.throws(() => verifyAsar(asar({ ...app, [name]: text })), error => error.message.includes(name + ' is not minified'))
 })
 
 test('an app with only compiled output passes', () => {
@@ -66,6 +74,9 @@ test('raw source, maps and tests in the app are found', () => {
     assert.throws(() => verifyAsar(asar({ ...app, [name]: '1' })), error => error.message.includes(name), name)
   assert.throws(() => verifyAsar(asar({ ...app, 'dist-app/cli.js': '1\n//# sourceMappingURL=cli.js.map' })), /cli\.js refers/)
   assert.throws(() => verifyAsar(asar({ 'package.json': '{}' })), /main\.js is missing/)
+  const worker = 'dist-app/workers/vibe-heartbeat.mjs', { [worker]: removed, ...without } = app
+  assert.throws(() => verifyAsar(asar(without)), /vibe-heartbeat\.mjs is missing/)
+  assert.throws(() => verifyAsar(asar({ ...app, [worker]: '1\n//# sourceMappingURL=a.mjs.map' })), /vibe-heartbeat\.mjs refers/)
 })
 
 test('raw source, maps and tests in a stack package are found', async () => {

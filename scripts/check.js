@@ -9,7 +9,7 @@ for (const file of files.filter(name => fs.existsSync(name))) {
   if (/\.(png|woff2)$/.test(file)) continue
   const text = fs.readFileSync(file, 'utf8')
   if (banned.test(file + '\n' + text)) throw Error('Retired or unrelated product name in ' + file)
-  if (/\.(json|md|js|html)$/.test(file) && text.includes('\u2014')) throw Error('Em dash in ' + file)
+  if (/\.(json|md|m?js|html)$/.test(file) && text.includes('\u2014')) throw Error('Em dash in ' + file)
   if (file.endsWith('.json')) JSON.parse(text)
-  if (file.endsWith('.js')) execFileSync(process.execPath, ['--check', path.resolve(file)], { stdio: 'inherit' })
+  if (/\.m?js$/.test(file)) execFileSync(process.execPath, ['--check', path.resolve(file)], { stdio: 'inherit' })
 }

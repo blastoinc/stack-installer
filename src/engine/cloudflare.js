@@ -4,7 +4,7 @@ const path = require('node:path')
 const crypto = require('node:crypto')
 const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
-const { hostnames, workerName } = require('./services')
+const { hostnames, workerName, companions, d1Tables } = require('./services')
 
 const api = 'https://api.cloudflare.com/client/v4'
 const link = /https:\/\/dash\.cloudflare\.com\/\S+/
@@ -39,20 +39,53 @@ function workerConfig({ id, accountId, variant, dir, database, databaseId, vars 
     ...(config.rules?.length && { rules: config.rules }),
     ...(config.assets && { assets: { ...config.assets, directory: path.join(dir, config.assets.directory) } }),
     vars: { ...config.vars, ...vars },
-    ...(id === 'command-center' && { services: [{ binding: 'CORE', service: workerName('core') }] }),
+    ...(id === 'command-center' && { services: [
+      { binding: 'CORE', service: workerName('core') }, { binding: 'IDENTITY', service: workerName('command-center-identity') },
+    ] }),
     ...(database === 'd1'
       ? { d1_databases: [{ binding: 'DB', database_name: workerName(id), database_id: databaseId }] }
       : { hyperdrive: [{ binding: 'HYPERDRIVE', id: databaseId }] }),
   }
 }
 
+// Settings that only one companion needs. The identity service answers for sign-in on the address of Command Center,
+// where a route comes before the app. Its cookie then works for the app too.
+const companionSettings = {
+  'vibe-heartbeat': () => ({ triggers: { crons: ['* * * * *'] } }),
+  'command-center-identity': ({ hosts, zoneId }) => ({
+    durable_objects: { bindings: [{ name: 'OWNER', class_name: 'IdentityDO' }] },
+    migrations: [{ tag: 'v1', new_sqlite_classes: ['IdentityDO'] }],
+    routes: [{ pattern: hosts['command-center'] + '/api/auth/*', zone_id: zoneId }],
+  }),
+}
+
+function companionConfig({ id, accountId, main, vars, hosts, zoneId }) {
+  return {
+    name: workerName(id),
+    account_id: accountId,
+    main,
+    base_dir: path.dirname(main),
+    no_bundle: true,
+    workers_dev: false,
+    preview_urls: false,
+    upload_source_maps: false,
+    compatibility_date: '2026-05-01',
+    compatibility_flags: ['global_fetch_strictly_public'],
+    observability: { enabled: true },
+    vars,
+    ...companionSettings[id]({ hosts, zoneId }),
+  }
+}
+
 class Cloudflare {
-  constructor({ run, fetch = globalThis.fetch, store, resolverFor = authoritative, remember = () => {} }) {
+  constructor({ run, fetch = globalThis.fetch, store, resolverFor = authoritative, remember = () => {}, sleep, signal }) {
     this.run = run
     this.fetch = fetch
     this.store = store
     this.resolverFor = resolverFor
     this.remember = remember
+    this.sleep = sleep
+    this.signal = signal
   }
 
   async status() {
@@ -160,7 +193,7 @@ class Cloudflare {
   async checkWorkers(accountId, ids) {
     const existing = new Set((await this.api('GET', `/accounts/${accountId}/workers/scripts`)).map(({ id }) => id))
     const deployed = this.store.state.deployed ?? {}
-    const conflict = ids.map(workerName).find(name => existing.has(name) && !deployed[name])
+    const conflict = [...ids, ...companions.map(({ id }) => id)].map(workerName).find(name => existing.has(name) && !deployed[name])
     if (conflict) throw new Stop('appExists', { name: conflict })
   }
 
@@ -174,6 +207,18 @@ class Cloudflare {
 
   queryD1(accountId, id, sql) {
     return this.api('POST', `/accounts/${accountId}/d1/database/${id}/query`, { sql })
+  }
+
+  /** Makes sure an app has created its tables. An app may save a moment after it has answered. */
+  async verifyD1(accountId, app, id) {
+    for (let attempt = 0; attempt < 12; attempt++) {
+      if (attempt) await this.sleep(5000)
+      if (this.signal?.aborted) throw new Stop('cancelled')
+      const [{ results = [] } = {}] = await this.queryD1(accountId, id, "SELECT name FROM sqlite_master WHERE type = 'table'")
+      const names = results.map(({ name }) => name)
+      if (d1Tables[app].every(table => names.some(name => table.startsWith('_') ? name.endsWith(table) : name === table))) return
+    }
+    throw new Stop('databaseIncomplete', { app })
   }
 
   /** Creates a Hyperdrive configuration, or replaces the one with the given ID, and returns its ID. */
@@ -192,16 +237,29 @@ class Cloudflare {
     const variant = pack.manifest.variants[database]
     if (!variant) throw new Stop('packageMissing', { app: id })
     const config = workerConfig({ id, accountId, variant, dir: pack.dir, database, databaseId, vars: settings.vars })
+    await this.upload(id, id, config, settings.secrets)
+  }
+
+  /** Uploads one of the small Workers in the workers folder. Wrangler cannot read inside the packaged app, so it gets a copy. */
+  async deployCompanion({ id, accountId, settings, hosts, zoneId }) {
+    // Wrangler uploads every module next to the main one, so each has its own folder.
+    const main = this.store.path('deploy', id, 'index.mjs')
+    writePrivate(main, fs.readFileSync(path.join(__dirname, 'workers', id + '.mjs'), 'utf8'))
+    const config = companionConfig({ id, accountId, main, vars: settings.vars, hosts, zoneId })
+    await this.upload(id, companions.find(companion => companion.id === id).app, config, settings.secrets)
+  }
+
+  async upload(id, app, config, secrets) {
     const configFile = this.store.path('deploy', id + '.json')
     const secretsFile = this.store.path('deploy', id + '.secrets.json')
     writePrivate(configFile, JSON.stringify(config, null, 2))
-    writePrivate(secretsFile, JSON.stringify(settings.secrets))
+    writePrivate(secretsFile, JSON.stringify(secrets))
     // checkWorkers found the name free. Record it first so that a half-finished upload can be repeated.
     this.store.update({ deployed: { ...this.store.state.deployed, [config.name]: true } })
     try {
       await this.run('wrangler', ['deploy', '--config', configFile, '--secrets-file', secretsFile], { cwd: this.store.path('deploy') })
     } catch (error) {
-      throw error.code === 'toolFailed' ? new Stop('uploadFailed', { app: id }) : error
+      throw error.code === 'toolFailed' ? new Stop('uploadFailed', { app }) : error
     } finally { fs.rmSync(secretsFile, { force: true }) }
   }
 
@@ -217,4 +275,4 @@ class Cloudflare {
   }
 }
 
-module.exports = { Cloudflare, workerConfig }
+module.exports = { Cloudflare, workerConfig, companionConfig }

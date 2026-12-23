@@ -1,11 +1,14 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
-const { world } = require('./helpers')
+const { world, checklist, json } = require('./helpers')
 const { normalizeDomain } = require('../src/engine')
 
 const cloud = { target: 'cloudflare', accountId: 'account-1', domain: 'example.com' }
 const code = expected => error => error.code === expected
+const failed = (expected, app) => error => error.code === expected && error.vars.app === app
+const companions = ['blasto-vibe-heartbeat', 'blasto-command-center-identity']
+const appDeploys = commands => commands.filter(({ args, config }) => args[0] === 'deploy' && !companions.includes(config.name))
 
 test('Cloudflare with D1 installs every app without asking anything', async () => {
   const { create, commands, requests, questions, steps } = await world()
@@ -15,11 +18,12 @@ test('Cloudflare with D1 installs every app without asking anything', async () =
   assert.deepEqual(questions, [])
   assert.equal(result.urls.core, 'https://core.example.com')
   assert.match(result.password, /^\w{5}(-\w{5}){3}$/)
-  assert.equal(steps.at(-1), 'command-center:done')
+  assert.deepEqual(steps.slice(-3), ['command-center:done', 'verify:active', 'verify:done'])
 
   const deploys = commands.filter(({ args }) => args[0] === 'deploy')
   assert.deepEqual(deploys.map(({ config }) => config.name),
-    ['blasto-admin', 'blasto-core', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-command-center'])
+    ['blasto-admin', 'blasto-core', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-vibe-heartbeat',
+      'blasto-command-center-identity', 'blasto-command-center'])
   const [admin, core] = deploys
   assert.equal(admin.config.vars.ADMIN_PUBLIC_URL, 'https://admin.example.com')
   assert.equal(core.config.vars.ADMIN_PUBLIC_URL, 'https://admin.blasto.dev')
@@ -47,6 +51,122 @@ test('Cloudflare with D1 installs every app without asking anything', async () =
   assert.equal(setup.headers.Origin, 'https://core.example.com')
 })
 
+test('Bots and Pulse are linked to Core and Vibe', async () => {
+  const { create, commands, requests } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install({ ...cloud, database: 'd1' })
+  const deploys = appDeploys(commands)
+  for (const name of ['blasto-bots', 'blasto-pulse']) {
+    const { config, secrets } = deploys.find(({ config }) => config.name === name)
+    assert.equal(config.vars.CORE_URL, 'https://core.example.com')
+    assert.equal(config.vars.VIBE_URL, 'https://vibe.example.com')
+    assert.equal(secrets.CORE_API_TOKEN, installer.store.secrets.coreToken)
+  }
+  const saved = requests.filter(({ url }) => url.endsWith('/api/settings'))
+  assert.deepEqual(saved.map(({ method, url }) => [method, url]),
+    [['PUT', 'https://bots.example.com/api/settings'], ['PATCH', 'https://pulse.example.com/api/settings']])
+  for (const { body } of saved)
+    assert.deepEqual(body, { core_url: 'https://core.example.com', core_token: 'core-user-token', vibe_url: 'https://vibe.example.com' })
+  assert.equal(requests.filter(({ url }) => url.endsWith('/api/auth/token')).length, 1)
+})
+
+test('Vibe gets heartbeats from a scheduled Worker and the first ones from the installer', async () => {
+  const { create, commands, requests } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install({ ...cloud, database: 'd1' })
+  const find = name => commands.find(({ config }) => config?.name === name)
+  const worker = find('blasto-vibe-heartbeat'), vibe = find('blasto-vibe')
+  assert.deepEqual(worker.config.triggers, { crons: ['* * * * *'] })
+  assert.deepEqual(worker.config.vars, { VIBE_URL: 'https://vibe.example.com' })
+  assert.deepEqual(Object.keys(worker.secrets), ['VIBE_WORKER_TOKEN', 'VIBE_CORE_TOKEN', 'VIBE_BOTS_TOKEN'])
+  assert.equal(new Set(Object.values(worker.secrets)).size, 3)
+  for (const [name, value] of Object.entries(worker.secrets)) assert.equal(vibe.secrets[name], value)
+  // Vibe would prefer this one over VIBE_CORE_TOKEN.
+  assert.equal(vibe.secrets.CORE_API_TOKEN, undefined)
+  assert.match(fs.readFileSync(worker.config.main, 'utf8'), /setup\/heartbeat/)
+  const beats = requests.filter(({ url }) => url === 'https://vibe.example.com/api/setup/heartbeat')
+  assert.deepEqual(beats.map(({ body, headers }) => [body.service, headers.Authorization]),
+    ['worker', 'core', 'bots'].map(service => [service, 'Bearer ' + worker.secrets[`VIBE_${service.toUpperCase()}_TOKEN`]]))
+})
+
+test('Command Center gets its own sign-in service and an owner', async () => {
+  const { create, commands, requests } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  const { password } = await installer.install({ ...cloud, database: 'd1' })
+  const find = name => commands.find(({ config }) => config?.name === name)
+  assert.deepEqual(find('blasto-command-center').config.services,
+    [{ binding: 'CORE', service: 'blasto-core' }, { binding: 'IDENTITY', service: 'blasto-command-center-identity' }])
+  const { config, secrets } = find('blasto-command-center-identity')
+  assert.deepEqual(config.routes, [{ pattern: 'command.example.com/api/auth/*', zone_id: 'zone-example.com' }])
+  assert.deepEqual(config.durable_objects.bindings, [{ name: 'OWNER', class_name: 'IdentityDO' }])
+  assert.deepEqual(config.vars, { ADMIN_API_URL: 'https://admin.example.com', LICENSE_TENANT_ID: 'tenant-1' })
+  assert.deepEqual(secrets, { BLASTO_INVITE_SERVICE_SECRET: installer.store.secrets.inviteService })
+  assert.equal(requests.find(({ url }) => url.endsWith('/api/admin/invites')).body.max_uses, 5)
+  const setup = requests.find(({ url }) => url === 'https://command.example.com/api/auth/setup')
+  assert.deepEqual(setup.body, { username: 'owner@example.com', email: 'owner@example.com', password, invite_code: 'INVITE-CODE' })
+})
+
+test('every D1 database is checked, Command Center after its first page', async () => {
+  const { create, requests } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install({ ...cloud, database: 'd1' })
+  const checked = requests.filter(({ url, body }) => url.endsWith('/query') && body.sql.startsWith('SELECT'))
+  assert.deepEqual(checked.map(({ url }) => url.split('/').at(-2).replace('d1-blasto-', '')),
+    ['website', 'admin', 'core', 'bots', 'pulse', 'vibe', 'command-center'])
+  const home = requests.findIndex(({ url, headers }) => url === 'https://command.example.com/api/home' && headers.Cookie)
+  assert.ok(home > 0 && home < requests.indexOf(checked.at(-1)))
+
+  for (const app of ['core', 'command-center']) {
+    const incomplete = (await world({ tables: (id, names) => id === app ? names.slice(1) : names })).create()
+    await incomplete.signIn('en')
+    await assert.rejects(incomplete.install({ ...cloud, database: 'd1' }), failed('databaseIncomplete', app))
+    assert.equal(incomplete.result, null)
+  }
+})
+
+test('the install is only done when every app passes the final check', async () => {
+  const at = (host, path, response) => ({ url }) => url.host === host && url.pathname === path ? response() : undefined
+  const open = id => () => {
+    const { steps } = checklist({ host: 'vibe.example.com' })
+    return json({ steps: steps.map(step => step.id === id ? { ...step, status: 'pending' } : step) })
+  }
+  const walkthrough = '/api/setup/walkthrough'
+  const cases = {
+    admin: at('admin.example.com', '/api/health', () => json({ safe_mode: true })),
+    core: at('core.example.com', walkthrough, open('storage')),
+    bots: at('bots.example.com', walkthrough, open('services')),
+    pulse: at('pulse.example.com', walkthrough, () => json({ checklist: { owner: true, core: true, vibe: false } })),
+    vibe: at('vibe.example.com', walkthrough, open('worker')),
+    'command-center': at('command.example.com', '/api/health', () => json({}, 503)),
+  }
+  for (const [app, answer] of Object.entries(cases)) {
+    const { create, steps } = await world({ answer })
+    const installer = create()
+    await installer.signIn('en')
+    await assert.rejects(installer.install({ ...cloud, database: 'd1' }), failed('verifyFailed', app))
+    assert.equal(installer.result, null)
+    assert.equal(steps.at(-1), 'verify:active')
+    // Another try continues and finishes once the app is ready.
+    const again = (await world()).create({ dir: installer.store.dir })
+    await again.signIn('en')
+    assert.equal((await again.install(again.saved)).urls.core, 'https://core.example.com')
+  }
+})
+
+test('a refused sign-in fails the final check without repeated attempts', async () => {
+  let logins = 0
+  const { create } = await world({ answer: ({ url }) => url.href === 'https://vibe.example.com/api/auth/login'
+    ? (logins++, json({}, 401)) : undefined })
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.install({ ...cloud, database: 'd1' }), failed('verifyFailed', 'vibe'))
+  assert.equal(logins, 1)
+})
+
 test('Hyperdrive with MySQL shows the price, shares one database and keeps its password private', async () => {
   const { create, commands, requests, questions, queries } = await world()
   const installer = create()
@@ -60,7 +180,8 @@ test('Hyperdrive with MySQL shows the price, shares one database and keeps its p
   const create1 = commands.find(({ args }) => args[0] === 'database' && args[1] === 'create')
   assert.equal(JSON.parse(create1.input).signature, 'signed-proof')
   assert.ok(!commands.some(({ args }) => /database-password|signed-proof/.test(args.join(' '))))
-  const deploys = commands.filter(({ args }) => args[0] === 'deploy')
+  const deploys = appDeploys(commands)
+  assert.equal(deploys.length, 6)
   assert.ok(deploys.every(({ config }) => config.hyperdrive[0].id === 'hyperdrive-id' && !config.d1_databases))
   assert.equal(deploys[1].config.vars.BLASTO_DATABASE, 'hyperdrive_mysql')
 })
@@ -86,7 +207,7 @@ test('a repeated install reuses the databases, the sign-in and the choices', asy
   await assert.rejects(second.install({ ...cloud, database: 'mysql' }), code('installDifferent'))
   assert.deepEqual(await second.install(second.saved), before)
   const repeated = requests.slice(count)
-  assert.ok(!repeated.some(({ url }) => url.endsWith('/d1/database') || /setup$|signup$|invites$/.test(url)))
+  assert.ok(!repeated.some(({ url }) => url.endsWith('/d1/database') || /setup$|signup$|invites$|settings$/.test(url)))
 })
 
 test('existing apps, addresses and foreign domains stop the install', async () => {
@@ -115,7 +236,7 @@ test('used addresses switch to the prefix, wildcards do not count', async () => 
 })
 
 test('on-premise for one computer keeps everything on loopback', async () => {
-  const { create, commands, requests } = await world()
+  const { create, commands, requests, steps } = await world()
   const installer = create()
   await installer.signIn('en')
   const { urls, password } = await installer.install({ target: 'on-premise', domain: null, database: 'mysql' })
@@ -135,9 +256,33 @@ test('on-premise for one computer keeps everything on loopback', async () => {
   assert.equal(login.input, 'registry-password')
   assert.ok(!commands.some(({ args }) => args.join(' ').includes(password)))
   assert.ok(requests.some(({ url }) => url === 'http://localhost:8082/api/setup'))
+  // The container that sends the heartbeats shares its three tokens only with Vibe.
+  const sidecar = services['vibe-heartbeat']
+  assert.equal(sidecar.image, services.vibe.image)
+  assert.equal(sidecar.network_mode, 'service:gateway')
+  assert.equal(sidecar.environment.VIBE_URL, 'http://127.0.0.1:3000')
+  const tokens = ['VIBE_WORKER_TOKEN', 'VIBE_CORE_TOKEN', 'VIBE_BOTS_TOKEN'].map(name => sidecar.environment[name])
+  assert.equal(new Set(tokens).size, 3)
+  for (const token of tokens) {
+    assert.ok(Object.values(services.vibe.environment).includes(token))
+    assert.ok(!sidecar.entrypoint.join().includes(token))
+  }
+  for (const id of ['bots', 'pulse']) assert.equal(services[id].environment.VIBE_URL, 'http://localhost:8085')
+  assert.equal(requests.filter(({ url }) => url.endsWith('/api/settings')).length, 2)
+  assert.equal(steps.at(-1), 'verify:done')
+  // Command Center has no sign-in here.
+  assert.ok(!requests.some(({ url }) => url.startsWith('http://localhost:8084/api/auth')))
   if (process.platform !== 'win32')
     for (const file of ['server/compose.json', 'server/Caddyfile', 'secrets.json'])
       assert.equal(fs.statSync(installer.store.path(file)).mode & 0o777, 0o600)
+})
+
+test('on-premise fails the final check when the gateway leaves Vibe open', async () => {
+  const { create } = await world({ answer: ({ url }) => url.host === 'localhost:8085' ? json({}) : undefined })
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.install({ target: 'on-premise', domain: null, database: 'mysql' }), failed('verifyFailed', 'vibe'))
+  assert.equal(installer.result, null)
 })
 
 test('on-premise with a domain checks DNS first', async () => {
@@ -190,7 +335,8 @@ test('the customer\'s own MySQL server is connected through Hyperdrive without P
   assert.deepEqual(body.caching, { disabled: true })
   assert.deepEqual(body.origin, { scheme: 'mysql', ...server, port: 3307 })
   assert.match(queries.at(-1)[1], /billing_records/)
-  const deploys = commands.filter(({ args }) => args[0] === 'deploy')
+  const deploys = appDeploys(commands)
+  assert.equal(deploys.length, 6)
   assert.ok(deploys.every(({ config }) => config.hyperdrive[0].id === 'hyperdrive-id' && !config.d1_databases))
 
   assert.deepEqual(installer.saved.mysql, { host: 'db.example.com', port: 3307, database: 'blasto', user: 'app' })

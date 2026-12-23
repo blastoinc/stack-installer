@@ -1,4 +1,4 @@
-// Fails when a customer package contains raw source, source maps, tests or specs.
+// Fails when a customer package contains raw source, source maps, tests or specs, or a companion Worker that is not minified.
 // Usage: node scripts/verify-compiled.js [--asar FILE] [--dir FOLDER] [--tarball FILE]
 // --dir checks every app.asar below a build folder.
 const fs = require('node:fs')
@@ -43,11 +43,17 @@ const rawProblem = ({ name }) => rawFile.test(name) ? `${name} is source code or
 const testProblem = ({ name }) => testPath.test(name) ? `${name} is a test or spec` : undefined
 const mapProblem = ({ name, read }) => readable.test(name) && mapReference.test(read().toString()) ? `${name} refers to a source map` : undefined
 
+// The Workers that the installer uploads itself. Minified code has no comments and no indentation.
+const workerFile = /^dist-app\/workers\//
+const minifiedProblem = ({ name, read }) => workerFile.test(name) && /^([ \t]+\S|\/[/*])/m.test(read().toString())
+  ? `${name} is not minified` : undefined
+
 function verifyAsar(file) {
-  report(file, readAsar(file), ['dist-app/main.js', 'dist-app/preload.js', 'dist-app/cli.js', 'dist-app/renderer/index.html'], entry => {
+  report(file, readAsar(file), ['dist-app/main.js', 'dist-app/preload.js', 'dist-app/cli.js', 'dist-app/renderer/index.html',
+    'dist-app/workers/vibe-heartbeat.mjs', 'dist-app/workers/command-center-identity.mjs'], entry => {
     // Published dependencies keep their own folder names, such as wrangler/bin.
     if (entry.name.startsWith('node_modules/')) return runtimeSource.test(entry.name) ? undefined : rawProblem(entry)
-    return rawProblem(entry) ?? testProblem(entry) ?? (sourcePath.test(entry.name) ? `${entry.name} is raw source` : mapProblem(entry))
+    return rawProblem(entry) ?? testProblem(entry) ?? (sourcePath.test(entry.name) ? `${entry.name} is raw source` : mapProblem(entry) ?? minifiedProblem(entry))
   })
 }
 

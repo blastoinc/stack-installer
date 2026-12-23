@@ -17,6 +17,11 @@ esbuild.buildSync({
 })
 // The engine reads these next to its own file.
 fs.cpSync(path.join(root, 'src/engine/sql'), path.join(out, 'sql'), { recursive: true })
+// Cloudflare runs these. They import nothing, so each one stays a single module.
+fs.mkdirSync(path.join(out, 'workers'))
+for (const name of fs.readdirSync(path.join(root, 'src/engine/workers')))
+  fs.writeFileSync(path.join(out, 'workers', name),
+    esbuild.transformSync(fs.readFileSync(path.join(root, 'src/engine/workers', name), 'utf8'), { ...minified, format: 'esm' }).code)
 
 fs.mkdirSync(path.join(out, 'renderer'))
 for (const name of fs.readdirSync(path.join(root, 'src/gui/renderer'))) {

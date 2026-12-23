@@ -9,7 +9,7 @@ const { Cloudflare } = require('./cloudflare')
 const { PlanetScale } = require('./planetscale')
 const { OwnMysql, cloudflareProblem } = require('./mysql')
 const { OnPremise } = require('./onpremise')
-const { Owners } = require('./owners')
+const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { services, publicUrls, workerSettings, workerName } = require('./services')
 
@@ -57,7 +57,7 @@ class Installer {
     const shared = { run: run ?? createRunner({ log, redact, signal }), fetch, store: this.store, remember }
     this.shared = shared
     this.account = new Account({ env, fetch, sleep: pause, signal })
-    this.cloudflare = new Cloudflare({ ...shared, resolverFor })
+    this.cloudflare = new Cloudflare({ ...shared, resolverFor, sleep: pause, signal })
     this.planetscale = new PlanetScale({ ...shared, connect })
     this.onpremise = new OnPremise({ ...shared, resolver, busy, dial })
     // A password chosen by a person can be short, and addresses contain it in encoded form.
@@ -116,7 +116,7 @@ class Installer {
   }
 
   steps(target) {
-    return target === 'cloudflare' ? ['download', 'database', ...ids] : ['database', 'start', ...ids]
+    return target === 'cloudflare' ? ['download', 'database', ...ids, 'verify'] : ['database', 'start', ...ids, 'verify']
   }
 
   async step(id, work) {
@@ -141,6 +141,11 @@ class Installer {
 
     if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin })
     else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin })
+    await this.step('verify', async () => {
+      // On-premise the vibe-heartbeat container sends the first ones when it starts.
+      if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe)
+      await this.owners.verify(target, plan.urls, owner)
+    })
     this.store.update({ result: { target, database, email, version: grant.release.version, urls: plan.urls } })
     return this.result
   }
@@ -165,14 +170,23 @@ class Installer {
       begin()
       const created = {}
       for (const id of ids) created[id] = await cloudflare.createD1(accountId, workerName(id))
-      await cloudflare.queryD1(accountId, await cloudflare.createD1(accountId, 'blasto-website'), billingD1)
+      const website = await cloudflare.createD1(accountId, 'blasto-website')
+      await cloudflare.queryD1(accountId, website, billingD1)
+      await cloudflare.verifyD1(accountId, 'website', website)
       return id => created[id]
     })
     const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name) })
+    const companion = id => cloudflare.deployCompanion({ id, accountId, settings: settings[id], hosts, zoneId })
     for (const id of ids) await this.step(id, async () => {
+      // Command Center is bound to its identity service, which must exist first.
+      if (id === 'command-center') await companion('command-center-identity')
       await cloudflare.deploy({ id, accountId, pack: packs[id], database: binding, databaseId: databaseId(id), settings: settings[id] })
       await cloudflare.attach(accountId, id, hosts[id], zoneId)
       await this.owners.claim(id, urls, owner)
+      if (id === 'pulse') await this.owners.link(urls, owner)
+      if (id === 'vibe') await companion('vibe-heartbeat')
+      if (id === 'command-center') await this.owners.openCommandCenter(urls, owner)
+      if (database === 'd1') await cloudflare.verifyD1(accountId, id, databaseId(id))
     })
   }
 
@@ -206,10 +220,14 @@ class Installer {
     begin()
     await this.step('start', () => this.onpremise.start({ grant, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined }))
-    // The gateway's password already protects Vibe, so it has no first sign-in to create.
-    for (const id of ids) await this.step(id, () => id === 'vibe'
-      ? this.owners.waitFor(urls.vibe, id, { authorization: 'Basic ' + Buffer.from(`${owner.email}:${owner.password}`).toString('base64') })
-      : this.owners.claim(id, urls, owner))
+    for (const id of ids) await this.step(id, async () => {
+      // The gateway's password already protects Vibe, so it has no first sign-in to create.
+      if (id === 'vibe') return this.owners.waitFor(urls.vibe, id, { authorization: basicAuth(owner) })
+      // Its identity service runs only on Cloudflare.
+      if (id === 'command-center') return this.owners.waitFor(urls[id], id)
+      await this.owners.claim(id, urls, owner)
+      if (id === 'pulse') await this.owners.link(urls, owner)
+    })
   }
 }
 

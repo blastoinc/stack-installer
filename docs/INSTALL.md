@@ -52,12 +52,16 @@ If the password changes later, open the installer again and sign in. It notices 
 
 ## 5. Install and sign in
 
-Choose **Install** and keep the window open. At the end you see the address of each app and one sign-in for all of them. Save the password in your password manager. You can open the installer again on the same computer to see it.
+Choose **Install** and keep the window open. The apps are connected to each other for you. The last step, **Check every app**, confirms that each app is healthy, accepts your sign-in and has finished its setup. Only then does the installer say that Blasto is ready.
 
-Command Center is installed too, but you cannot sign in to it until Blasto connects an identity service.
+At the end you see the address of each app and one sign-in for all of them. Save the password in your password manager. You can open the installer again on the same computer to see it.
+
+On Cloudflare, Command Center has its own sign-in page. The installer shows its address, which ends in `/api/auth/login`. On your own server Command Center is installed too, but you cannot sign in to it yet.
+
+The setup lists inside the apps can still show open steps for email, AI providers, computers and phones. You add those yourself when you need them.
 
 ## If something stops
 
 Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev. Passwords and keys the installer knows are removed from the log.
 
-To repair an existing install, open the installer on the same computer, sign in and choose **Install** again.
+To repair an existing install, open the installer on the same computer, sign in and choose **Install** again. The last check signs in to every app with the password from this installer. If you changed the password in one of the apps, or turned on a second sign-in step there, the check stops at that app. Undo that change before a repair and make it again afterwards.
