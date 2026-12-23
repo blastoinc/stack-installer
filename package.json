@@ -1,0 +1,35 @@
+{
+  "name": "stack-installer",
+  "productName": "Blasto Stack",
+  "version": "1.0.0",
+  "description": "Install the whole Blasto stack on Cloudflare or on your own server",
+  "license": "SEE LICENSE IN LICENSE",
+  "author": "Blasto Inc <support@blasto.dev>",
+  "homepage": "https://blasto.dev",
+  "repository": "github:blastoinc/stack-installer",
+  "private": true,
+  "main": "src/gui/main.js",
+  "bin": { "blasto-stack": "bin/blasto-stack.js" },
+  "engines": { "node": ">=22.19" },
+  "scripts": {
+    "start": "electron .",
+    "cli": "node bin/blasto-stack.js",
+    "check": "node scripts/check.js",
+    "test": "node --test test/*.test.js",
+    "test:tools": "node --test test/tools/*.test.js",
+    "screenshots": "node scripts/screenshots.js",
+    "release:stack": "node scripts/build-release.js",
+    "build": "electron-builder --publish never"
+  },
+  "dependencies": {
+    "cf": "1.3.0",
+    "mysql2": "3.27.0",
+    "tar": "8.1.12",
+    "wrangler": "4.177.0"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0",
+    "playwright-core": "1.66.1"
+  }
+}

@@ -1,0 +1,71 @@
+// Runs in CI, where Docker is available. Checks that real tools accept what the installer writes.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { execFileSync } = require('node:child_process')
+const { grant, tempDir } = require('../helpers')
+const { composeFile, caddyfile, initSql } = require('../../src/engine/compose')
+const { hostnames, publicUrls, workerSettings } = require('../../src/engine/services')
+const { workerConfig } = require('../../src/engine/cloudflare')
+const { createRunner } = require('../../src/engine/run')
+const { unpackPackage } = require('../../src/engine/packages')
+const { Store } = require('../../src/engine/store')
+
+const docker = (args, options) => execFileSync('docker', args, { encoding: 'utf8', ...options })
+const secret = name => name + '$ecret'
+
+for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy accept the files (${hosts ? 'domain' : 'local'})`, async () => {
+  const dir = tempDir()
+  const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir), hosts, urls: publicUrls(hosts), secret }))
+  fs.writeFileSync(path.join(dir, 'Caddyfile'), caddyfile({ hosts, email: 'owner@example.com', passwordHash: hash }))
+  fs.writeFileSync(path.join(dir, 'init.sql'), initSql())
+  const config = JSON.parse(docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--format', 'json']))
+  assert.equal(config.services.core.environment.CORE_API_TOKEN, 'coreToken$ecret')
+  docker(['run', '--rm', '-v', path.join(dir, 'Caddyfile') + ':/etc/caddy/Caddyfile:ro', 'caddy:2',
+    'caddy', 'validate', '--config', '/etc/caddy/Caddyfile'])
+})
+
+test('the gateway protects Vibe and MySQL creates every database', async () => {
+  const dir = tempDir()
+  const full = JSON.parse(composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret: () => 'secret' }))
+  const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
+  const vibe = 'require("http").createServer((q,r)=>r.end(q.headers["x-blasto-user-id"]+" "+q.headers.authorization)).listen(3000,"127.0.0.1")'
+  const { gateway, mysql } = full.services
+  const file = { name: 'blasto-stack-test', volumes: { 'gateway-data': {}, 'mysql-data': {} }, services: { gateway, mysql,
+    vibe: { ...full.services.vibe, image: 'node:22-alpine', command: ['node', '-e', vibe], environment: {}, volumes: [] } } }
+  fs.writeFileSync(path.join(dir, 'compose.json'), JSON.stringify(file))
+  fs.writeFileSync(path.join(dir, 'Caddyfile'), caddyfile({ hosts: null, email: 'owner@example.com', passwordHash: hash }))
+  fs.writeFileSync(path.join(dir, 'init.sql'), initSql())
+  const compose = args => docker(['compose', '--file', path.join(dir, 'compose.json'), ...args])
+  try {
+    compose(['up', '--detach', '--wait'])
+    const tables = compose(['exec', '-T', 'mysql', 'mysql', '-ublasto', '-psecret', '-N', '-e',
+      'SHOW DATABASES; SHOW TABLES FROM website'])
+    for (const name of ['core', 'admin', 'bots', 'pulse', 'command_center', 'vibe', 'billing_records']) assert.match(tables, new RegExp(`^${name}$`, 'm'))
+    let response
+    for (let attempt = 0; attempt < 20; attempt++) {
+      response = await fetch('http://localhost:8085/', { headers: { 'X-Blasto-User-Id': 'someone@else',
+        Authorization: 'Basic ' + Buffer.from('owner@example.com:password').toString('base64') } }).catch(() => null)
+      if (response?.ok) break
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+    assert.equal(await response.text(), 'owner@example.com undefined')
+    assert.equal((await fetch('http://localhost:8085/')).status, 401)
+  } finally { compose(['down', '--volumes']) }
+})
+
+for (const database of ['hyperdrive', 'd1']) test('Wrangler accepts the generated configuration for ' + database, async () => {
+  const dir = tempDir()
+  const store = new Store(path.join(dir, 'state'))
+  const access = await grant(dir)
+  const pack = await unpackPackage({ store }, 'core', access.release.packages.core)
+  const settings = workerSettings({ grant: access, database, urls: publicUrls(hostnames('example.com')), secret }).core
+  const file = path.join(dir, 'core.json'), secrets = path.join(dir, 'core.secrets.json')
+  fs.writeFileSync(file, JSON.stringify(workerConfig({ id: 'core', accountId: '0'.repeat(32), variant: pack.manifest.variants[database],
+    dir: pack.dir, database, databaseId: '0'.repeat(32), vars: settings.vars })))
+  fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
+  const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
+  assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
+})

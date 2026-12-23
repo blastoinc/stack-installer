@@ -1,0 +1,191 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { world } = require('./helpers')
+const { normalizeDomain } = require('../src/engine')
+
+const cloud = { target: 'cloudflare', accountId: 'account-1', domain: 'example.com' }
+const code = expected => error => error.code === expected
+
+test('Cloudflare with D1 installs every app without asking anything', async () => {
+  const { create, commands, requests, questions, steps } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.deepEqual(questions, [])
+  assert.equal(result.urls.core, 'https://core.example.com')
+  assert.match(result.password, /^\w{5}(-\w{5}){3}$/)
+  assert.equal(steps.at(-1), 'command-center:done')
+
+  const deploys = commands.filter(({ args }) => args[0] === 'deploy')
+  assert.deepEqual(deploys.map(({ config }) => config.name),
+    ['blasto-admin', 'blasto-core', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-command-center'])
+  const [admin, core] = deploys
+  assert.equal(admin.config.vars.ADMIN_PUBLIC_URL, 'https://admin.example.com')
+  assert.equal(core.config.vars.ADMIN_PUBLIC_URL, 'https://admin.blasto.dev')
+  assert.equal(core.config.vars.BLASTO_DATABASE, 'd1')
+  assert.equal(core.config.vars.KEPT, 'yes')
+  assert.deepEqual(core.config.d1_databases, [{ binding: 'DB', database_name: 'blasto-core', database_id: 'd1-blasto-core' }])
+  assert.equal(core.secrets.BLASTO_LICENSE_KEY, 'license-key-value')
+  assert.equal(admin.secrets.BLASTO_LICENSE_KEY, undefined)
+  assert.equal(core.secrets.CORE_API_TOKEN, deploys[2].secrets.CORE_API_TOKEN)
+
+  // Secrets never appear in process arguments, configuration files or left-over files.
+  const secrets = Object.values(installer.store.secrets)
+  for (const { args, config } of commands) for (const secret of [...secrets, 'license-key-value', 'cloudflare-token'])
+    assert.ok(!JSON.stringify([args, config]).includes(secret))
+  assert.deepEqual(fs.readdirSync(installer.store.path('deploy')).filter(name => name.includes('secrets')), [])
+  // The --domain flag would replace existing DNS records.
+  assert.ok(!commands.some(({ args }) => args.includes('--domain')))
+  const records = requests.filter(({ url }) => url.endsWith('/domains/records'))
+  assert.equal(records.length, 6)
+  assert.ok(records.every(({ body }) => body.override_existing_dns_record === false && body.override_existing_origin === false))
+  assert.ok(requests.some(({ url, body }) => url.includes('d1-blasto-website/query') && body.sql.includes('billing_records')))
+
+  const setup = requests.find(({ url }) => url === 'https://core.example.com/auth/setup')
+  assert.equal(setup.body.invite_code, 'INVITE-CODE')
+  assert.equal(setup.headers.Origin, 'https://core.example.com')
+})
+
+test('Hyperdrive with MySQL shows the price, shares one database and keeps its password private', async () => {
+  const { create, commands, requests, questions, queries } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install({ ...cloud, database: 'mysql' })
+  assert.deepEqual(questions, [['databaseCost', { price: '$39' }]])
+  const created = requests.find(({ url }) => url.endsWith('/hyperdrive/configs'))
+  assert.deepEqual(created.body.caching, { disabled: true })
+  assert.equal(created.body.origin.password, 'database-password')
+  assert.match(queries[0][1], /billing_records/)
+  const create1 = commands.find(({ args }) => args[0] === 'database' && args[1] === 'create')
+  assert.equal(JSON.parse(create1.input).signature, 'signed-proof')
+  assert.ok(!commands.some(({ args }) => /database-password|signed-proof/.test(args.join(' '))))
+  const deploys = commands.filter(({ args }) => args[0] === 'deploy')
+  assert.ok(deploys.every(({ config }) => config.hyperdrive[0].id === 'hyperdrive-id' && !config.d1_databases))
+  assert.equal(deploys[1].config.vars.BLASTO_DATABASE, 'hyperdrive_mysql')
+})
+
+test('declining the price creates nothing and leaves the choices open', async () => {
+  const { create, commands } = await world({ accept: false })
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.install({ ...cloud, database: 'mysql' }), code('databaseDeclined'))
+  assert.equal(installer.saved, null)
+  assert.ok(!commands.some(({ args }) => args[1] === 'create' || args[0] === 'deploy'))
+})
+
+test('a repeated install reuses the databases, the sign-in and the choices', async () => {
+  const { create, requests } = await world()
+  const first = create()
+  await first.signIn('en')
+  const before = await first.install({ ...cloud, database: 'd1' })
+  const count = requests.length
+  const second = create()
+  await second.signIn('en')
+  assert.deepEqual(second.saved, { ...cloud, database: 'd1' })
+  await assert.rejects(second.install({ ...cloud, database: 'mysql' }), code('installDifferent'))
+  assert.deepEqual(await second.install(second.saved), before)
+  const repeated = requests.slice(count)
+  assert.ok(!repeated.some(({ url }) => url.endsWith('/d1/database') || /setup$|signup$|invites$/.test(url)))
+})
+
+test('existing apps, addresses and foreign domains stop the install', async () => {
+  const taken = (await world({ scripts: ['blasto-core'] })).create()
+  await taken.signIn('en')
+  await assert.rejects(taken.check(cloud), code('appExists'))
+
+  const other = (await world()).create()
+  await assert.rejects(other.check({ ...cloud, domain: 'other.org' }), code('domainNotInCloudflare'))
+
+  const { create, commands } = await world({ conflicts: true })
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.install({ ...cloud, database: 'd1' }), code('addressesTaken'))
+  assert.equal(commands.filter(({ args }) => args[0] === 'deploy').length, 1)
+})
+
+test('used addresses switch to the prefix, wildcards do not count', async () => {
+  const { create } = await world()
+  const answers = map => ({ resolve4: async host => map(host) ?? Promise.reject(Error()),
+    resolve6: () => Promise.reject(Error()), resolveCname: () => Promise.reject(Error()) })
+  const used = create({ resolverFor: async () => answers(host => host === 'admin.example.com' ? ['198.51.100.1'] : undefined) })
+  assert.equal((await used.check(cloud)).urls.core, 'https://blasto-core.example.com')
+  const wildcard = create({ resolverFor: async () => answers(() => ['198.51.100.1']) })
+  assert.equal((await wildcard.check(cloud)).urls.core, 'https://core.example.com')
+})
+
+test('on-premise for one computer keeps everything on loopback', async () => {
+  const { create, commands, requests } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  const { urls, password } = await installer.install({ target: 'on-premise', domain: null, database: 'mysql' })
+  assert.equal(urls.core, 'http://localhost:8765')
+  const text = fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8')
+  const { services } = JSON.parse(text.replaceAll('$$', '$'))
+  assert.ok(services.gateway.ports.every(port => port.startsWith('127.0.0.1:')))
+  assert.equal(services.mysql.ports, undefined)
+  assert.equal(services.pulse.environment.CORE_URL, 'http://localhost:8765')
+  assert.equal(services.admin.environment.BLASTO_DATABASE, undefined)
+  assert.equal(services.admin.environment.ADMIN_PUBLIC_URL, 'http://localhost:8081')
+  assert.equal(services.vibe.environment.VIBE_HOST, '127.0.0.1')
+  const caddy = fs.readFileSync(installer.store.path('server', 'Caddyfile'), 'utf8')
+  assert.match(caddy, /basic_auth/)
+  assert.ok(!caddy.includes(password))
+  const login = commands.find(({ name, args }) => name === 'docker' && args[0] === 'login')
+  assert.equal(login.input, 'registry-password')
+  assert.ok(!commands.some(({ args }) => args.join(' ').includes(password)))
+  assert.ok(requests.some(({ url }) => url === 'http://localhost:8082/api/setup'))
+  if (process.platform !== 'win32')
+    for (const file of ['server/compose.json', 'server/Caddyfile', 'secrets.json'])
+      assert.equal(fs.statSync(installer.store.path(file)).mode & 0o777, 0o600)
+})
+
+test('on-premise with a domain checks DNS first', async () => {
+  const { create } = await world()
+  const choice = { target: 'on-premise', domain: 'https://Example.com/', database: 'mysql' }
+  const lost = create({ resolver: { resolve4: async () => ['198.51.100.7'], resolve6: () => Promise.reject(Error()) } })
+  await assert.rejects(lost.check(choice), error => error.code === 'domainNotPointed' && error.vars.address === '203.0.113.9')
+  const busy = create({ busy: async port => port === 443 })
+  await assert.rejects(busy.check(choice), error => error.code === 'portBusy' && error.vars.port === 443)
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install(choice)
+  const file = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8'))
+  assert.deepEqual(file.services.gateway.ports, ['80:80', '443:443'])
+  assert.ok(file.services.gateway.networks.default.aliases.includes('admin.example.com'))
+})
+
+test('on-premise D1 creates a key that can only use D1', async () => {
+  const { create, commands } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install({ target: 'on-premise', domain: null, database: 'd1' })
+  const { services } = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8'))
+  assert.equal(services.core.environment.D1_DATABASE_ID, 'core-d1')
+  assert.equal(services.core.environment.CF_API_TOKEN, 'd1-only-token')
+  assert.equal(services.core.environment.MYSQL_URL, undefined)
+  assert.equal(services.bots.environment.STORAGE_BACKEND, 'mysql')
+  const { args } = commands.find(({ name, args }) => name === 'cf' && args[2] === 'create')
+  const [policy] = JSON.parse(args.at(-1))
+  assert.deepEqual(policy.permission_groups, [{ id: 'write' }])
+  assert.deepEqual(policy.resources, { 'com.cloudflare.api.account.account-1': '*' })
+})
+
+test('a damaged download is refused', async () => {
+  const { create, grantFile, commands } = await world()
+  const grant = JSON.parse(fs.readFileSync(grantFile, 'utf8'))
+  grant.release.packages.core.sha256 = '0'.repeat(64)
+  fs.writeFileSync(grantFile, JSON.stringify(grant))
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.install({ ...cloud, database: 'd1' }), code('downloadDamaged'))
+  assert.ok(!commands.some(({ args }) => args[0] === 'deploy'))
+})
+
+test('domains are accepted the way people type them', () => {
+  for (const input of ['example.com', ' Example.COM ', 'https://www.example.com/shop?x=1', 'example.com.'])
+    assert.equal(normalizeDomain(input), 'example.com')
+  assert.equal(normalizeDomain('münchen.de'), 'xn--mnchen-3ya.de')
+  for (const input of ['', 'example', '127.0.0.1', 'a b.com', 'x_y.com'])
+    assert.throws(() => normalizeDomain(input), code('domainInvalid'))
+})
