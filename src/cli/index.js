@@ -187,11 +187,12 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     const { email } = await installer.signIn(language(values.language ?? env.LANG))
     ui.print('\n' + t('place.signedIn', { email }))
     const choice = await gather({ ui, t, installer, options: values })
-    const { urls } = await installer.check(choice)
+    const { urls, safetyMode } = await installer.check(choice)
     ui.print('\n' + t('review.title'))
     ui.print(`  ${t('review.place')}: ${t('place.' + choice.target)}`)
     ui.print(`  ${t('review.database')}: ${choice.mysql ? t('review.mysql', choice.mysql) : t(databaseKey(choice.target, choice.database))}`)
     if (choice.mysql) ui.print(`    ${t('mysql.' + choice.mysql.encryption)}`)
+    if (safetyMode) ui.print(t('review.safety', { mode: safetyMode }))
     ui.print(`  ${t('review.addresses')}:`)
     for (const { id } of services) ui.print('    ' + urls[id])
     if (!values.yes && !await ui.agree()) { ui.print(t('cli.stopped')); return 1 }

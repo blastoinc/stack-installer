@@ -1,5 +1,7 @@
 # Blasto Stack Installer
 
-Follow [AGENTS.md](AGENTS.md). [docs/MAINTAINERS.md](docs/MAINTAINERS.md) explains how an install works and its known limits.
+Follow [AGENTS.md](AGENTS.md). [docs/MAINTAINERS.md](docs/MAINTAINERS.md) explains how an install works and its known limits. The BlastoSpec files are [spec/service.blastospec](spec/service.blastospec) and [spec/i18n.blastospec](spec/i18n.blastospec).
 
 Customer packages contain only compiled, minified output, with no raw source, source maps, tests or specs. CI enforces this with `scripts/verify-compiled.js`.
+
+Always put [core-safety](https://github.com/blastoinc/core-safety) in front of every Blasto Core install, including retries and upgrades. Use `enforce` mode and fail closed on content requests. Keep Core private and route every caller through core-safety, including Command Center. Generate Ed25519 keys and require signed attestations. Never trust client-supplied `X-Core-Safety-*` headers or ask for signing keys.

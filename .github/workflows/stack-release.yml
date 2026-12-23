@@ -20,7 +20,7 @@ jobs:
       - run: npm run release:stack -- --version "$VERSION"
         env:
           VERSION: ${{ inputs.version }}
-          # Read-only access to the six app repositories listed in release.json.
+          # Read-only access to the repositories listed in release.json.
           GH_TOKEN: ${{ secrets.STACK_READ_TOKEN }}
       - name: Check that the packages contain only compiled output
         run: for file in out/release/*.tgz; do node scripts/verify-compiled.js --tarball "$file"; done

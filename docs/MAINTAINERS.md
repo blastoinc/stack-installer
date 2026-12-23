@@ -19,11 +19,11 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 1. Wrangler signs in through the browser. Cloudflare variables already set in the environment are ignored.
 2. Packages are downloaded and checked against their SHA-256.
 3. The database is created. For MySQL, `pscale` (a pinned download) signs in through the browser and creates a `PS_10` database billed to the Cloudflare account. Hyperdrive caching is off, because the apps must read their own writes. All apps share one database and one Hyperdrive configuration, since their table names differ. With **Use my own MySQL** there is no `pscale` step. Hyperdrive points at the customer's server, also without caching.
-4. Each app is uploaded with Wrangler, gets its address and receives its first sign-in immediately. Admin goes first. It issues the short-lived invite that the other five apps require.
+4. Wrangler uploads each app. The installer connects public addresses and creates first sign-ins through those addresses immediately. Admin goes first. It issues the short-lived invite that the other five apps require.
 5. With D1, the installer reads the table names of each database and stops with `databaseIncomplete` if an app has not created its tables. Command Center creates them on its first signed-in request, so the installer opens `GET /api/home` as the owner first. A new app or table belongs in `d1Tables` in `src/engine/services.js`.
 6. The final check runs. See below.
 
-`wrangler deploy --domain` replaces existing DNS records without asking when it runs unattended. The installer attaches addresses through the API instead, with replacement off.
+`wrangler deploy --domain` replaces existing DNS records without asking when it runs unattended. The installer attaches addresses through the API instead, with DNS replacement disabled.
 
 ### Companion Workers
 
@@ -67,6 +67,18 @@ The `vibe-heartbeat` container does the work of the Cron Worker with the Vibe im
 
 The installer writes its own Compose file. The one in the Core repository passes database settings that the other apps do not read, and Admin refuses to start with them.
 
+## Core-safety deployment
+
+[core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core install. The installer sets `CORE_SAFETY_MODE=enforce` and `CORE_SAFETY_FAIL_MODE=closed`. Supply matched artifacts through the [grant](ACCOUNT_API.md). Preserve the Workers AI binding in both compiled variants. The Docker image must provide a working classifier without customer configuration. A missing classifier blocks content requests.
+
+The proxy must strip client `X-Core-Safety-*` headers and sign every upstream request, including health checks. Protect the installer directory and backups. The installer saves an Ed25519 private JWK in `secrets.json` and supplies it as `SIGNING_JWK` through a temporary Wrangler secrets file or private Compose configuration. Core receives the raw base64url public key in `BLASTO_CORE_SAFETY_PUBLIC_KEY` and requires verification with `BLASTO_CORE_SAFETY_REQUIRED=true`.
+
+**Placement.** On Cloudflare, only `blasto-core-safety` owns the Core hostname. Its `CORE_SERVICE` binding reaches `blasto-core` without a public route, preview or workers.dev address. Command Center binds `CORE` to the proxy. Docker shares the gateway network. The proxy listens on port 8765 and uses `UPSTREAM_CORE_URL=http://127.0.0.1:8766`. Override Core's image command to keep it on loopback. Preserve public URLs for owner setup and all callers.
+
+**Upgrades and retries.** Back up state and secrets. Rerun the installer during a maintenance window. It upgrades older settings to enforce, reuses the signing key if present and deploys Core before the proxy. Cloudflare transfers the saved hostname only after verifying the previous Worker, hostname and zone. Docker moves Core to loopback and gives the proxy the original port. Check that the public `/api/capabilities` works and an unsigned internal request returns 403.
+
+**Rollback.** Pause ingress, restore a compatible proxy and Core release with matching keys and bindings, then repeat both probes before reopening. Keep all direct routes closed.
+
 ## The customer's own MySQL server
 
 `src/engine/mysql.js` tests the server before the review step. It signs in, checks the version and creates, changes and drops one table. On-premise, that connection starts inside Docker, because the apps connect from there. On Cloudflare, Hyperdrive signs in once more before it accepts the configuration. Until then the customer can still choose another server.
@@ -84,7 +96,7 @@ Host, port and database are fixed once an install has started. A changed user or
 ## Release the stack
 
 1. Merge the database choice pull requests of the apps. `release.json` builds from `main`, which needs their setup scripts.
-2. Add the repository secret `STACK_READ_TOKEN` with read access to the six app repositories.
+2. Add the repository secret `STACK_READ_TOKEN` with read access to all seven repositories listed in `release.json`.
 3. Run the **Build stack packages** workflow. It produces one `.tgz` per app and a `release.json` with their hashes.
 4. Publish the container images. Add them to `release.json` and upload it with the packages to the storage of Blasto Admin. The steps are in `docs/INSTALLER.md` in the Admin repository, added by [admin #9](https://github.com/blastoinc/admin/pull/9).
 

@@ -40,9 +40,11 @@ function workerConfig({ id, accountId, variant, dir, database, databaseId, vars 
     ...(config.assets && { assets: { ...config.assets, directory: path.join(dir, config.assets.directory) } }),
     vars: { ...config.vars, ...vars },
     ...(id === 'command-center' && { services: [
-      { binding: 'CORE', service: workerName('core') }, { binding: 'IDENTITY', service: workerName('command-center-identity') },
+      { binding: 'CORE', service: workerName('core-safety') }, { binding: 'IDENTITY', service: workerName('command-center-identity') },
     ] }),
-    ...(database === 'd1'
+    ...(id === 'core-safety'
+      ? { services: [{ binding: 'CORE_SERVICE', service: workerName('core') }], ai: config.ai ?? { binding: 'AI' } }
+      : database === 'd1'
       ? { d1_databases: [{ binding: 'DB', database_name: workerName(id), database_id: databaseId }] }
       : { hyperdrive: [{ binding: 'HYPERDRIVE', id: databaseId }] }),
   }
@@ -266,14 +268,20 @@ class Cloudflare {
     } finally { fs.rmSync(secretsFile, { force: true }) }
   }
 
-  /** Connects the address without the override flags, so an existing DNS record is refused, not replaced. */
-  async attach(accountId, id, hostname, zoneId) {
+  /** Only transfer the installer's original Core hostname from its own Core Worker. */
+  async attach(accountId, id, hostname, zoneId, { migrateCore = false } = {}) {
     const base = `/accounts/${accountId}/workers/scripts/${workerName(id)}/domains`
     const origins = [{ hostname, zone_id: zoneId }]
     const changes = await this.api('POST', base + '/changeset?replace_state=true', origins)
-    const moved = (changes.updated ?? []).some(row => row.modified)
-    if (changes.conflicting?.length || moved) throw new Stop('addressesTaken', { domain: hostname })
-    await this.api('PUT', base + '/records', { override_scope: true, override_existing_origin: false,
+    const moves = (changes.updated ?? []).filter(row => row.modified)
+    const taken = () => new Stop('addressesTaken', { domain: hostname })
+    if (changes.conflicting?.length || changes.removed?.length) throw taken()
+    if (moves.length) {
+      if (!migrateCore || id !== 'core-safety' || moves.length !== 1 || !moves[0].id) throw taken()
+      const current = await this.api('GET', `/accounts/${accountId}/workers/domains/records/${moves[0].id}`)
+      if (current.service !== workerName('core') || current.hostname !== hostname || current.zone_id !== zoneId) throw taken()
+    }
+    await this.api('PUT', base + '/records', { override_scope: true, override_existing_origin: moves.length === 1,
       override_existing_dns_record: false, origins })
   }
 }

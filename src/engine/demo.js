@@ -1,3 +1,4 @@
+const { safetyMode } = require('./core-safety')
 const { Installer, Stop, normalizeDomain } = require('./index')
 const { hostnames, publicUrls } = require('./services')
 const { normalizeServer } = require('./mysql')
@@ -35,7 +36,7 @@ class DemoInstaller {
   async check({ domain }) {
     if (domain) domain = normalizeDomain(domain)
     const hosts = domain && hostnames(domain)
-    return { domain: domain || null, hosts, urls: publicUrls(hosts) }
+    return { safetyMode: safetyMode({}), domain: domain || null, hosts, urls: publicUrls(hosts) }
   }
 
   steps(target) { return Installer.prototype.steps.call(this, target) }

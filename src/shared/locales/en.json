@@ -84,6 +84,7 @@
   "cost.note": "You pay until you delete the database, even when nobody uses it.",
   "choose.organization": "Which PlanetScale organization should own the database?",
   "choose.account": "Which Cloudflare account should Blasto use?",
+  "review.safety": "core-safety is always on in front of Blasto Core in {mode} mode. It blocks content requests if screening is unavailable. Cloudflare may charge for Worker and AI usage under your plan.",
   "review.title": "Ready to install",
   "review.place": "Place",
   "review.database": "Database",
@@ -178,6 +179,7 @@
   "error.linkFailed": "{app} could not be connected to the other apps. Try again. The installer continues where it stopped.",
   "error.heartbeatFailed": "Blasto Vibe did not confirm its connection to the other apps. Try again. The installer continues where it stopped.",
   "error.verifyFailed": "{app} did not pass the final check. If you changed its password yourself, change it back to the one from this installer, then try again.",
+  "error.safetyConfig": "core-safety is always on, so remove BLASTO_CORE_SAFETY=0 and any settings that weaken enforcement or allow unscreened content.",
   "error.choiceInvalid": "That choice is not available.",
   "error.installDifferent": "Blasto is already being installed with other choices on this computer. Continue with those choices."
 }

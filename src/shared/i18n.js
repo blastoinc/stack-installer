@@ -12,7 +12,7 @@ function translator(code) {
 function explain(t, error) {
   if (error?.name !== 'Stop') return t('error.unexpected')
   // The billing database belongs to the website, which is not one of the apps.
-  const app = services.find(({ id }) => id === error.vars.app)?.name ?? 'Blasto'
+  const app = error.vars.app === 'core-safety' ? 'core-safety' : services.find(({ id }) => id === error.vars.app)?.name ?? 'Blasto'
   return t('error.' + error.code, { ...error.vars, app })
 }
 

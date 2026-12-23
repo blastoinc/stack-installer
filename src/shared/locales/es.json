@@ -84,6 +84,7 @@
   "cost.note": "Usted paga hasta que elimine la base de datos, aunque nadie la use.",
   "choose.organization": "¿Qué organización de PlanetScale debe ser la dueña de la base de datos?",
   "choose.account": "¿Qué cuenta de Cloudflare debe usar Blasto?",
+  "review.safety": "core-safety siempre protege el acceso a Blasto Core en modo {mode}. Si no puede revisar el contenido, bloquea la solicitud. Cloudflare puede cobrarle por el uso de Workers e IA según su plan.",
   "review.title": "Todo listo para instalar",
   "review.place": "Lugar",
   "review.database": "Base de datos",
@@ -178,6 +179,7 @@
   "error.linkFailed": "No se pudo conectar {app} con las demás aplicaciones. Intente de nuevo. El instalador continúa donde se detuvo.",
   "error.heartbeatFailed": "Blasto Vibe no confirmó su conexión con las demás aplicaciones. Intente de nuevo. El instalador continúa donde se detuvo.",
   "error.verifyFailed": "{app} no pasó la comprobación final. Si usted cambió su contraseña, vuelva a poner la de este instalador e intente de nuevo.",
+  "error.safetyConfig": "core-safety siempre está activo, por lo que debe eliminar BLASTO_CORE_SAFETY=0 y cualquier ajuste que reduzca la protección o permita contenido sin revisar.",
   "error.choiceInvalid": "Esa opción no está disponible.",
   "error.installDifferent": "Ya hay una instalación de Blasto con otras opciones en esta computadora. Continúe con esas opciones."
 }

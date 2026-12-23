@@ -6,13 +6,13 @@ const { sha256 } = require('../src/engine/packages')
 const { Installer, services } = require('../src/engine')
 const { d1Tables } = require('../src/engine/services')
 
-const ids = services.map(({ id }) => id)
+const ids = [...services.map(({ id }) => id), 'core-safety']
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-stack-'))
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
 
-async function packages(dir) {
+async function packages(dir, apps = ids) {
   const list = {}
-  for (const id of ids) {
+  for (const id of apps) {
     const source = path.join(dir, 'source', id)
     const variants = {}
     for (const database of ['hyperdrive', 'd1']) {
@@ -44,8 +44,8 @@ async function grant(dir) {
 
 /** The setup checklist right after an install. Workers and email are still open, as in the real apps. */
 function checklist({ host }) {
-  if (/^pulse\.|:8083$/.test(host)) return { checklist: { owner: true, core: true, vibe: true, email: false } }
-  const worker = /^vibe\./.test(host) ? 'complete' : 'pending'
+  if (/^(blasto-)?pulse\.|:8083$/.test(host)) return { checklist: { owner: true, core: true, vibe: true, email: false } }
+  const worker = /^(blasto-)?vibe\./.test(host) ? 'complete' : 'pending'
   return { steps: Object.entries({ owner: 'complete', storage: 'complete', email: 'pending', worker, services: 'complete', mobile: 'optional' })
     .map(([id, status]) => ({ id, status })) }
 }
@@ -56,7 +56,7 @@ function checklist({ host }) {
  * `tables` changes the tables of a D1 database, and `answer` may replace the response of an app.
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
-  mysql = () => undefined, hyperdriveError, tables = (id, names) => names, answer = () => undefined } = {}) {
+  mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -82,6 +82,9 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       if (route.endsWith('/hyperdrive/configs') && hyperdriveError)
         return json({ success: false, errors: [{ code: hyperdriveError, message: 'Refused' }] }, 400)
       if (route.endsWith('/hyperdrive/configs')) return reply({ id: 'hyperdrive-id' })
+      if (coreDomain && route.endsWith('/blasto-core-safety/domains/changeset'))
+        return reply({ updated: [{ modified: true, id: 'original' }] })
+      if (route.endsWith('/workers/domains/records/original')) return reply(coreDomain)
       if (route.endsWith('/changeset')) return reply({ added: [], updated: [], conflicting: conflicts ? [{}] : [] })
       return reply({})
     }
@@ -95,7 +98,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     if (url.pathname === '/api/auth/token') return json({ token: 'core-user-token' })
     if (url.pathname === '/api/setup/walkthrough') return json(checklist(url))
     // On-premise the gateway protects Vibe, with or without a domain. On Cloudflare Vibe is a Worker with its own sign-in.
-    const gateway = /^vibe\.|:8085$/.test(url.host) && !deployed.includes('blasto-vibe')
+    const gateway = /^(blasto-)?vibe\.|:8085$/.test(url.host) && !deployed.includes('blasto-vibe')
     if (gateway && !options.headers?.Authorization) return json({}, 401)
     if (url.pathname === '/api/admin/invites') return json({ data: { invite: { code: 'INVITE-CODE' } } }, 201)
     if (/setup$|signup$/.test(url.pathname)) {
