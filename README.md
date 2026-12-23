@@ -1,2 +1,49 @@
-# stack-installer
-Blasto Inc stack installer — graphical installer for the entire Blasto stack
+# Blasto Stack Installer
+
+Installs the whole Blasto stack: Core, Admin, Bots, Pulse, Vibe and Command Center, plus the billing table used by the website. It runs as an app with windows or on the command line. Both install on Cloudflare or on your own computer or server.
+
+You sign in with your browser and make two choices. The most you need to know is your domain name. The installer creates and stores every password and key itself. Only if you choose to use a MySQL server you already have does it ask for that server's sign-in.
+
+## Open the app
+
+1. Download the file for your computer from the release your Blasto contact sends you, or from the [CI run](https://github.com/blastoinc/stack-installer/actions/workflows/ci.yml) if you work at Blasto.
+2. Open it and start **Blasto Stack**.
+   - Mac: open the `.dmg` and drag the app to Applications.
+   - Windows: run the `.exe`, then use the Start menu.
+   - Linux: open the `.AppImage`, or install the `.deb` and use the app menu.
+3. Choose **Sign in and start** and follow the steps.
+
+## Open the command line
+
+The same download contains the command line. It asks the same questions.
+
+| System | How to start it |
+| --- | --- |
+| Mac | In Terminal: `"/Applications/Blasto Stack.app/Contents/Resources/bin/blasto-stack"` |
+| Windows | Start menu, **Blasto Stack command line** |
+| Linux | Install the `.deb`, then run `blasto-stack`. This also works on a server without a screen. |
+
+`blasto-stack show` repeats your addresses and sign-in. `blasto-stack --help` lists the options. `blasto-stack --demo` plays the steps without installing anything.
+
+## The database choice
+
+| | On Cloudflare | On your own server |
+| --- | --- | --- |
+| **MySQL (recommended, more reliable)** | MySQL with Hyperdrive. The installer creates the database after you accept its monthly price. | MySQL on the server. Hyperdrive exists only on Cloudflare, so the apps connect directly. |
+| **D1 (fine for many cases)** | One D1 database per app. No separate database to pay for. | Core uses D1. The other apps keep their data in MySQL on the server, because D1 is only available to them on Cloudflare. |
+| **Use my own MySQL (optional)** | Hyperdrive connects to a MySQL server you already have, such as Amazon Aurora, Amazon RDS, Google Cloud SQL or one you run yourself. | The apps connect to that server directly. |
+
+[What your own MySQL server needs](docs/INSTALL.md#use-my-own-mysql)
+
+## Computers and AI workers
+
+This installer does not set up compute. [Blasto Node](https://blasto.dev/node/) does, as an app or with `blasto-node worker --control-plane <Core address> --execute` on the command line. The finish screen shows the command with your address filled in.
+
+## More
+
+- [Installation guide](docs/INSTALL.md) for customers
+- [Maintainer guide](docs/MAINTAINERS.md): how it works, releases, known limits
+- [Sign and distribute the installers](docs/SIGNING.md)
+- [Account service contract](docs/ACCOUNT_API.md): the browser sign-in the installer needs
+
+Use is governed by the [commercial license](LICENSE).

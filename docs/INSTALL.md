@@ -1,0 +1,63 @@
+# Install Blasto
+
+## 1. Get an account
+
+Go to [blasto.dev](https://blasto.dev). Request early access, or sign up with your invite code. You need this account once, to sign in to the installer.
+
+## 2. Open the installer
+
+Start the **Blasto Stack** app or its command line. The [README](../README.md) shows how for each system. Choose **Sign in and start**. Your browser opens. Check that the page shows the same code as the installer and enter the email of your Blasto account. You receive an email with a second code. Enter it on the page and choose **Connect**. The installer continues by itself and fetches your license.
+
+## 3. Choose where Blasto runs
+
+**Cloudflare** is the easiest. Your domain must already be active in your Cloudflare account. Sign in to Cloudflare in the browser, then pick your domain from the list.
+
+**This computer or server** keeps your data on your own machine. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first and open it once. Then choose:
+
+- **Only this computer.** Nothing else to do.
+- **My team, on my own domain.** Type your domain. If it does not point to your server yet, the installer shows the one DNS record to add where you bought the domain. The server must accept web traffic on ports 80 and 443.
+
+Your website is not changed. Blasto adds its own addresses, such as `core.example.com`. If one of those names is already used in Cloudflare, it uses names such as `blasto-core.example.com`. It never replaces an address or app you already have.
+
+## 4. Choose the database
+
+MySQL is recommended because it is more reliable. D1 is fine for many cases. If you are not sure, keep the recommended choice.
+
+On Cloudflare, MySQL is provided by PlanetScale and appears on your Cloudflare bill. You sign in to PlanetScale in the browser, or create a free login on the same page. The installer shows the price and waits for your yes. You pay until you delete the database, even when nobody uses it.
+
+### Use my own MySQL
+
+Choose this only if you or your company already have a MySQL server, for example Amazon Aurora MySQL, Amazon RDS, Google Cloud SQL or a server you run yourself. The installer does not create or bill anything for it.
+
+It asks for five details. If someone else runs the server, ask them for these:
+
+| Detail | Example |
+| --- | --- |
+| Server address | `db.example.com` |
+| Port | `3306`, unless they tell you another |
+| Database name | `blasto` |
+| Username | `blasto` |
+| Password | The password of that user |
+
+They also need to know what Blasto expects:
+
+- MySQL 8 or newer. MariaDB is not supported.
+- An empty database that is only for Blasto, and a user with all permissions on it. The password can only have letters without accents, numbers and common symbols.
+- **If Blasto runs on Cloudflare:** the server has a public address and offers encrypted connections (TLS). Its firewall accepts [Cloudflare's addresses](https://www.cloudflare.com/ips/) and, during the install, the computer that runs the installer.
+- **If Blasto runs on your own server:** the MySQL server accepts connections from that computer. For MySQL on the same computer, type `localhost` as the address. MySQL must then also accept connections from Docker. A server with a public address needs a certificate that can be verified for its name. Amazon Aurora and RDS have one. Google Cloud SQL usually needs its private address instead.
+
+The installer tests the connection before it continues and says what to correct. It signs in and creates and removes a small test table called `blasto_installer_check`. The password is kept in a file on this computer that only your user can read, and never appears in the log. The installer also tells you whether the connection is encrypted.
+
+If the password changes later, open the installer again and sign in. It notices that the old password no longer works and asks for the new one. The server and database cannot be changed after the install has started, because your data is there. Backups and updates of this server remain your responsibility.
+
+## 5. Install and sign in
+
+Choose **Install** and keep the window open. At the end you see the address of each app and one sign-in for all of them. Save the password in your password manager. You can open the installer again on the same computer to see it.
+
+Command Center is installed too, but you cannot sign in to it until Blasto connects an identity service.
+
+## If something stops
+
+Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev. Passwords and keys the installer knows are removed from the log.
+
+To repair an existing install, open the installer on the same computer, sign in and choose **Install** again.

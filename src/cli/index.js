@@ -1,0 +1,212 @@
+const readline = require('node:readline/promises')
+const { Writable } = require('node:stream')
+const { spawn } = require('node:child_process')
+const { parseArgs } = require('node:util')
+const { Installer, Stop, services, targets, databases } = require('../engine')
+const { DemoInstaller } = require('../engine/demo')
+const { language, translator, explain, taskName, databaseKey, nodeCommand } = require('../shared/i18n')
+
+function openPage(url) {
+  const [command, args] = process.platform === 'darwin' ? ['open', [url]]
+    : process.platform === 'win32' ? ['rundll32', ['url.dll,FileProtocolHandler', url]] : ['xdg-open', [url]]
+  const child = spawn(command, args, { stdio: 'ignore', detached: true })
+  child.on('error', () => {})
+  child.unref()
+}
+
+function terminalUi({ t, input, output, open }) {
+  const print = (text = '') => output.write(text + '\n')
+  let reader
+  const ask = async question => {
+    if (!input.isTTY) throw new Stop('interactive')
+    reader ??= readline.createInterface({ input, output })
+    return (await reader.question(question + ' ')).trim()
+  }
+  /** Asks without showing what is typed. */
+  const secret = async question => {
+    if (!input.isTTY) throw new Stop('interactive')
+    reader?.close()
+    reader = undefined
+    output.write(question + ' ')
+    const silent = readline.createInterface({ input, terminal: true, output: new Writable({ write: (chunk, encoding, done) => done() }) })
+    try { return await silent.question('') } finally {
+      silent.close()
+      print()
+    }
+  }
+  const shown = new Set()
+  const ui = {
+    print, ask, secret,
+    close: () => reader?.close(),
+    browser({ service, url, code, opened, demo }) {
+      if (!shown.has(service)) {
+        shown.add(service)
+        print('\n' + t('browser.' + service))
+        if (service === 'planetscale') print(t('browser.planetscaleHint'))
+        print(t('browser.wait'))
+      }
+      if (code) print(t('browser.code') + ' ' + code)
+      if (url) print(t('cli.openPage') + '\n  ' + url)
+      if (url && !opened && !demo) open(url)
+    },
+    /** Options are { value, label, hint }. The first one is the default. */
+    async pick(question, options) {
+      print('\n' + question)
+      options.forEach(({ label, hint }, index) => print(`  ${index + 1}. ${label}${hint ? '\n     ' + hint : ''}`))
+      for (;;) {
+        const answer = await ask(`${t('cli.pick')} (${t('cli.default', { number: 1 })}):`) || '1'
+        const option = options[Number(answer) - 1]
+        if (option) return option.value
+      }
+    },
+    choose: (kind, options) => ui.pick(t('choose.' + kind), options),
+    async agree() { return (await ask(t('cli.confirm'))).toLowerCase().startsWith(t('cli.yes')) },
+    async confirm(kind, { price }) {
+      print('\n' + t('cost.title'))
+      print(price ? t('cost.price', { price }) : t('cost.unknown'))
+      print(t('cost.note'))
+      return ui.agree()
+    },
+    step(id, status) { print(`${status === 'done' ? '  ✓' : '  …'} ${taskName(t, id)}`) },
+  }
+  return ui
+}
+
+function showResult(ui, t, { urls, email, password }) {
+  ui.print('\n' + t('finish.title') + '\n')
+  for (const { id, name } of services) ui.print(`  ${name.padEnd(24)}${urls[id]}`)
+  ui.print('\n' + t('finish.body'))
+  ui.print(`  ${t('finish.user')}: ${email}\n  ${t('finish.password')}: ${password}`)
+  ui.print(t('finish.keep'))
+  ui.print('\n' + t('finish.commandCenter'))
+  ui.print('\n' + t('finish.node') + '\n' + t('finish.nodeBody') + '\n  ' + nodeCommand(urls) + '\n  https://blasto.dev/node/')
+}
+
+/**
+ * Asks for the customer's own MySQL server until a connection works. Returns the server without its password.
+ * A saved server is tested first. Only its sign-in can change, because the data is there.
+ */
+async function connectMysql({ ui, t, installer, target, saved }) {
+  const explained = error => {
+    if (!/^(mysql|installDifferent)/.test(error.code)) throw error
+    ui.print('\n' + explain(t, error))
+  }
+  const known = { port: 3306, ...saved }
+  if (saved) {
+    ui.print('\n' + t('mysql.testing'))
+    try { return await installer.connectMysql({ target }) } catch (error) { explained(error) }
+  } else ui.print(`\n${t('mysql.title')}\n${t('mysql.body')}\n${t('mysql.' + target)}`)
+  for (;;) {
+    ui.print()
+    for (const name of saved ? ['user'] : ['host', 'port', 'database', 'user']) {
+      const preset = known[name] ? ` (${t('cli.default', { number: known[name] })})` : ''
+      known[name] = await ui.ask(t('mysql.' + name) + preset + ':') || known[name]
+    }
+    const password = await ui.secret(t('mysql.password') + ':')
+    ui.print(t('mysql.testing'))
+    try { return await installer.connectMysql({ ...known, target, password }) } catch (error) { explained(error) }
+  }
+}
+
+/** Asks only for what is still open. Every wrong answer can be corrected without starting over. */
+async function gather({ ui, t, installer, options }) {
+  if (installer.saved) {
+    ui.print('\n' + t('review.resume'))
+    const { mysql: saved, ...choice } = installer.saved
+    if (choice.target === 'cloudflare') await installer.connectCloudflare()
+    if (choice.database === 'own-mysql') choice.mysql = await connectMysql({ ui, t, installer, target: choice.target, saved })
+    return choice
+  }
+  const target = options.target ?? (options.local ? 'on-premise' : await ui.pick(t('place.title'), [
+    { value: 'cloudflare', label: `${t('place.cloudflare')} (${t('place.recommended')})`, hint: t('place.cloudflareHint') },
+    { value: 'on-premise', label: t('place.on-premise'), hint: t('place.on-premiseHint') },
+  ]))
+  const choice = { target, domain: options.domain ?? null }
+  if (target === 'cloudflare') {
+    const { accounts } = await installer.connectCloudflare()
+    choice.accountId = accounts.length === 1 ? accounts[0].id
+      : await ui.choose('account', accounts.map(({ id, name }) => ({ value: id, label: name })))
+    if (!choice.domain) {
+      const domains = await installer.domains(choice.accountId)
+      if (!domains.length) {
+        ui.print('\n' + t('domain.none'))
+        throw new Stop('cancelled')
+      }
+      choice.domain = await ui.pick(t('domain.title') + '\n' + t('domain.body'), domains.map(({ name }) => ({ value: name, label: name })))
+    }
+  } else if (!choice.domain && !options.local) {
+    const local = await ui.pick(t('domain.localTitle'), [
+      { value: true, label: t('domain.local'), hint: t('domain.localHint') },
+      { value: false, label: t('domain.public'), hint: t('domain.publicHint') },
+    ])
+    if (!local) choice.domain = await ui.ask('\n' + t('domain.label') + ':')
+  }
+  choice.database = options.database ?? await ui.pick(t('database.title'), databases.map((value, index) => ({
+    value, label: t(databaseKey(target, value)) + (index ? '' : ` (${t('place.recommended')})`), hint: t(databaseKey(target, value) + 'Hint'),
+  })))
+  if (choice.database === 'own-mysql') choice.mysql = await connectMysql({ ui, t, installer, target })
+  return choice
+}
+
+/** Runs the command line and returns the exit code. */
+async function main(args, { input = process.stdin, output = process.stdout, env = process.env, open = openPage, create } = {}) {
+  let t = translator(language(env.LC_ALL || env.LC_MESSAGES || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale))
+  let values, positionals
+  try {
+    ({ values, positionals } = parseArgs({ args, allowPositionals: true, options: {
+      target: { type: 'string' }, domain: { type: 'string' }, local: { type: 'boolean' }, database: { type: 'string' },
+      language: { type: 'string' }, yes: { type: 'boolean' }, demo: { type: 'boolean' },
+      help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
+    } }))
+    if (values.language && !['en', 'es'].includes(values.language) || positionals.length > 1 ||
+        !['install', 'show', undefined].includes(positionals[0]) ||
+        values.target && !targets.includes(values.target) || values.database && !databases.includes(values.database) ||
+        values.local && (values.domain || values.target === 'cloudflare')) throw Error()
+  } catch {
+    output.write(t('cli.invalid') + '\n')
+    return 2
+  }
+  if (values.language) t = translator(values.language)
+  if (values.help) { output.write(t('cli.usage') + '\n'); return 0 }
+  if (values.version) { output.write(require('../../package.json').version + '\n'); return 0 }
+
+  const ui = terminalUi({ t, input, output, open })
+  const installer = create ? create(ui) : values.demo ? new DemoInstaller({ ui }) : new Installer({ ui, env })
+  const stop = () => { installer.cancel(); process.exit(130) }
+  process.once('SIGINT', stop)
+  try {
+    if (positionals[0] === 'show') {
+      if (!installer.result) { ui.print(t('cli.noResult')); return 1 }
+      showResult(ui, t, installer.result)
+      return 0
+    }
+    ui.print(t('app.name'))
+    if (values.demo) ui.print(t('app.demo'))
+    ui.print('\n' + t('welcome.body') + '\n' + t('welcome.noAccount'))
+    const { email } = await installer.signIn(language(values.language ?? env.LANG))
+    ui.print('\n' + t('place.signedIn', { email }))
+    const choice = await gather({ ui, t, installer, options: values })
+    const { urls } = await installer.check(choice)
+    ui.print('\n' + t('review.title'))
+    ui.print(`  ${t('review.place')}: ${t('place.' + choice.target)}`)
+    ui.print(`  ${t('review.database')}: ${choice.mysql ? t('review.mysql', choice.mysql) : t(databaseKey(choice.target, choice.database))}`)
+    if (choice.mysql) ui.print(`    ${t('mysql.' + choice.mysql.encryption)}`)
+    ui.print(`  ${t('review.addresses')}:`)
+    for (const { id } of services) ui.print('    ' + urls[id])
+    if (!values.yes && !await ui.agree()) { ui.print(t('cli.stopped')); return 1 }
+    ui.print('\n' + t('progress.title') + '. ' + t('progress.body'))
+    showResult(ui, t, await installer.install(choice))
+    return 0
+  } catch (error) {
+    if (error.code === 'interactive') { ui.print(t('cli.interactive')); return 2 }
+    if (error.name !== 'Stop') installer.log?.(error.stack)
+    ui.print('\n' + explain(t, error))
+    if (installer.logFile) ui.print(t('cli.log', { file: installer.logFile }))
+    return 1
+  } finally {
+    process.off('SIGINT', stop)
+    ui.close()
+  }
+}
+
+module.exports = { main }

@@ -1,0 +1,14 @@
+# Blasto Stack Installer development
+
+The user knows at most their domain. Never add a question for a key, token, connection string, ID or invite. Provision or discover it instead. The one exception is **Use my own MySQL**: host, port, database, username and password of a server the customer already has, asked only after they pick that choice.
+
+- Keep both front ends equal. New behavior belongs in `src/engine`. Front ends only ask, show and translate.
+- Offer MySQL first and mark it recommended. Show costs and get a clear yes before creating anything that is billed.
+- Never replace a DNS record, app or database that this installer did not create.
+- Secrets go to `secrets.json`, standard input or private temporary files. Never put them in arguments, logs or error text.
+- Report expected problems as `Stop` codes with one plain sentence in both languages. Spanish uses formal usted. No em dashes.
+- Blasto Node installs compute and AI workers. Refer to its app and its command line, and do not install it here.
+- Signing stays optional and off by default. A signed build must fail without its settings. Keep `scripts/signing.js`, `.github/workflows/package.yml` and `docs/SIGNING.md` in step.
+- Update `docs/ACCOUNT_API.md` and `spec/service.json` together with the wire contract.
+
+Dependency installation, tests, screenshots and packaging run on GitHub Actions.

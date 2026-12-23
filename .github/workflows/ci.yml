@@ -1,0 +1,57 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the packages. Needs the settings in docs/SIGNING.md
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+      - name: Check generated files with Docker, Caddy, MySQL and Wrangler
+        run: npm run test:tools
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: xvfb-run --auto-servernum npm run screenshots
+      - uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: screenshots
+          if-no-files-found: error
+  package:
+    if: ${{ !inputs.sign }}
+    needs: verify
+    uses: ./.github/workflows/package.yml
+  signed-package:
+    if: ${{ inputs.sign }}
+    needs: verify
+    permissions:
+      contents: read
+      # Lets Azure recognize this workflow without a stored password.
+      id-token: write
+    uses: ./.github/workflows/package.yml
+    with:
+      sign: true
+    secrets: inherit

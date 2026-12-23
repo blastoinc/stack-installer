@@ -1,0 +1,46 @@
+appId: dev.blasto.stack.installer
+productName: Blasto Stack
+asar: true
+# Wrangler and cf run as separate programs, which cannot read files inside the archive.
+asarUnpack:
+  - node_modules/**/*
+npmRebuild: false
+files:
+  - src/**/*
+  - bin/**/*
+  - assets/**/*
+  - build/icon.png
+  - LICENSE
+  - package.json
+  - "!**/*.map"
+icon: build/icon.png
+artifactName: "Blasto-Stack-${version}-${os}-${arch}.${ext}"
+mac:
+  category: public.app-category.business
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extraResources:
+    - from: build/cli/blasto-stack
+      to: bin/blasto-stack
+  target: [dmg, zip]
+win:
+  extraResources:
+    - from: build/cli/blasto-stack.cmd
+      to: bin/blasto-stack.cmd
+  target: [nsis]
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  include: build/installer.nsh
+  # Only automatic updates use this helper, and the app has none.
+  packElevateHelper: false
+linux:
+  executableName: blasto-stack-app
+  category: Utility
+  extraResources:
+    - from: build/cli/blasto-stack
+      to: bin/blasto-stack
+  target: [AppImage, deb]
+deb:
+  fpm: ["build/cli/linux-command=/usr/bin/blasto-stack"]

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Command line of the installed app. It reuses the runtime of the app.
+self=$0
+while [ -L "$self" ]; do
+  link=$(readlink "$self")
+  case $link in /*) self=$link ;; *) self=$(dirname "$self")/$link ;; esac
+done
+resources=$(cd "$(dirname "$self")/.." && pwd)
+if [ "$(uname)" = Darwin ]; then app="$resources/../MacOS/Blasto Stack"; else app="$resources/../blasto-stack-app"; fi
+ELECTRON_RUN_AS_NODE=1 exec "$app" "$resources/app.asar/bin/blasto-stack.js" "$@"

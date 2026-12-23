@@ -1,0 +1,25 @@
+{
+  "schema": "blasto.service.v5",
+  "version": 5,
+  "id": "stack-installer",
+  "name": "Blasto Stack Installer",
+  "repository": "blastoinc/stack-installer",
+  "appId": "dev.blasto.stack.installer",
+  "platforms": ["macOS", "Windows", "Linux"],
+  "modes": ["gui", "cli"],
+  "targets": ["cloudflare", "on-premise"],
+  "databases": {
+    "options": ["mysql", "d1", "own-mysql"],
+    "recommended": "mysql",
+    "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
+  },
+  "installs": ["admin", "core", "bots", "pulse", "vibe", "command-center"],
+  "account": {
+    "server": "https://admin.blasto.dev",
+    "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant"],
+    "status": "in_review",
+    "implementation": "https://github.com/blastoinc/admin/pull/9"
+  },
+  "packageSchema": "blasto.stack.package.v1",
+  "i18n": "spec/i18n.json"
+}
