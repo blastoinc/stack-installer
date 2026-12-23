@@ -11,7 +11,7 @@ function translator(code) {
 /** Turns any error into one plain sentence. */
 function explain(t, error) {
   if (error?.name !== 'Stop') return t('error.unexpected')
-  const app = services.find(({ id }) => id === error.vars.app)?.name
+  const app = error.vars.app === 'core-safety' ? 'core-safety' : services.find(({ id }) => id === error.vars.app)?.name
   return t('error.' + error.code, { ...error.vars, app })
 }
 

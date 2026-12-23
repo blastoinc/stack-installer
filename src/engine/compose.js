@@ -8,14 +8,17 @@ const port = id => services.find(service => service.id === id).port
 // All apps share the gateway's network, so http://localhost:8081 means the same app to a browser
 // on this computer and to the other apps. The database stays outside and is never published.
 // `mysql` is a server that the customer already has. It replaces the database container.
-function composeFile({ grant, hosts, urls, secret, d1, mysql }) {
+function composeFile({ grant, safety, hosts, urls, secret, d1, mysql }) {
   const settings = nodeSettings({ grant, urls, secret, local: !hosts, d1, mysql })
+  const internalPort = '8766'
+  Object.assign(settings.core, safety.core)
   const app = ({ id }) => ({
     image: grant.release.images[id],
     restart: 'unless-stopped',
     network_mode: 'service:gateway',
     depends_on: { gateway: { condition: 'service_started' }, ...(!mysql && { mysql: { condition: 'service_healthy' } }) },
     environment: settings[id],
+    ...(id === 'core' && { command: ['ui', '--host', '127.0.0.1', '--port', internalPort] }),
     volumes: [id + '-data:/data', ...(mysql?.ca ? [`./mysql-ca.pem:${mysqlCa}:ro`] : [])],
   })
   const file = {
@@ -41,6 +44,14 @@ function composeFile({ grant, hosts, urls, secret, d1, mysql }) {
           interval: '5s', timeout: '5s', retries: 60,
         },
       } }),
+      // Caddy and localhost clients still reach port 8765 in the shared network.
+      'core-safety': {
+        image: grant.release.images['core-safety'],
+        restart: 'unless-stopped',
+        network_mode: 'service:gateway',
+        depends_on: ['core'],
+        environment: { ...safety.vars, ...safety.secrets, HOST: '0.0.0.0', PORT: String(port('core')), UPSTREAM_CORE_URL: 'http://127.0.0.1:' + internalPort },
+      },
       ...Object.fromEntries(services.map(service => [service.id, app(service)])),
     },
     volumes: Object.fromEntries(['gateway-data', ...(mysql ? [] : ['mysql-data']), ...services.map(({ id }) => id + '-data')].map(name => [name, {}])),

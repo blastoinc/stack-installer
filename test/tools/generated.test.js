@@ -1,10 +1,12 @@
 // Runs in CI, where Docker is available. Checks that real tools accept what the installer writes.
 const test = require('node:test')
+const dockerOptions = require('./docker')
+const { safetySettings } = require('../../src/engine/core-safety')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { grant, tempDir } = require('../helpers')
+const { grant, packages, tempDir } = require('../helpers')
 const { composeFile, caddyfile, initSql } = require('../../src/engine/compose')
 const { hostnames, publicUrls, workerSettings } = require('../../src/engine/services')
 const { workerConfig } = require('../../src/engine/cloudflare')
@@ -15,10 +17,10 @@ const { Store } = require('../../src/engine/store')
 const docker = (args, options) => execFileSync('docker', args, { encoding: 'utf8', ...options })
 const secret = name => name + '$ecret'
 
-for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy accept the files (${hosts ? 'domain' : 'local'})`, async () => {
+for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy accept the files (${hosts ? 'domain' : 'local'})`, dockerOptions, async () => {
   const dir = tempDir()
   const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
-  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir), hosts, urls: publicUrls(hosts), secret }))
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ safety: safetySettings(new Store(dir)), grant: await grant(dir), hosts, urls: publicUrls(hosts), secret }))
   fs.writeFileSync(path.join(dir, 'Caddyfile'), caddyfile({ hosts, email: 'owner@example.com', passwordHash: hash }))
   fs.writeFileSync(path.join(dir, 'init.sql'), initSql())
   docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
@@ -26,16 +28,16 @@ for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy ac
     'caddy', 'validate', '--config', '/etc/caddy/Caddyfile'])
 })
 
-test('Docker accepts the files for the customer\'s own MySQL server', async () => {
+test('Docker accepts the files for the customer\'s own MySQL server', dockerOptions, async () => {
   const dir = tempDir()
   const mysql = { address: 'host.docker.internal', port: 3306, user: 'app', password: 'p$ss', database: 'blasto', encryption: 'verified', ca: 'certificate' }
-  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret, mysql }))
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ safety: safetySettings(new Store(dir)), grant: await grant(dir), hosts: null, urls: publicUrls(null), secret, mysql }))
   docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
 })
 
-test('the gateway protects Vibe and MySQL creates every database', async () => {
+test('the gateway protects Vibe and MySQL creates every database', dockerOptions, async () => {
   const dir = tempDir()
-  const full = JSON.parse(composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret }))
+  const full = JSON.parse(composeFile({ safety: safetySettings(new Store(dir)), grant: await grant(dir), hosts: null, urls: publicUrls(null), secret }))
   const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
   const vibe = 'require("http").createServer((q,r)=>r.end([q.headers["x-blasto-user-id"],q.headers.authorization,process.env.TOKEN].join())).listen(3000,"127.0.0.1")'
   const { gateway, mysql } = full.services
@@ -70,8 +72,23 @@ for (const database of ['hyperdrive', 'd1']) test('Wrangler accepts the generate
   const settings = workerSettings({ grant: access, database, urls: publicUrls(hostnames('example.com')), secret }).core
   const file = path.join(dir, 'core.json'), secrets = path.join(dir, 'core.secrets.json')
   fs.writeFileSync(file, JSON.stringify(workerConfig({ id: 'core', accountId: '0'.repeat(32), variant: pack.manifest.variants[database],
-    dir: pack.dir, database, databaseId: '0'.repeat(32), vars: settings.vars })))
+    dir: pack.dir, database, databaseId: '0'.repeat(32), vars: { ...settings.vars, ...safetySettings(store).core } })))
   fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
   const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
   assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
+})
+
+test('Wrangler accepts the private Core service binding without a database', async () => {
+  const dir = tempDir()
+  const store = new Store(path.join(dir, 'state'))
+  const id = 'core-safety'
+  const items = await packages(dir, [id])
+  const pack = await unpackPackage({ store }, id, items[id])
+  const config = workerConfig({ id, accountId: '0'.repeat(32), variant: pack.manifest.variants.d1,
+    dir: pack.dir, database: 'd1', vars: safetySettings(store).vars })
+  const file = path.join(dir, 'safety.json')
+  fs.writeFileSync(file, JSON.stringify(config))
+  const { stdout } = await createRunner()('wrangler', ['deploy', '--dry-run', '--config', file], { cwd: dir })
+  assert.match(stdout, /env\.CORE_SERVICE/)
+  assert.doesNotMatch(stdout, /env\.(DB|HYPERDRIVE)/)
 })
