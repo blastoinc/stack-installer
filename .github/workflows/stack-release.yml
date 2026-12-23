@@ -1,0 +1,31 @@
+name: Build stack packages
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, for example 1.0.0
+        required: true
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run release:stack -- --version "$VERSION"
+        env:
+          VERSION: ${{ inputs.version }}
+          # Read-only access to the six app repositories listed in release.json.
+          GH_TOKEN: ${{ secrets.STACK_READ_TOKEN }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: stack-${{ inputs.version }}
+          if-no-files-found: error
+          path: |
+            out/release/*.tgz
+            out/release/release.json

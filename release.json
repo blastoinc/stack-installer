@@ -1,0 +1,8 @@
+{
+  "admin": { "repository": "blastoinc/admin", "ref": "main" },
+  "core": { "repository": "blastoinc/core", "ref": "main" },
+  "bots": { "repository": "blastoinc/bots", "ref": "main" },
+  "pulse": { "repository": "blastoinc/pulse", "ref": "main" },
+  "vibe": { "repository": "blastoinc/vibe", "ref": "main" },
+  "command-center": { "repository": "blastoinc/command-center", "ref": "main" }
+}
