@@ -1,0 +1,16 @@
+{
+  "schema": "blasto.i18n.v5",
+  "version": 5,
+  "service": "stack-installer",
+  "defaultLanguage": "en",
+  "supportedLanguages": ["en", "es"],
+  "locales": { "en": "en-US", "es": "es-ES" },
+  "negotiation": ["--language", "system language", "en"],
+  "surfaces": ["gui", "cli", "errors"],
+  "catalog": "src/shared/locales/{language}.json",
+  "placeholder": "{name}",
+  "keyParity": true,
+  "placeholderParity": true,
+  "spanishCopy": "Use plain, neutral Latin American Spanish with formal usted throughout. Do not use em dashes.",
+  "allowEmpty": false
+}
