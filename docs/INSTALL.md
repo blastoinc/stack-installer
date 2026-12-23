@@ -21,9 +21,34 @@ Your website is not changed. Blasto adds its own addresses, such as `core.exampl
 
 ## 4. Choose the database
 
-MySQL is recommended because it is more reliable. D1 is fine for many cases.
+MySQL is recommended because it is more reliable. D1 is fine for many cases. If you are not sure, keep the recommended choice.
 
 On Cloudflare, MySQL is provided by PlanetScale and appears on your Cloudflare bill. You sign in to PlanetScale in the browser, or create a free login on the same page. The installer shows the price and waits for your yes. You pay until you delete the database, even when nobody uses it.
+
+### Use my own MySQL
+
+Choose this only if you or your company already have a MySQL server, for example Amazon Aurora MySQL, Amazon RDS, Google Cloud SQL or a server you run yourself. The installer does not create or bill anything for it.
+
+It asks for five details. If someone else runs the server, ask them for these:
+
+| Detail | Example |
+| --- | --- |
+| Server address | `db.example.com` |
+| Port | `3306`, unless they tell you another |
+| Database name | `blasto` |
+| Username | `blasto` |
+| Password | The password of that user |
+
+They also need to know what Blasto expects:
+
+- MySQL 8 or newer. MariaDB is not supported.
+- An empty database that is only for Blasto, and a user with all permissions on it. The password can only have letters without accents, numbers and common symbols.
+- **If Blasto runs on Cloudflare:** the server has a public address and offers encrypted connections (TLS). Its firewall accepts [Cloudflare's addresses](https://www.cloudflare.com/ips/) and, during the install, the computer that runs the installer.
+- **If Blasto runs on your own server:** the MySQL server accepts connections from that computer. For MySQL on the same computer, type `localhost` as the address. MySQL must then also accept connections from Docker. A server with a public address needs a certificate that can be verified for its name. Amazon Aurora and RDS have one. Google Cloud SQL usually needs its private address instead.
+
+The installer tests the connection before it continues and says what to correct. It signs in and creates and removes a small test table called `blasto_installer_check`. The password is kept in a file on this computer that only your user can read, and never appears in the log. The installer also tells you whether the connection is encrypted.
+
+If the password changes later, open the installer again and sign in. It notices that the old password no longer works and asks for the new one. The server and database cannot be changed after the install has started, because your data is there. Backups and updates of this server remain your responsibility.
 
 ## 5. Install and sign in
 

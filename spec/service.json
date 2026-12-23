@@ -8,7 +8,11 @@
   "platforms": ["macOS", "Windows", "Linux"],
   "modes": ["gui", "cli"],
   "targets": ["cloudflare", "on-premise"],
-  "databases": { "options": ["mysql", "d1"], "recommended": "mysql" },
+  "databases": {
+    "options": ["mysql", "d1", "own-mysql"],
+    "recommended": "mysql",
+    "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
+  },
   "installs": ["admin", "core", "bots", "pulse", "vibe", "command-center"],
   "account": {
     "server": "https://admin.blasto.dev",

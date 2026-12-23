@@ -2,7 +2,7 @@
 
 Installs the whole Blasto stack: Core, Admin, Bots, Pulse, Vibe and Command Center, plus the billing table used by the website. It runs as an app with windows or on the command line. Both install on Cloudflare or on your own computer or server.
 
-You sign in with your browser and make two choices. The most you need to know is your domain name. The installer creates and stores every password and key itself.
+You sign in with your browser and make two choices. The most you need to know is your domain name. The installer creates and stores every password and key itself. Only if you choose to use a MySQL server you already have does it ask for that server's sign-in.
 
 ## Open the app
 
@@ -31,6 +31,9 @@ The same download contains the command line. It asks the same questions.
 | --- | --- | --- |
 | **MySQL (recommended, more reliable)** | MySQL with Hyperdrive. The installer creates the database after you accept its monthly price. | MySQL on the server. Hyperdrive exists only on Cloudflare, so the apps connect directly. |
 | **D1 (fine for many cases)** | One D1 database per app. No separate database to pay for. | Core uses D1. The other apps keep their data in MySQL on the server, because D1 is only available to them on Cloudflare. |
+| **Use my own MySQL (optional)** | Hyperdrive connects to a MySQL server you already have, such as Amazon Aurora, Amazon RDS, Google Cloud SQL or one you run yourself. | The apps connect to that server directly. |
+
+[What your own MySQL server needs](docs/INSTALL.md#use-my-own-mysql)
 
 ## Computers and AI workers
 
