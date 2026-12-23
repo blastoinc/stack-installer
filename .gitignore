@@ -5,3 +5,5 @@ out/
 screenshots/
 .DS_Store
 *.log
+
+docs/blastospec-drift.md

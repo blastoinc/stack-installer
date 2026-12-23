@@ -61,7 +61,7 @@ test('an app with only compiled output passes', () => {
 })
 
 test('raw source, maps and tests in the app are found', () => {
-  for (const name of ['src/a.js', 'bin/a.js', 'test/a.js', 'spec/a.json', 'scripts/a.js', 'dist-app/main.js.map', 'dist-app/a.ts',
+  for (const name of ['src/a.js', 'bin/a.js', 'test/a.js', 'spec/a.blastospec', 'scripts/a.js', 'dist-app/main.js.map', 'dist-app/a.ts',
     'dist-app/a.tsx', 'a.py', 'node_modules/tar/src/a.ts', 'node_modules/tar/a.js.map'])
     assert.throws(() => verifyAsar(asar({ ...app, [name]: '1' })), error => error.message.includes(name), name)
   assert.throws(() => verifyAsar(asar({ ...app, 'dist-app/cli.js': '1\n//# sourceMappingURL=cli.js.map' })), /cli\.js refers/)
@@ -70,7 +70,7 @@ test('raw source, maps and tests in the app are found', () => {
 
 test('raw source, maps and tests in a stack package are found', async () => {
   await verifyTarball(await tarball({ 'd1/index.js': '1', 'assets/app.css': 'a{}' }))
-  for (const name of ['d1/index.js.map', 'd1/a.ts', 'assets/a.tsx', 'a.py', 'assets/test/a.js', 'spec/a.json'])
+  for (const name of ['d1/index.js.map', 'd1/a.ts', 'assets/a.tsx', 'a.py', 'assets/test/a.js', 'spec/a.blastospec'])
     await assert.rejects(tarball({ [name]: '1' }).then(verifyTarball), error => error.message.includes(name), name)
   await assert.rejects(tarball({ 'assets/app.css': 'a{}\n/*# sourceMappingURL=app.css.map */' }).then(verifyTarball), /app\.css refers/)
 })

@@ -12,6 +12,6 @@ The user knows at most their domain. Never add a question for a key, token, conn
 - Always put [core-safety](https://github.com/blastoinc/core-safety) in front of every Blasto Core install, including retries and upgrades. Use `enforce` mode and fail closed on content requests. Keep Core private and route every caller through core-safety, including Command Center. Generate Ed25519 keys and require signed attestations. Never trust client-supplied `X-Core-Safety-*` headers or ask for signing keys.
 
 - Signing stays optional and off by default. A signed build must fail without its settings. Keep `scripts/signing.js`, `.github/workflows/package.yml` and `docs/SIGNING.md` in step.
-- Update `docs/ACCOUNT_API.md` and `spec/service.json` together with the wire contract.
+- Update `docs/ACCOUNT_API.md` and `spec/service.blastospec` together with the wire contract. Keep `spec/i18n.blastospec` in step with the locale catalogs.
 
 Dependency installation, tests, screenshots and packaging run on GitHub Actions.
