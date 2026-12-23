@@ -21,27 +21,26 @@ for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy ac
   fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir), hosts, urls: publicUrls(hosts), secret }))
   fs.writeFileSync(path.join(dir, 'Caddyfile'), caddyfile({ hosts, email: 'owner@example.com', passwordHash: hash }))
   fs.writeFileSync(path.join(dir, 'init.sql'), initSql())
-  const config = JSON.parse(docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--format', 'json']))
-  assert.equal(config.services.core.environment.CORE_API_TOKEN, 'coreToken$ecret')
+  docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
   docker(['run', '--rm', '-v', path.join(dir, 'Caddyfile') + ':/etc/caddy/Caddyfile:ro', 'caddy:2',
     'caddy', 'validate', '--config', '/etc/caddy/Caddyfile'])
 })
 
 test('the gateway protects Vibe and MySQL creates every database', async () => {
   const dir = tempDir()
-  const full = JSON.parse(composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret: () => 'secret' }))
+  const full = JSON.parse(composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret }))
   const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
-  const vibe = 'require("http").createServer((q,r)=>r.end(q.headers["x-blasto-user-id"]+" "+q.headers.authorization)).listen(3000,"127.0.0.1")'
+  const vibe = 'require("http").createServer((q,r)=>r.end([q.headers["x-blasto-user-id"],q.headers.authorization,process.env.TOKEN].join())).listen(3000,"127.0.0.1")'
   const { gateway, mysql } = full.services
   const file = { name: 'blasto-stack-test', volumes: { 'gateway-data': {}, 'mysql-data': {} }, services: { gateway, mysql,
-    vibe: { ...full.services.vibe, image: 'node:22-alpine', command: ['node', '-e', vibe], environment: {}, volumes: [] } } }
+    vibe: { ...full.services.vibe, image: 'node:22-alpine', command: ['node', '-e', vibe], environment: { TOKEN: full.services.core.environment.CORE_API_TOKEN }, volumes: [] } } }
   fs.writeFileSync(path.join(dir, 'compose.json'), JSON.stringify(file))
   fs.writeFileSync(path.join(dir, 'Caddyfile'), caddyfile({ hosts: null, email: 'owner@example.com', passwordHash: hash }))
   fs.writeFileSync(path.join(dir, 'init.sql'), initSql())
   const compose = args => docker(['compose', '--file', path.join(dir, 'compose.json'), ...args])
   try {
     compose(['up', '--detach', '--wait'])
-    const tables = compose(['exec', '-T', 'mysql', 'mysql', '-ublasto', '-psecret', '-N', '-e',
+    const tables = compose(['exec', '-T', 'mysql', 'mysql', '-ublasto', '-p' + secret('mysql'), '-N', '-e',
       'SHOW DATABASES; SHOW TABLES FROM website'])
     for (const name of ['core', 'admin', 'bots', 'pulse', 'command_center', 'vibe', 'billing_records']) assert.match(tables, new RegExp(`^${name}$`, 'm'))
     let response
@@ -51,7 +50,7 @@ test('the gateway protects Vibe and MySQL creates every database', async () => {
       if (response?.ok) break
       await new Promise(resolve => setTimeout(resolve, 1000))
     }
-    assert.equal(await response.text(), 'owner@example.com undefined')
+    assert.equal(await response.text(), 'owner@example.com,,coreToken$ecret')
     assert.equal((await fetch('http://localhost:8085/')).status, 401)
   } finally { compose(['down', '--volumes']) }
 })
