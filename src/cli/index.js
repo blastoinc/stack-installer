@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process')
 const { parseArgs } = require('node:util')
 const { Installer, Stop, services, targets, databases } = require('../engine')
 const { DemoInstaller } = require('../engine/demo')
-const { language, translator, explain, taskName, databaseKey, nodeCommand, appPage } = require('../shared/i18n')
+const { language, translator, explain, taskName, databaseKey, nodeCommand, commandCenterClosed } = require('../shared/i18n')
 
 function openPage(url) {
   const [command, args] = process.platform === 'darwin' ? ['open', [url]]
@@ -73,13 +73,13 @@ function terminalUi({ t, input, output, open }) {
 }
 
 function showResult(ui, t, result) {
-  const { target, urls, email, password } = result
+  const { urls, email, password } = result
   ui.print('\n' + t('finish.title') + '\n')
-  for (const { id, name } of services) ui.print(`  ${name.padEnd(24)}${appPage(result, id)}`)
+  for (const { id, name } of services) ui.print(`  ${name.padEnd(24)}${urls[id]}`)
   ui.print('\n' + t('finish.body'))
   ui.print(`  ${t('finish.user')}: ${email}\n  ${t('finish.password')}: ${password}`)
   ui.print(t('finish.keep'))
-  if (target === 'on-premise') ui.print('\n' + t('finish.commandCenter'))
+  if (commandCenterClosed(result)) ui.print('\n' + t('finish.commandCenter'))
   ui.print('\n' + t('finish.node') + '\n' + t('finish.nodeBody') + '\n  ' + nodeCommand(urls) + '\n  https://blasto.dev/node/')
 }
 

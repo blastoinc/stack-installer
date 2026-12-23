@@ -267,7 +267,7 @@ function finish(result) {
       const open = button('action.open', () => call('open', id))
       open.setAttribute('aria-label', t('action.open') + ' ' + name)
       return el('li', {}, el('span', { className: 'grow' }, name, el('div', { className: 'url' }, url)), open)
-    })), result.target === 'on-premise' ? text('finish.commandCenter', {}, 'muted') : ''),
+    })), result.commandCenterClosed ? text('finish.commandCenter', {}, 'muted') : ''),
     el('h2', {}, t('finish.node')), text('finish.nodeBody'), el('pre', {}, result.command),
     actions(button('finish.nodeLink', () => call('open', 'node')), copy(result.command)),
   ])

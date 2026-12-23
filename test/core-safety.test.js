@@ -28,7 +28,7 @@ test('only core-safety gets the Core hostname and a binding to private Core', as
   const { installer, requests, commands } = await setup()
   await installer.install(cloud)
   const deploys = commands.filter(entry => entry.config)
-  const [, core, proxy] = deploys
+  const [core, proxy] = deploys
   checkKeys(core.config.vars, proxy.secrets)
   assert.equal(proxy.config.vars.CORE_SAFETY_MODE, 'enforce')
   assert.equal(proxy.config.vars.CORE_SAFETY_FAIL_MODE, 'closed')
@@ -37,8 +37,14 @@ test('only core-safety gets the Core hostname and a binding to private Core', as
   assert.deepEqual(proxy.config.ai, { binding: 'AI' })
   assert.equal(proxy.config.d1_databases, undefined)
   assert.deepEqual(proxy.config.services, [{ binding: 'CORE_SERVICE', service: 'blasto-core' }])
-  assert.deepEqual(deploys.at(-1).config.services, [{ binding: 'CORE', service: 'blasto-core-safety' },
-    { binding: 'IDENTITY', service: 'blasto-command-center-identity' }])
+  // Every app asks Core through core-safety. Nothing else may bind to private Core.
+  for (const id of ['admin', 'bots', 'pulse', 'vibe', 'command-center'])
+    assert.deepEqual(deploys.find(({ config }) => config.name === 'blasto-' + id).config.services, [{ binding: 'CORE', service: 'blasto-core-safety' }])
+  assert.deepEqual(deploys.filter(({ config }) => config.services?.some(({ service }) => service === 'blasto-core')), [proxy])
+  // The owner and the app registrations reach Core only after core-safety has its address.
+  const attached = requests.findIndex(({ url }) => url.endsWith('/blasto-core-safety/domains/records'))
+  const first = requests.findIndex(({ url }) => url.startsWith('https://core.example.com/'))
+  assert.ok(attached >= 0 && attached < first)
   const routes = requests.filter(({ url }) => url.endsWith('/domains/records'))
   assert.equal(routes.length, 6)
   assert.match(routes.find(({ body }) => body.origins[0].hostname === 'core.example.com').url, /blasto-core-safety\/domains/)

@@ -1,12 +1,12 @@
 const { Stop } = require('./stop')
-const { services, heartbeatTokens } = require('./services')
+const { services, heartbeatTokens, ssoPath, ssoSecret, ssoClient, nativeClients } = require('./services')
+
+const clientsPath = '/api/admin/sso/clients'
 
 const basicAuth = ({ email, password }) => 'Basic ' + Buffer.from(`${email}:${password}`).toString('base64')
 
-const signInPaths = {
-  admin: '/api/auth/login', core: '/auth/login', bots: '/api/login', pulse: '/api/auth/login', vibe: '/api/auth/login',
-  'command-center': '/api/auth/login',
-}
+// Password sign-in, as older phone and desktop apps use it. Core checks the password for every app.
+const signInPaths = { core: '/auth/login', bots: '/api/login', pulse: '/api/auth/login' }
 
 // What each app reports about itself. Every list has only the steps that the installer completes. Email, compute workers,
 // AI providers and phones are added by the customer later, so those steps may still be open.
@@ -22,7 +22,7 @@ const checks = {
   'command-center': { health: '/api/health', page: '/api/home', finished: data => Boolean(data) },
 }
 
-// Creates the first sign-in of every app right after it starts, before anyone else can.
+// Creates the owner in Core right after it starts, before anyone else can, and signs that owner in to the other apps.
 class Owners {
   constructor({ fetch = globalThis.fetch, store, sleep, signal, attempts = 120 }) {
     Object.assign(this, { fetch, store, sleep, signal, attempts })
@@ -37,7 +37,7 @@ class Owners {
     })
     const cookies = (response.headers.getSetCookie?.() ?? []).map(line => line.split(';')[0]).join('; ')
     const data = await response.json().catch(() => null)
-    return { status: response.status, data, cookies }
+    return { status: response.status, data, cookies, location: response.headers.get('location') }
   }
 
   /** Repeats a request until `ready` accepts its status and data. Ends with `problem` after the given attempts. */
@@ -62,50 +62,92 @@ class Owners {
     return this.request(urls[id], signInPaths[id], { body: { username: email, email, password } })
   }
 
-  setups({ email, password, code, secret }) {
-    return {
-      core: ['/auth/setup', { username: email, email, password, invite_code: code, setup_token: secret('coreToken') }],
-      bots: ['/api/setup', { username: email, email, password, invite_code: code }],
-      pulse: ['/api/auth/setup', { email, password, invite_code: code }],
-      vibe: ['/api/auth/signup', { email, password, token: secret('vibeOwner'), invite_code: code }],
-      'command-center': ['/api/auth/setup', { username: email, email, password, invite_code: code }],
-    }
+  /** Signs in to Core and returns its session. A refused password is not repeated, because that would lock the account. */
+  async signInCore(urls, owner, problem) {
+    const { status, cookies } = await this.until(problem, urls.core, signInPaths.core,
+      { body: { username: owner.email, ...owner }, ready: status => status < 500 })
+    if (status >= 300 || !cookies) throw problem
+    return cookies
   }
 
-  // The invite is created and used by the installer. The user never sees it.
-  async invite(admin, { email, password }) {
-    if (this.code) return this.code
-    const login = await this.request(admin, '/api/auth/login', { body: { username: email, password } })
-    const { status, data } = await this.request(admin, '/api/admin/invites',
-      { body: { max_uses: 5, expires_in_days: 1, note: 'Blasto stack installer' }, cookie: login.cookies })
-    this.code = data?.data?.invite?.code
-    if (status >= 300 || !this.code) throw new Stop('ownerFailed', { app: 'admin' })
-    return this.code
-  }
-
-  async claim(id, urls, { email, password }) {
-    const claimed = this.store.state.claimed ?? {}
-    await this.waitFor(urls[id], id)
-    if (claimed[id]) return
-    // Until the route to its sign-in service works everywhere, Command Center itself answers and refuses.
-    if (id === 'command-center')
-      await this.until(new Stop('appNotReady', { app: id }), urls[id], '/api/auth/me', { attempts: this.attempts })
-    let path, body
-    if (id === 'admin') [path, body] = ['/api/auth/setup', { username: email, password }]
-    else [path, body] = this.setups({ email, password, code: await this.invite(urls.admin, { email, password }),
-      secret: name => this.store.secret(name) })[id]
-    const { status } = await this.request(urls[id], path, { body })
+  /** Creates the owner in Core. Admin cannot issue an invite yet, so Core accepts a generated code together with its token. */
+  async claim(url, { email, password }) {
+    const { store } = this, { claimed } = store.state
+    await this.waitFor(url, 'core')
+    if (claimed?.core) return
+    const { status } = await this.request(url, '/auth/setup', { body: { username: email, email, password,
+      invite_code: store.secret('coreInvite'), setup_token: store.secret('coreToken') } })
     if (status === 402) throw new Stop('licenseRefused')
-    if (status >= 300) {
-      // An earlier run may have stopped between the setup and saving it. The password then still works.
-      if ((await this.signIn(id, urls, { email, password })).status >= 300) throw new Stop('ownerFailed', { app: id })
+    // An earlier run may have stopped between the setup and saving it. The password then still works.
+    if (status >= 300) await this.signInCore({ core: url }, { email, password }, new Stop('ownerFailed', { app: 'core' }))
+    store.update({ claimed: { ...claimed, core: true } })
+  }
+
+  /** Calls Core with its service token and returns the data. `accepts` may ask for more than a successful answer. */
+  async askCore(urls, path, { accepts = Boolean, ...options } = {}) {
+    const { data } = await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, path, { ...options,
+      authorization: 'Bearer ' + this.store.secret('coreToken'), ready: (status, data) => status < 300 && Boolean(accepts(data)) })
+    return data
+  }
+
+  /**
+   * Registers the apps in Core, and their desktop and mobile apps as public clients without a secret. Newer versions of
+   * Core list those already. Every run sends the same clients and secrets and keeps names and addresses of the customer.
+   */
+  async register(urls, apps, tenant) {
+    const call = (path, options) => this.askCore(urls, path, options)
+    const user = '/api/users/owner'
+    const { clients: saved = [] } = await call(clientsPath)
+    const web = apps.map(id => ({ ...ssoClient(id, urls), client_secret: ssoSecret(id, name => this.store.secret(name)) }))
+    for (const client of [...web, ...nativeClients]) {
+      const known = saved.find(({ client_id }) => client_id === client.client_id)
+      const merged = list => [...new Set([...client[list], ...known?.[list] ?? []])]
+      await call(clientsPath, { body: { ...client, name: known?.name ?? client.name,
+        redirect_uris: merged('redirect_uris'), post_logout_redirect_uris: merged('post_logout_redirect_uris') } })
     }
-    this.store.update({ claimed: { ...claimed, [id]: true } })
+    if (!tenant || !apps.includes('command-center')) return
+    // The owner may open every app already. Command Center also compares the tenant with the one in the license.
+    const { apps: grants } = await call(user), grant = grants?.command_center
+    if (grant?.scopes?.tenant_id === tenant) return
+    await call(user, { method: 'PATCH', body: { apps: { ...grants,
+      command_center: { role: 'owner', ...grant, scopes: { ...grant?.scopes, tenant_id: tenant } } } } })
+  }
+
+  /** Opens an app like a browser that is signed in to Core only. Returns the session of the app. */
+  async enter(id, urls, coreCookie) {
+    const url = urls[id], problem = new Stop('ssoFailed', { app: id })
+    const { client_id, redirect_uris: [callback] } = ssoClient(id, urls)
+    const answered = { ready: status => status < 500 }
+    await this.until(problem, url, '/api/auth/session', { ready: (status, data) =>
+      status < 300 && data?.sso_enabled === true && data.sso_login_url === ssoPath + 'login' })
+    const login = await this.until(problem, url, ssoPath + 'login', answered)
+    const target = URL.parse(login.location ?? '')
+    if (login.status !== 302 || !target || target.origin + target.pathname !== urls.core + '/authorize' ||
+      target.searchParams.get('client_id') !== client_id || target.searchParams.get('redirect_uri') !== callback) throw problem
+    const { location } = await this.until(problem, urls.core, target.pathname + target.search, { ...answered, cookie: coreCookie })
+    if (!location?.startsWith(callback + '?') || !new URL(location).searchParams.get('code')) throw problem
+    // The code works once, so this request is not repeated.
+    const { cookies } = await this.until(problem, url, location.slice(url.length),
+      { cookie: login.cookies, attempts: 1, ready: status => status === 302 })
+    if (!cookies) throw problem
+    return cookies
+  }
+
+  /** Opens a new app as the owner once. This proves the shared sign-in and makes the app create its tables. */
+  async open(id, urls, owner) {
+    await this.waitFor(urls[id], id)
+    const { opened } = this.store.state
+    if (opened?.[id]) return
+    this.coreCookie ??= await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
+    const cookie = await this.enter(id, urls, this.coreCookie)
+    await this.until(new Stop('appNotReady', { app: id }), urls[id], checks[id].page, { cookie })
+    this.store.update({ opened: { ...opened, [id]: true } })
   }
 
   /** Saves the addresses of Core and Vibe and a Core token in the settings of Bots and Pulse. Done once, so later changes stay. */
   async link(urls, owner) {
     const { state, secrets } = this.store
+    // With the password, so this also covers the sign-in of older apps.
     const session = async app => {
       const { status, cookies } = await this.signIn(app, urls, owner)
       if (status >= 300 || !cookies) throw new Stop('linkFailed', { app })
@@ -133,18 +175,17 @@ class Owners {
         { body: { service }, authorization: 'Bearer ' + tokens[`VIBE_${service.toUpperCase()}_TOKEN`] })
   }
 
-  /** Opens Command Center as its owner once. This proves the sign-in and makes the app create its tables. */
-  async openCommandCenter(urls, owner) {
-    if (this.store.state.commandCenterOpened) return
-    const app = 'command-center'
-    const { status, cookies } = await this.signIn(app, urls, owner)
-    if (status >= 300 || !cookies) throw new Stop('ownerFailed', { app })
-    await this.until(new Stop('appNotReady', { app }), urls[app], '/api/home', { cookie: cookies })
-    this.store.update({ commandCenterOpened: true })
-  }
-
-  /** The last step. Asks every app whether it is healthy, accepts the sign-in and has finished its setup. */
-  async verify(target, urls, owner) {
+  /**
+   * The last step. Checks that Core knows the desktop and mobile apps as public clients. Signs in to Core once and opens
+   * every app with that session. Then asks each app whether it is healthy and has finished its setup. `apps` are the ones
+   * that sign in through Core.
+   */
+  async verify(target, urls, owner, apps) {
+    await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, '/.well-known/openid-configuration', { ready: (status, data) =>
+      status < 300 && data?.issuer === urls.core && data.authorization_endpoint === urls.core + '/authorize' })
+    await this.askCore(urls, clientsPath, { accepts: data => nativeClients.every(native =>
+      data?.clients?.some(client => client.client_id === native.client_id && client.public === true)) })
+    const coreCookie = await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
     for (const { id: app } of services) {
       const { health, page, finished } = checks[app]
       const problem = new Stop('verifyFailed', { app })
@@ -156,18 +197,18 @@ class Owners {
         await this.until(problem, urls[app], health, { ready: status => status === 401 })
         continue
       }
-      if (target === 'on-premise' && app === 'command-center') {
-        // Its identity service runs only on Cloudflare.
+      if (app !== 'core' && !apps.includes(app)) {
         await healthy()
         continue
       }
-      // Only an app that is still starting gets another try. Repeating a refused password would lock the account for a while.
-      const { status, cookies: cookie } = await this.until(problem, urls[app], signInPaths[app],
-        { body: { username: owner.email, ...owner }, ready: status => status < 500 })
-      if (status >= 300 || !cookie) throw problem
+      const cookie = app === 'core' ? coreCookie : await this.enter(app, urls, coreCookie)
       await healthy({ cookie })
       await this.until(problem, urls[app], page, { cookie, ready: (status, data) => status < 300 && finished(data) })
     }
+    // Ends the sessions of the installer in every app. They would also expire by themselves.
+    for (const cookie of [coreCookie, this.coreCookie]) if (cookie)
+      await this.request(urls.core, '/auth/logout', { method: 'POST', body: {}, cookie }).catch(() => {})
+    this.coreCookie = undefined
   }
 }
 

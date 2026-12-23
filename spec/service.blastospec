@@ -13,7 +13,8 @@
     "recommended": "mysql",
     "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
   },
-  "installs": ["admin", "core", "core-safety", "bots", "pulse", "vibe", "command-center"],
+  "installs": ["core", "core-safety", "admin", "bots", "pulse", "vibe", "command-center"],
+  "signIn": "spec/shared-sign-in.blastospec",
   "coreSafety": {
     "repository": "https://github.com/blastoinc/core-safety",
     "enabledByDefault": true,
@@ -25,7 +26,6 @@
     "cloudflare": { "publicWorker": "blasto-core-safety", "CORE_SERVICE": "blasto-core", "commandCenterCore": "blasto-core-safety", "publicCoreRoute": false },
     "on-premise": { "proxyPort": 8765, "UPSTREAM_CORE_URL": "http://127.0.0.1:8766", "publishCorePort": false }
   },
-
   "account": {
     "server": "https://admin.blasto.dev",
     "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant"],

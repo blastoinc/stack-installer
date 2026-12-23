@@ -29,7 +29,7 @@ const databaseKey = (target, database) => databaseKeys[target][database]
 
 const nodeCommand = urls => `blasto-node worker --control-plane ${urls.core} --execute`
 
-/** Where to open an app. Command Center has no sign-in screen of its own, so on Cloudflare its sign-in page comes first. */
-const appPage = ({ target, urls }, id) => urls[id] + (id === 'command-center' && target === 'cloudflare' ? '/api/auth/login' : '')
+/** Command Center needs a Core with an HTTPS address, so nobody can sign in to it on a single computer. */
+const commandCenterClosed = ({ urls }) => !urls.core.startsWith('https:')
 
-module.exports = { catalogs, language, translator, explain, taskName, databaseKey, nodeCommand, appPage }
+module.exports = { catalogs, language, translator, explain, taskName, databaseKey, nodeCommand, commandCenterClosed }

@@ -4,7 +4,7 @@ const path = require('node:path')
 const tar = require('tar')
 const { sha256 } = require('../src/engine/packages')
 const { Installer, services } = require('../src/engine')
-const { d1Tables } = require('../src/engine/services')
+const { d1Tables, workerName } = require('../src/engine/services')
 
 const ids = [...services.map(({ id }) => id), 'core-safety']
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-stack-'))
@@ -50,18 +50,99 @@ function checklist({ host }) {
     .map(([id, status]) => ({ id, status })) }
 }
 
+const appOf = ({ hostname, port }) => services.find(service => hostname === 'localhost' ? port === String(service.port)
+  : hostname.split('.')[0].replace(/^blasto-/, '') === service.host)?.id
+const redirect = (location, cookie) =>
+  new Response(null, { status: 302, headers: { location: String(location), ...(cookie && { 'set-cookie': cookie + '; Path=/; Secure' }) } })
+
+/**
+ * Fake Core and the sign-in of the other apps, with the rules of the real ones that matter here. `settings` returns the
+ * settings that the installer gave an app, and `builtin` are the clients that Core has by itself. Returns nothing for requests that have to do with something else.
+ */
+function sharedSignIn(settings, builtin) {
+  const core = { owner: null, clients: new Map(builtin.map(client => [client.client_id, client])), apps: { bots: { role: 'owner' } }, codes: new Map(), logouts: 0 }
+  const coreCookie = 'blasto_core=core-session', appCookie = 'blasto_session=abc'
+  const known = ({ username, email, password }) => core.owner && [username, email].includes(core.owner.email) && password === core.owner.password
+
+  function answerCore({ url, method, body, headers }) {
+    const env = settings('core'), signedIn = headers?.Cookie === coreCookie
+    if (url.pathname === '/.well-known/openid-configuration')
+      return json({ issuer: env.BLASTO_PUBLIC_URL, authorization_endpoint: env.BLASTO_PUBLIC_URL + '/authorize' })
+    if (url.pathname === '/auth/setup') {
+      if (core.owner) return json({}, 409)
+      if (body.setup_token !== env.CORE_API_TOKEN || body.invite_code !== env.BLASTO_INVITE_CODES) return json({}, 403)
+      core.owner = { email: body.email, password: body.password }
+      return json({})
+    }
+    if (url.pathname === '/auth/login') return known(body) ? json({}, 200, { 'set-cookie': coreCookie + '; Path=/; Secure' }) : json({}, 401)
+    if (url.pathname === '/auth/logout') return core.logouts++, json({})
+    if (url.pathname === '/api/auth/token') return signedIn ? json({ token: 'core-user-token' }) : json({}, 401)
+    if (/^\/api\/(admin\/sso\/clients|users\/owner)$/.test(url.pathname)) {
+      if (headers?.Authorization !== 'Bearer ' + env.CORE_API_TOKEN) return json({}, 401)
+      if (url.pathname.endsWith('owner')) {
+        if (method === 'PATCH') core.apps = body.apps
+        return json({ id: 'owner', apps: core.apps })
+      }
+      if (method === 'POST' && body.public && 'client_secret' in body) return json({}, 400)
+      if (method === 'POST') core.clients.set(body.client_id, { ...core.clients.get(body.client_id), ...body })
+      return json({ clients: [...core.clients.values()].map(({ client_secret, ...client }) => ({ ...client, has_secret: Boolean(client_secret) })) })
+    }
+    if (url.pathname === '/authorize') {
+      const { client_id, redirect_uri, state } = Object.fromEntries(url.searchParams)
+      if (!core.clients.get(client_id)?.redirect_uris.includes(redirect_uri)) return json({}, 400)
+      if (!signedIn) return new Response('Sign in')
+      const code = 'code-' + core.codes.size
+      core.codes.set(code, client_id)
+      return redirect(`${redirect_uri}?code=${code}&state=${state}`)
+    }
+    if (url.pathname === '/api/setup/walkthrough' && !signedIn) return json({}, 401)
+  }
+
+  function answerApp(id, { url, body, headers }) {
+    const env = settings(id), signedIn = headers?.Cookie === appCookie
+    if (/\/login$/.test(url.pathname) && !url.pathname.includes('/sso/'))
+      return known(body) ? json({}, 200, { 'set-cookie': appCookie + '; Path=/; Secure' }) : json({}, 401)
+    if (url.pathname === '/api/auth/session')
+      return json({ authenticated: signedIn, sso_enabled: Boolean(env.CORE_SSO_URL), sso_login_url: '/api/auth/sso/login' })
+    if (url.pathname === '/api/auth/sso/login') {
+      const query = new URLSearchParams({ response_type: 'code', client_id: env.CORE_SSO_CLIENT_ID, state: 'state-1',
+        redirect_uri: url.origin + '/api/auth/sso/callback', code_challenge: 'challenge', code_challenge_method: 'S256' })
+      return redirect(`${env.CORE_SSO_URL}/authorize?${query}`, 'sso_state=state-1')
+    }
+    if (url.pathname === '/api/auth/sso/callback') {
+      const code = url.searchParams.get('code'), client = core.clients.get(core.codes.get(code))
+      core.codes.set(code, null)
+      const accepted = headers?.Cookie === 'sso_state=state-1' && client?.client_id === id && client.client_secret === env.CORE_SSO_CLIENT_SECRET
+      return accepted ? redirect('/', appCookie) : json({}, 400)
+    }
+    if (['/api/setup/walkthrough', '/api/settings', '/api/home'].includes(url.pathname) && !signedIn) return json({}, 401)
+    // Command Center serves only the tenant of its license.
+    if (url.pathname === '/api/home' && core.apps.command_center?.scopes?.tenant_id !== env.LICENSE_TENANT_ID) return json({}, 402)
+  }
+  return { core, answer: (id, request) => id === 'core' ? answerCore(request) : answerApp(id, request) }
+}
+
 /**
  * Fake Cloudflare, PlanetScale, MySQL, Docker and apps. Records every request and command.
  * `mysql` receives the connection options and may return the error that the server answers with.
  * `tables` changes the tables of a D1 database, and `answer` may replace the response of an app.
+ * `routes` are the Worker routes of the domain, and `core` in the result is the state of the fake Core.
+ * `builtin` are the clients that a newer Core has before the installer registers any.
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
-  mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined } = {}) {
+  mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [],
+  builtin = [] } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
   const requests = [], commands = [], steps = [], questions = [], deployed = []
-  const owners = new Set()
+  const settings = id => {
+    const upload = commands.findLast(({ config }) => config?.name === workerName(id))
+    if (upload) return { ...upload.config.vars, ...upload.secrets }
+    const compose = fs.readFileSync(path.join(dir, 'state', 'server', 'compose.json'), 'utf8')
+    return JSON.parse(compose.replaceAll('$$', '$')).services[id].environment
+  }
+  const shared = sharedSignIn(settings, builtin)
 
   async function fetch(input, options = {}) {
     const url = new URL(input)
@@ -72,6 +153,12 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       const route = url.pathname.replace('/client/v4', '')
       const reply = result => json({ success: true, result, result_info: { total_pages: 1 } })
       if (route === '/zones') return reply(domains.map(name => ({ id: 'zone-' + name, name, name_servers: [] })))
+      if (route.endsWith('/workers/routes')) return reply(routes)
+      const list = route.includes('/workers/routes/') ? routes : route.includes('/workers/scripts/') ? deployed : undefined
+      if (method === 'DELETE' && list) {
+        const name = route.split('/').at(-1)
+        return reply(list.splice(list.findIndex(item => (item.id ?? item) === name), 1))
+      }
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
       if (route.endsWith('/d1/database')) return reply({ uuid: 'd1-' + body.name })
       if (route.endsWith('/query')) {
@@ -91,20 +178,12 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     if (url.pathname === '/cdn-cgi/trace') return new Response('fl=1\nip=203.0.113.9\n')
     const replaced = answer({ url, method, body, headers: options.headers })
     if (replaced) return replaced
-    if (/\/login$/.test(url.pathname)) return json({}, 200, { 'set-cookie': 'blasto_session=abc; Path=/; Secure' })
-    const signedIn = options.headers?.Cookie === 'blasto_session=abc'
-    if (['/api/setup/walkthrough', '/api/settings', '/api/auth/token', '/api/home'].includes(url.pathname) && !signedIn) return json({}, 401)
-    if (url.pathname === '/api/auth/session') return json({ authenticated: signedIn })
-    if (url.pathname === '/api/auth/token') return json({ token: 'core-user-token' })
-    if (url.pathname === '/api/setup/walkthrough') return json(checklist(url))
     // On-premise the gateway protects Vibe, with or without a domain. On Cloudflare Vibe is a Worker with its own sign-in.
-    const gateway = /^(blasto-)?vibe\.|:8085$/.test(url.host) && !deployed.includes('blasto-vibe')
-    if (gateway && !options.headers?.Authorization) return json({}, 401)
-    if (url.pathname === '/api/admin/invites') return json({ data: { invite: { code: 'INVITE-CODE' } } }, 201)
-    if (/setup$|signup$/.test(url.pathname)) {
-      if (owners.has(url.host)) return json({}, 409)
-      owners.add(url.host)
-    }
+    const id = appOf(url)
+    if (id === 'vibe' && !deployed.includes('blasto-vibe')) return json({}, options.headers?.Authorization ? 200 : 401)
+    const answered = id && shared.answer(id, { url, method, body, headers: options.headers })
+    if (answered) return answered
+    if (url.pathname === '/api/setup/walkthrough') return json(checklist(url))
     return json({})
   }
 
@@ -165,7 +244,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     installer.planetscale.tool = async () => 'pscale'
     return installer
   }
-  return { dir, create, requests, commands, steps, questions, queries, grantFile }
+  return { dir, create, requests, commands, steps, questions, queries, grantFile, routes, deployed, core: shared.core }
 }
 
 module.exports = { world, grant, packages, checklist, json, tempDir, ids }
