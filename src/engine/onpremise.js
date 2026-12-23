@@ -21,16 +21,17 @@ const portInUse = (port, host) => new Promise(resolve => {
 function dialFromDocker(host, port) {
   const child = spawn('docker', ['run', '--rm', '-i', '--init', '--add-host', dockerHost + ':host-gateway', 'caddy:2',
     'nc', '-w', '15', host, String(port)], { stdio: ['pipe', 'pipe', 'ignore'], env: toolEnv(), windowsHide: true })
+  const ended = new Promise(resolve => child.on('close', resolve).on('error', resolve))
   const stream = new Duplex({
     read() { child.stdout.resume() },
     write(chunk, encoding, done) { child.stdin.write(chunk, () => done()) },
     final(done) { child.stdin.end(); done() },
-    destroy(error, done) { child.kill(); done() },
+    // Closing at once would hide why TLS gave up, because the driver would first notice the lost connection.
+    destroy(error, done) { child.kill(); ended.then(() => done()) },
   })
   child.stdout.on('data', chunk => { if (!stream.push(chunk)) child.stdout.pause() })
   child.stdin.on('error', () => {})
-  child.on('error', () => stream.destroy())
-  child.on('close', () => stream.destroy())
+  ended.then(() => stream.destroy())
   return stream
 }
 
