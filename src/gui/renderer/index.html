@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="system">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Blasto Stack</title>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="styles.css">
 <script defer src="app.js"></script>
 </head>
@@ -13,7 +14,11 @@
   <img class="logo light" src="../../../assets/blasto-lockup-light.svg" alt="Blasto">
   <img class="logo dark" src="../../../assets/blasto-lockup-dark.svg" alt="Blasto">
   <span class="grow"></span>
-  <button id="theme" class="quiet" type="button">◐</button>
+  <div id="theme" class="theme-segmented" role="group">
+    <button type="button" data-theme-value="system" aria-pressed="true"></button>
+    <button type="button" data-theme-value="light" aria-pressed="false"></button>
+    <button type="button" data-theme-value="dark" aria-pressed="false"></button>
+  </div>
   <select id="language"><option value="en">English</option><option value="es">Español</option></select>
 </header>
 <p id="demo" hidden></p>

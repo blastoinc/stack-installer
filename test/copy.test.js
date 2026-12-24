@@ -26,6 +26,8 @@ test('every error and text used in the code is translated', () => {
   const surfaces = read(path.join(root, 'cli')) + read(path.join(root, 'gui'))
   for (const [, key] of surfaces.matchAll(/(?:\bt|text|heading|button)\('([\w.-]+\.[\w-]+)'/g))
     assert.ok(catalogs.en[key], key)
+  for (const key of ['theme.system', 'theme.light', 'theme.dark', 'status.queued', 'status.active', 'status.done'])
+    assert.ok(catalogs.en[key], key)
 })
 
 test('every answer from a customer\'s MySQL server is translated', () => {

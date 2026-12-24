@@ -79,7 +79,7 @@ async function ownMysql() {
 async function onPremise() {
   const { app, page, title, press, save } = await open()
   await page.locator('#language').selectOption('es')
-  await page.locator('#theme').click()
+  await page.locator('[data-theme-value="dark"]').click()
   await press('Iniciar sesión y empezar')
   await title('¿Dónde debe funcionar Blasto?')
   await page.getByText('Esta computadora o servidor').click()

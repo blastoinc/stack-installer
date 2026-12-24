@@ -1,0 +1,17 @@
+{
+  "schema": "blasto.theme.v1",
+  "version": 1,
+  "service": "stack-installer",
+  "setting": "theme_preference",
+  "values": ["system", "light", "dark"],
+  "default": "system",
+  "light": { "id": "06-iridescent-horizon", "name": "Iridescent Horizon", "canvas": "#F8F7FC", "accent": "#7C3AED" },
+  "dark": { "id": "03-dusk-atelier", "name": "Dusk Atelier", "canvas": "#141318", "accent": "#FF785A" },
+  "resolution": "Installer choice, then operating system preference, then light",
+  "dom": "data-theme on html; system follows prefers-color-scheme",
+  "storage": { "localStorage": "blasto.theme_preference", "electron": "theme_preference.json in the app user data folder" },
+  "flash": "A blocking theme.js script sets data-theme before first paint",
+  "control": "Segmented System, Light and Dark buttons in the installer header",
+  "surfaces": ["gui"],
+  "tokens": "blastoinc/branding tokens 2.0.0"
+}
