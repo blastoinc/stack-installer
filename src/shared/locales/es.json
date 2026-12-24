@@ -192,6 +192,7 @@
   "error.noLicense": "Su cuenta de Blasto aún no tiene un plan activo. Elija uno en blasto.dev e intente de nuevo.",
   "error.planIncomplete": "Su plan de Blasto no incluye todas las aplicaciones que instala este programa. No se cambió nada. Escriba a support@blasto.dev para cambiar su plan.",
   "error.releaseUnavailable": "Esta versión de Blasto aún no está lista para la opción que eligió. No se cambió nada. Intente de nuevo más tarde o escriba a support@blasto.dev.",
+  "error.serviceUnavailable": "Un servicio de Blasto no está disponible por el momento, así que inténtelo de nuevo más tarde.",
   "error.licenseRefused": "Blasto no aceptó la licencia de esta cuenta. Escriba a support@blasto.dev.",
   "error.packageMissing": "{app} falta en esta versión. Escriba a support@blasto.dev.",
   "error.downloadFailed": "La descarga no terminó. Revise su conexión a internet e intente de nuevo.",

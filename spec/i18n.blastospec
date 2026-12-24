@@ -7,6 +7,7 @@
   "locales": { "en": "en-US", "es": "es-ES" },
   "negotiation": ["--language", "system language", "en"],
   "surfaces": ["gui", "cli", "errors"],
+  "serviceErrors": ["error.licenseRefused", "error.serviceUnavailable"],
   "themeLabels": ["app.theme", "theme.system", "theme.light", "theme.dark", "status.working", "status.queued", "status.active", "status.done", "status.error", "status.success"],
   "catalog": "src/shared/locales/{language}.json",
   "placeholder": "{name}",

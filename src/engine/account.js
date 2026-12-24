@@ -10,13 +10,15 @@ const https = value => { try { return new URL(value).protocol === 'https:' } cat
 /** Checks everything the install depends on before anything is created. */
 function validateGrant(grant, { local = false } = {}) {
   const { account, license, release } = grant ?? {}
-  if (!ask('judge.grant', {
+  const { tenant_id, ...fields } = license ?? {}
+  const tenant = ask('judge.grant', {
+    tenant: text(tenant_id),
     texts: [account?.email, license?.key, license?.public_key, release?.version].map(text), https: https(license?.server), local,
     packages: Object.values(release?.packages ?? {}).map(item =>
       ({ https: https(item?.url), file: text(item?.file).trim() !== '', sha256: text(item?.sha256) })),
     images: Object.values(release?.images ?? {}).map(String),
-  })) throw new Stop('accountResponse')
-  return grant
+  })
+  return { ...grant, license: { ...fields, ...tenant } }
 }
 
 // Browser sign-in with the OAuth device flow. The contract is in docs/ACCOUNT_API.md.
