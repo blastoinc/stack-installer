@@ -31,7 +31,7 @@ function show(draw, step) {
     theme.setAttribute('aria-label', t('app.theme'))
     theme.title = t('app.theme')
     stepper.hidden = step === undefined
-    stepper.replaceChildren(...['account', 'place', 'database', 'install'].map((name, index) => {
+    stepper.replaceChildren(...['account', 'place', 'database', 'email', 'install'].map((name, index) => {
       const item = el('li', { className: index < step ? 'past' : '' }, t('step.' + name))
       if (index === step) item.setAttribute('aria-current', 'step')
       return item
@@ -175,10 +175,76 @@ function database() {
     ], state.choice.database),
     actions(button('action.continue', () => {
       state.choice.database = picked('database')
-      return state.choice.database === 'own-mysql' ? mysqlForm() : review()
+      return state.choice.database === 'own-mysql' ? mysqlForm() : email()
     }, 'primary'), button('action.back', () => cloud ? domains(state.choice.accountId) : audience())),
   ], 2)
 }
+
+function emailChoices() {
+  const cloud = state.choice.target === 'cloudflare'
+  return [
+    { value: 'later', label: t('email.later'), hint: t('email.laterHint') },
+    { value: 'cloudflare', label: t('email.cloudflare'), hint: t('email.cloudflareHint'), tag: cloud ? t('place.recommended') : undefined },
+    { value: 'gmail', label: t('email.gmail'), hint: t('email.gmailHint') },
+    { value: 'microsoft', label: t('email.microsoft'), hint: t('email.microsoftHint') },
+    { value: 'icloud', label: t('email.icloud'), hint: t('email.icloudHint') },
+    { value: 'smtp', label: t('email.smtp'), hint: t('email.smtpHint') },
+  ]
+}
+
+function email() {
+  show(() => [
+    heading('email.title'), text('email.body'),
+    options('email', emailChoices(), state.choice.email?.provider),
+    actions(button('action.continue', () => {
+      const provider = picked('email')
+      state.choice.email = { provider }
+      return provider === 'later' ? saveEmail({ provider: 'later' }) : emailForm()
+    }, 'primary'), button('action.back', () => state.choice.database === 'own-mysql' ? mysqlForm() : database())),
+  ], 3)
+}
+
+function emailForm() {
+  const provider = state.choice.email.provider
+  state.emailDetails ??= { from: state.choice.domain ? 'noreply@' + state.choice.domain : state.user.email, port: '587', secure: 'false' }
+  const names = provider === 'cloudflare' ? ['from']
+    : provider === 'gmail' || provider === 'icloud' ? ['user', 'password', 'from']
+    : provider === 'smtp' ? ['host', 'port', 'secure', 'user', 'password', 'from']
+    : state.emailDetails.microsoft === 'graph' ? ['tenant', 'clientId', 'clientSecret', 'from']
+    : ['user', 'password', 'from']
+  const field = (name, props) => el('label', { className: 'field' }, t('email.' + name), el('input', {
+    name, value: name === 'password' || name === 'clientSecret' || name === 'emailSecret' ? '' : (state.emailDetails[name] ?? ''),
+    autocomplete: 'off', spellcheck: false, type: name === 'password' || name === 'clientSecret' || name === 'emailSecret' ? 'password' : 'text',
+    oninput: event => { if (!['password', 'clientSecret', 'emailSecret'].includes(name)) state.emailDetails[name] = event.target.value },
+    ...props,
+  }))
+  show(() => {
+    const microsoft = provider === 'microsoft' && options('microsoft', [
+      { value: 'smtp', label: t('email.microsoftSmtp'), hint: t('email.microsoftSmtpHint') },
+      { value: 'graph', label: t('email.microsoftGraph'), hint: t('email.microsoftGraphHint') },
+    ], state.emailDetails.microsoft)
+    if (microsoft) microsoft.onchange = () => { state.emailDetails.microsoft = picked('microsoft'); emailForm() }
+    const form = el('form', { noValidate: true },
+      ...names.map(name => field(name, name === 'from' ? { placeholder: 'noreply@example.com' } : {})),
+      provider === 'cloudflare' && state.choice.target === 'on-premise' && field('emailSecret'),
+      actions(el('button', { type: 'submit', className: 'primary' }, t('action.continue')), button('action.back', email)))
+    form.onsubmit = event => {
+      event.preventDefault()
+      const inputs = [...form.querySelectorAll('input')]
+      const empty = inputs.find(({ value }) => !value)
+      if (empty) return empty.focus()
+      saveEmail({ provider, microsoft: provider === 'microsoft' ? (state.emailDetails.microsoft ?? 'smtp') : undefined,
+        ...Object.fromEntries(inputs.map(({ name, value }) => [name, value])) })
+    }
+    return [heading('email.details'), text('email.' + provider + 'Hint'), microsoft, form]
+  }, 3)
+}
+
+const saveEmail = details => attempt(async () => {
+  if (details.provider === 'cloudflare' && state.choice.target === 'on-premise') await call('connectCloudflare')
+  state.choice.email = await call('connectEmail', { ...details, target: state.choice.target, domain: state.choice.domain })
+  await review()
+}, { step: 3, back: details.provider === 'later' ? email : emailForm, waiting: 'email.saving' })
 
 /** The customer's own MySQL server. After an install has started only its sign-in can change, because the data is there. */
 function mysqlForm() {
@@ -205,7 +271,7 @@ function mysqlForm() {
 
 const testMysql = details => attempt(async () => {
   state.mysql = await call('connectMysql', { ...details, target: state.choice.target })
-  await review()
+  await (info.saved ? review() : email())
 }, { step: 2, back: mysqlForm, waiting: 'mysql.testing' })
 
 const review = () => attempt(async () => {
@@ -216,21 +282,22 @@ const review = () => attempt(async () => {
     el('div', { className: 'card' }, el('dl', {},
       el('dt', {}, t('review.place')), el('dd', {}, t('place.' + state.choice.target)),
       el('dt', {}, t('review.database')), el('dd', {}, own ? t('review.mysql', own) : t(state.plan.database),
-        own && el('small', {}, t('mysql.' + own.encryption))))),
+        own && el('small', {}, t('mysql.' + own.encryption))),
+      el('dt', {}, t('review.email')), el('dd', {}, t('email.' + (state.choice.email?.provider ?? 'later'))))),
     state.plan.safetyMode && el('p', {}, t('review.safety', { mode: state.plan.safetyMode })),
     el('h2', {}, t('review.addresses')),
     el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
       el('li', {}, el('span', { className: 'grow' }, name), el('span', { className: 'url' }, url))))),
-    actions(button('action.install', install, 'primary'), !info.saved && button('action.back', database)),
-  ], 3)
-}, { step: 3, back: info.saved ? welcome : state.choice.target === 'cloudflare' ? () => domains(state.choice.accountId) : audience })
+    actions(button('action.install', install, 'primary'), !info.saved && button('action.back', email)),
+  ], 4)
+}, { step: 4, back: info.saved ? welcome : email })
 
 function progress() {
   show(() => [
     heading('progress.title'), text('progress.body'),
     el('div', { className: 'card' }, el('ul', { className: 'list', ariaLive: 'polite' }, state.plan.steps.map(({ id }) =>
       el('li', { className: state.tasks[id] ?? '' }, el('span', { className: 'mark', ariaHidden: 'true' }), taskName(id))))),
-  ], 3)
+  ], 4)
 }
 function taskName(id) {
   const app = state.plan.apps.find(item => item.id === id)
@@ -244,7 +311,7 @@ async function install() {
   try { finish(await call('install', state.choice)) } catch (error) {
     // Something may have been created, which fixes the choices for the next try.
     info = { ...await call('info'), language: info.language }
-    failure(error, { step: 3, retry: install, back: info.saved ? undefined : database })
+    failure(error, { step: 4, retry: install, back: info.saved ? undefined : email })
   } finally { state.installing = false }
 }
 
@@ -283,7 +350,7 @@ function ask({ id, name, kind, options: list, price }) {
     actions(button('action.agree', () => reply(true), 'primary'), button('action.decline', () => reply(false))),
   ] : [
     heading('choose.' + kind), options('answer', list), actions(button('action.continue', () => reply(picked('answer')), 'primary')),
-  ], 3)
+  ], 4)
 }
 
 blasto.onEvent((name, value) => {

@@ -95,7 +95,7 @@ Problems with the shared sign-in stop with `ssoFailed`, everything else with `ve
 | Command Center | Signed-in `GET /api/home` |
 | Command Center on one computer | Health only |
 
-Email, compute workers, AI providers and phones are not checked. The customer adds them later.
+The final check does not send a test message. Compute workers, AI providers and phones are not checked. The customer adds those later. Email can be set during install or left for later.
 
 ## What happens on-premise
 
@@ -118,6 +118,24 @@ The proxy must strip client `X-Core-Safety-*` headers and sign every upstream re
 **Upgrades and retries.** Back up state and secrets. Rerun the installer during a maintenance window. It upgrades older settings to enforce, reuses the signing key if present and deploys Core before the proxy. Cloudflare transfers the saved hostname only after verifying the previous Worker, hostname and zone. Docker moves Core to loopback and gives the proxy the original port. Check that the public `/api/capabilities` works and an unsigned internal request returns 403.
 
 **Rollback.** Pause ingress, restore a compatible proxy and Core release with matching keys and bindings, then repeat both probes before reopening. Keep all direct routes closed.
+
+## Email delivery
+
+`src/engine/email.js` owns the providers, presets, templates and secret handling. The app and the command line only ask and show. `--yes` without `--email` stores `later`, so an unattended install still finishes. `--email` accepts `later`, `cloudflare`, `gmail`, `microsoft`, `icloud` or `smtp`.
+
+Public settings live in `state.json` as `emailDelivery`. Passwords and secrets go to `secrets.json` as `emailPassword`, `emailGraph` or `emailCloudflare`. They are hidden from `install.log` and never written to `email.env.example`.
+
+| Provider | Self-hosted | Cloudflare Workers |
+| --- | --- | --- |
+| `later` | No mail settings | No mail settings |
+| `cloudflare` | `EMAIL_PROVIDER=cloudflare`, account ID and `CLOUDFLARE_EMAIL_API_TOKEN` | `EMAIL_PROVIDER=cloudflare` and the `EMAIL` `send_email` binding |
+| `gmail` | `smtp.gmail.com:587` | The same SMTP settings |
+| `microsoft` SMTP | `smtp.office365.com:587` | The same SMTP settings |
+| `microsoft` Graph | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET` | The same Graph settings |
+| `icloud` | `smtp.mail.me.com:587` | The same SMTP settings |
+| `smtp` | The host, port and TLS choice the customer entered | The same SMTP settings |
+
+Mail settings go to Admin, Core, Bots, Pulse and Command Center. Vibe does not send this system mail. On-premise, Compose receives the secret values. The example file beside it does not.
 
 ## The customer's own MySQL server
 
@@ -157,6 +175,7 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 - The published Vibe image runs `ai/vibe-server.mjs`, which has no `/api/setup/heartbeat` and no setup checklist. On-premise heartbeats get the answer 404 until the image includes them.
 - The final check signs in with the generated password. A repair stops with `verifyFailed` for Core if the customer changed it or turned on a second sign-in step.
 - Vibe on Cloudflare writes its fixed public address in emails, not the address of the customer.
+- Some app versions still send only through SMTP or only through Cloudflare Email Sending. The installer writes the settings for the chosen provider. Graph settings are stored even when an app cannot use Graph yet.
 - On-premise D1 covers Core only. If Cloudflare does not let the installer create the D1 key, it asks the customer to choose MySQL.
 - Hyperdrive to a MySQL server on a private network would need a Cloudflare Tunnel, which the installer does not set up.
 - Own MySQL servers were tested with MySQL 8.4 in Docker, not with live Amazon Aurora, Google Cloud SQL or Hyperdrive.

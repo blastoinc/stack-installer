@@ -10,6 +10,7 @@ const { grant, packages, tempDir } = require('../helpers')
 const { composeFile, caddyfile, initSql } = require('../../src/engine/compose')
 const { hostnames, publicUrls, workerSettings } = require('../../src/engine/services')
 const { workerConfig, companionConfig } = require('../../src/engine/cloudflare')
+const { normalize } = require('../../src/engine/email')
 const { createRunner } = require('../../src/engine/run')
 const { unpackPackage } = require('../../src/engine/packages')
 const { Store } = require('../../src/engine/store')
@@ -26,6 +27,14 @@ for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy ac
   docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
   docker(['run', '--rm', '-v', path.join(dir, 'Caddyfile') + ':/etc/caddy/Caddyfile:ro', 'caddy:2',
     'caddy', 'validate', '--config', '/etc/caddy/Caddyfile'])
+})
+
+test('Docker accepts Compose with Gmail delivery', dockerOptions, async () => {
+  const dir = tempDir()
+  const email = normalize({ provider: 'gmail', user: 'mail@example.com', password: 'gmail-app-password', from: 'noreply@example.com' })
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ safety: safetySettings(new Store(dir)), grant: await grant(dir),
+    hosts: null, urls: publicUrls(null), secret, email }))
+  docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
 })
 
 test('Docker accepts the files for the customer\'s own MySQL server', dockerOptions, async () => {
@@ -84,7 +93,7 @@ for (const [id, database] of [['core', 'hyperdrive'], ['core', 'd1'], ['command-
     const file = path.join(dir, id + '.json'), secrets = path.join(dir, id + '.secrets.json')
     fs.writeFileSync(file, JSON.stringify(workerConfig({ id, accountId: '0'.repeat(32), variant: pack.manifest.variants[database],
       dir: pack.dir, database, databaseId: '0'.repeat(32),
-      vars: { ...settings.vars, ...(id === 'core' && safetySettings(store).core) } })))
+      vars: { ...settings.vars, ...(id === 'core' && safetySettings(store).core) }, sendEmail: id !== 'core-safety' })))
     fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
     const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
     assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
