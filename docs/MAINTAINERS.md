@@ -4,14 +4,28 @@
 
 | Path | Purpose |
 | --- | --- |
-| `src/engine` | The install. No user interface and no wording. Problems are `Stop` errors with a code. |
+| `blasto` | The rules of the install, written in Blasto: apps, validation, settings, generated files and decisions. `main.blasto` lists every operation and holds the tests. |
+| `generated/blasto` | The compiled rules, `program.wasm`, and the checksums of sources and module. Both are committed. The installers contain only the module. |
+| `src/blasto-runtime.js` | Runs one operation of the module at a time. The module cannot reach files, the network, the clock or the environment. |
+| `src/engine` | Files, processes, network and database connections, and the order of the steps. No rules, no user interface and no wording. Problems are `Stop` errors with a code. |
 | `src/engine/workers` | Small Workers that the installer uploads itself. Each file is one module without imports. |
-| `src/engine/storage.js` | The file storage choice: local disk, `file_server` nodes, or cloud backends. |
+| `blasto/storage.blasto` | The file storage choice: local disk, `file_server` nodes, or cloud backends. |
 | `src/cli`, `src/gui` | Two front ends for the same engine. The window uses the locked 06 light and 03 dark themes. `theme_preference` is `system`, `light` or `dark`. |
 | `src/shared` | English and Spanish text. |
 | `release.json`, `scripts/build-release.js` | Builds the app packages that customers download. |
-| `scripts/bundle-app.js` | Bundles and minifies `src` into `dist-app`, the only Blasto code in the installers. |
-| `scripts/verify-compiled.js` | Fails CI when a customer package contains raw source, source maps, tests or specs, or a companion Worker that is not minified. |
+| `scripts/bundle-app.js` | Bundles and minifies `src` into `dist-app`. With `program.wasm` it is the only code of Blasto in the installers. |
+| `scripts/build-blasto.mjs` | Compiles the rules. `--check` compares the checksums without a compiler, `--test-only` runs their tests. |
+| `scripts/verify-compiled.js` | Fails CI when a customer package contains raw source, source maps, tests or specs, lacks the compiled rules, or has a companion Worker that is not minified. |
+
+## Change a rule
+
+1. Edit the `.blasto` file and add a `test(...)` in `blasto/main.blasto`.
+2. Run `npm run test:blasto`, then `npm run build:blasto`. They need the `blasto` compiler, or its path in `BLASTO_BIN`, and Rust with the `wasm32-wasip1` target.
+3. Run `npm run check` and `npm test`, and commit `generated/blasto` with the sources. CI has no compiler. It stops if the checksums do not match.
+
+Blasto takes only text, numbers and exact records, so the wrappers in `src/engine` fill missing values with empty texts. Vibe and the file servers run their own small programs in containers and Workers, which stay JavaScript.
+
+## State
 
 State lives in `~/.blasto/stack`. `state.json` records what was created, `secrets.json` holds generated values and the password of a customer's own MySQL server, and is readable only by the user, and `install.log` is redacted. Deleting this folder makes the installer forget an existing install, so move it rather than delete it. The window theme lives in the Electron user data folder as `theme_preference.json` and in `localStorage` as `blasto.theme_preference`. A blocking `theme.js` script applies it before first paint.
 
@@ -21,7 +35,7 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 2. Packages are downloaded and checked against their SHA-256.
 3. The database is created. For MySQL, `pscale` (a pinned download) signs in through the browser and creates a `PS_10` database billed to the Cloudflare account. Hyperdrive caching is off, because the apps must read their own writes. All apps share one database and one Hyperdrive configuration, since their table names differ. With **Use my own MySQL** there is no `pscale` step. Hyperdrive points at the customer's server, also without caching.
 4. Wrangler uploads each app and the installer connects its public address. Core goes first, with core-safety in front of it at the Core address, and receives the only owner account immediately. The installer registers the other apps there through core-safety, and opens each one as the owner once it runs. See [Shared sign-in](#shared-sign-in).
-5. With D1, the installer reads the table names of each database and stops with `databaseIncomplete` if an app has not created its tables. Command Center creates them on its first signed-in request, so the installer opens `GET /api/home` as the owner first. A new app or table belongs in `d1Tables` in `src/engine/services.js`.
+5. With D1, the installer reads the table names of each database and stops with `databaseIncomplete` if an app has not created its tables. Command Center creates them on its first signed-in request, so the installer opens `GET /api/home` as the owner first. A new app or table belongs in `d1Tables` in `blasto/catalog.blasto`.
 6. The final check runs. See below.
 
 `wrangler deploy --domain` replaces existing DNS records without asking when it runs unattended. The installer attaches addresses through the API instead, with DNS replacement disabled.
@@ -58,14 +72,14 @@ Each person has one account, in Core. Core is an OpenID Connect provider and dec
 
 Older phone and desktop apps still send the email and password to the app, which lets Core check them. The step that links Bots and Pulse signs in this way.
 
-`ssoApps` in `src/engine/services.js` lists the apps that take part. Two do not everywhere:
+`ssoApps` in `blasto/catalog.blasto` lists the apps that take part. Two do not everywhere:
 
 - **Vibe on-premise.** The current Docker entry point can start an account server, but its proxy writes the response headers before setting the cookies. Node rejects the sign-in cookies. Keep the gateway password until a release forwards them and passes the full sign-in check.
 - **Command Center on one computer.** It accepts only a Core with an HTTPS address. With a domain it takes part.
 
 ### Desktop and mobile apps
 
-`nativeClients` in `src/engine/services.js` lists eight more clients: `vibe`, `bots`, `pulse` and `command-center`, each with `-desktop` and `-mobile`. `Owners.register` sends them in every install and repair on both targets, also where the web app itself cannot use the shared sign-in.
+`nativeClients` in `blasto/owners.blasto` lists eight more clients: `vibe`, `bots`, `pulse` and `command-center`, each with `-desktop` and `-mobile`. `Owners.register` sends them in every install and repair on both targets, also where the web app itself cannot use the shared sign-in.
 
 They are public clients. An app on somebody's device cannot keep a secret, so the installer never creates or sends one, and Core refuses a public client that comes with one. PKCE protects the sign-in instead. Desktop apps return to `http://127.0.0.1:*/auth/callback`, where Core accepts any port, and all except Command Center also to their own link, such as `blasto-vibe://auth/callback`. Mobile apps use only that link.
 
@@ -134,7 +148,7 @@ The proxy must strip client `X-Core-Safety-*` headers and sign every upstream re
 
 ## Email delivery
 
-`src/engine/email.js` owns the providers, presets, templates and secret handling. The app and the command line only ask and show. `--yes` without `--email` stores `later`, so an unattended install still finishes. `--email` accepts `later`, `cloudflare`, `gmail`, `microsoft`, `icloud` or `smtp`.
+`blasto/email.blasto` owns the providers, presets, settings and templates. `src/engine/email.js` keeps the choice and its secret. The app and the command line only ask and show. `--yes` without `--email` stores `later`, so an unattended install still finishes. `--email` accepts `later`, `cloudflare`, `gmail`, `microsoft`, `icloud` or `smtp`.
 
 Public settings live in `state.json` as `emailDelivery`. Passwords and secrets go to `secrets.json` as `emailPassword`, `emailGraph` or `emailCloudflare`. They are hidden from `install.log` and never written to `email.env.example`.
 
@@ -154,7 +168,7 @@ Core expects `SMTP_USERNAME` and `APP_PASSWORD` for Gmail and Microsoft SMTP, an
 
 ## The customer's own MySQL server
 
-`src/engine/mysql.js` tests the server before the review step. It signs in, checks the version and creates, changes and drops one table. On-premise, that connection starts inside Docker, because the apps connect from there. On Cloudflare, Hyperdrive signs in once more before it accepts the configuration. Until then the customer can still choose another server.
+`src/engine/mysql.js` tests the server before the review step, with the rules in `blasto/mysql.blasto`. It signs in, checks the version and creates, changes and drops one table. On-premise, that connection starts inside Docker, because the apps connect from there. On Cloudflare, Hyperdrive signs in once more before it accepts the configuration. Until then the customer can still choose another server.
 
 | Encryption | Cloudflare | On-premise |
 | --- | --- | --- |

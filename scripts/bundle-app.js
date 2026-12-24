@@ -15,6 +15,7 @@ esbuild.buildSync({
   packages: 'external',
   entryPoints: { main: 'src/gui/main.js', preload: 'src/gui/preload.js', cli: 'bin/blasto-stack.js' },
 })
+// The compiled Blasto rules stay in generated/blasto, which is as far from dist-app as from src.
 // The engine reads these next to its own file.
 fs.cpSync(path.join(root, 'src/engine/sql'), path.join(out, 'sql'), { recursive: true })
 // Cloudflare runs these. They import nothing, so each one stays a single module.

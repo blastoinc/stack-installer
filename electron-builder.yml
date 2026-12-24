@@ -10,6 +10,7 @@ extraMetadata:
 # Customers receive compiled output only. scripts/verify-compiled.js checks the result.
 files:
   - dist-app/**/*
+  - generated/blasto/program.wasm
   - assets/**/*
   - build/icon.png
   - LICENSE

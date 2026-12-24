@@ -4,27 +4,21 @@ const net = require('node:net')
 const path = require('node:path')
 const tls = require('node:tls')
 const { ca: amazon } = require('aws-ssl-profiles')
+const { ask, strings, whole, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
-const { dockerHost } = require('./services')
 
 const billing = fs.readFileSync(path.join(__dirname, 'sql/billing.mysql.sql'), 'utf8')
 
+// The rules are in blasto/mysql.blasto. This file looks up addresses and speaks to the server.
+const { signInProblems, cloudflareProblems, privateNetworks, permissionChecks } = constants()
+const family = address => net.isIPv6(address) ? 'ipv6' : 'ipv4'
 const nearby = new net.BlockList()
-for (const [address, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
-  ['172.16.0.0', 12], ['192.168.0.0', 16]]) nearby.addSubnet(address, bits, 'ipv4')
-for (const [address, bits] of [['::1', 128], ['fc00::', 7], ['fe80::', 10]]) nearby.addSubnet(address, bits, 'ipv6')
-const isNearby = ({ address }) => nearby.check(address, net.isIPv6(address) ? 'ipv6' : 'ipv4')
-const isLoopback = host => host === 'localhost' || /^127\./.test(host)
+for (const network of privateNetworks) {
+  const [address, bits] = network.split('/')
+  nearby.addSubnet(address, Number(bits), family(address))
+}
+const isNearby = ({ address }) => nearby.check(address, family(address))
 
-const signInProblems = {
-  ER_ACCESS_DENIED_ERROR: 'mysqlLogin', ER_ACCESS_DENIED_NO_PASSWORD_ERROR: 'mysqlLogin', ER_HOST_NOT_PRIVILEGED: 'mysqlLogin',
-  ER_BAD_DB_ERROR: 'mysqlDatabase', ER_DBACCESS_DENIED_ERROR: 'mysqlDatabase', ER_SECURE_TRANSPORT_REQUIRED: 'mysqlCertificate',
-}
-// Cloudflare connects once before it accepts a Hyperdrive configuration and answers with these numbers.
-const cloudflareProblems = {
-  2008: 'mysqlBlocked', 2009: 'mysqlPrivate', 2010: 'mysqlBlocked', 2011: 'mysqlBlocked', 2012: 'mysqlNoEncryption',
-  2013: 'mysqlLogin', 2014: 'mysqlDatabase', 2016: 'mysqlPermission',
-}
 const cloudflareProblem = (error, host) => error.code === 'cloudflareRefused' && cloudflareProblems[error.vars.number]
   ? new Stop(cloudflareProblems[error.vars.number], { host }) : error
 
@@ -35,15 +29,12 @@ const connectMysql = options => new Promise((resolve, reject) => {
   connection.on('error', reject)
 })
 
-function normalizeServer({ host, port, database, user, password }) {
-  const clean = value => String(value ?? '').trim()
-  const server = { host: clean(host).toLowerCase(), port: Number(clean(port) || 3306), database: clean(database), user: clean(user) }
-  if (server.host.length > 253 || !/^[a-z0-9]([a-z0-9._-]*[a-z0-9])?$/.test(server.host) ||
-      !Number.isInteger(server.port) || server.port < 1 || server.port > 65535 ||
-      !/^[\w-]{1,64}$/.test(server.database) || !/^[\x21-\x7e]{1,32}$/.test(server.user)) throw new Stop('mysqlDetails')
-  // The drivers of the apps encode other characters differently, so some apps could not sign in.
-  if (!/^[\x20-\x7e]{1,1024}$/.test(password ?? '')) throw new Stop('mysqlPassword')
-  return { ...server, password }
+/** Checks what a person entered. Returns the server with its password. */
+function normalizeServer(details) {
+  const typed = strings(details, ['host', 'port', 'database', 'user', 'password'])
+  const port = typed.port.trim()
+  return ask('make.server', { host: typed.host.trim(), port: port && whole(port), database: typed.database.trim(), user: typed.user.trim(),
+    password: typed.password, encryption: '', address: '', ca: false })
 }
 
 /** A MySQL server that the customer already has. Nothing outside the given database is touched. */
@@ -63,30 +54,27 @@ class OwnMysql {
     const { mysqlServer: saved } = this.store.state
     const server = normalizeServer({ ...saved, password: this.store.secrets.mysqlServer, ...details })
     this.hide(server.password)
-    if (saved && ['host', 'port', 'database'].some(name => saved[name] !== server[name])) throw new Stop('installDifferent')
+    if (saved && !ask('judge.sameServer', { saved: strings(saved), chosen: strings(server) })) throw new Stop('installDifferent')
 
     const { host, port, database, user } = server
     const cloud = target === 'cloudflare'
-    const local = isLoopback(host)
-    let near = local
+    let near = ask('text.loopback', host)
     if (!near) try { near = (await this.lookup(host)).every(isNearby) } catch { throw new Stop('mysqlUnreachable', { host, port }) }
-    if (cloud && near) throw new Stop('mysqlPrivate')
+    const { address, attempts, amazon: signedByAmazon } = ask('ask.connection', strings({ target, host, near, numeric: net.isIP(host) > 0 }))
     if (!cloud) await this.onpremise.prepareDial()
 
-    // Amazon signs database certificates with its own authorities, which no computer trusts by default.
-    const ca = host.endsWith('.rds.amazonaws.com') ? [...tls.rootCertificates, ...amazon].join('\n') : undefined
-    const access = { ...server, target, ca, address: local ? dockerHost : host }
+    const ca = signedByAmazon ? [...tls.rootCertificates, ...amazon].join('\n') : undefined
+    const access = { ...server, target, ca, address }
     const ssl = { minVersion: 'TLSv1.2' }
-    const attempts = []
-    // A certificate is issued for a name, and the driver would skip that check for a numeric address.
-    if (!net.isIP(access.address)) attempts.push(['verified', { ssl: { ...ssl, verifyIdentity: true, ...(ca && { ca }) } }])
-    // Hyperdrive encrypts by default without asking for a certificate authority. Many servers sign their own certificate.
-    if (cloud) attempts.push(['encrypted', { ssl: { ...ssl, rejectUnauthorized: false } }])
-    // On-premise, some apps offer only a verified certificate or no encryption, so the latter stays on private networks.
-    else if (near) attempts.push(['plain', { allowPublicKeyRetrieval: true }])
+    const drivers = {
+      verified: { ssl: { ...ssl, verifyIdentity: true, ...(ca && { ca }) } },
+      encrypted: { ssl: { ...ssl, rejectUnauthorized: false } },
+      plain: { allowPublicKeyRetrieval: true },
+    }
 
     let reason = 'mysqlCertificate'
-    for (const [encryption, options] of attempts) {
+    for (const encryption of attempts) {
+      const options = drivers[encryption]
       try {
         const connection = await this.open(access, options)
         this.current = { ...access, encryption, options }
@@ -96,11 +84,8 @@ class OwnMysql {
         this.current = undefined
         if (error instanceof Stop) throw error
         this.log(`MySQL test: ${error.code ?? ''} ${error.message}`)
-        if (error.code === 'HANDSHAKE_NO_SSL_SUPPORT') reason = 'mysqlNoEncryption'
-        else if (error.code === 'HANDSHAKE_SSL_ERROR') reason = 'mysqlCertificate'
-        else if (signInProblems[error.code]) throw new Stop(signInProblems[error.code])
-        else if (error.errno > 0) throw new Stop('mysqlRefused')
-        else throw cloud ? new Stop('mysqlUnreachable', { host, port }) : new Stop('mysqlUnreachableDocker', { host, port })
+        // The next attempt uses weaker encryption. Every other problem ends the test here.
+        reason = ask('ask.failure', strings({ code: error.code, answered: error.errno > 0, target }), { host, port }).next
       }
     }
     throw new Stop(reason)
@@ -113,12 +98,10 @@ class OwnMysql {
   }
 
   async checkPermissions(connection) {
-    const table = 'blasto_installer_check'
     try {
       const [[{ version }]] = await connection.query('SELECT VERSION() AS version')
-      if (parseInt(version) < 8 || /mariadb/i.test(version)) throw new Stop('mysqlVersion')
-      for (const sql of [`CREATE TABLE IF NOT EXISTS ${table}(id INT NOT NULL PRIMARY KEY)`, `REPLACE INTO ${table}(id) VALUES(1)`,
-        `UPDATE ${table} SET id=2`, `SELECT id FROM ${table}`, `DELETE FROM ${table}`, `DROP TABLE ${table}`]) await connection.query(sql)
+      if (!ask('text.version', String(version))) throw new Stop('mysqlVersion')
+      for (const sql of permissionChecks) await connection.query(sql)
     } catch (error) { throw this.queryProblem(error) }
   }
 

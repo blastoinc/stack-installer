@@ -1,8 +1,11 @@
+const { ask, strings, constants } = require('../blasto-runtime')
 const { safetyMode } = require('./core-safety')
 const { Installer, Stop, normalizeDomain } = require('./index')
 const { hostnames, publicUrls } = require('./services')
 const { normalizeServer } = require('./mysql')
 const { normalize, publicEmail } = require('./email')
+
+const { demo } = constants()
 
 // Plays the whole journey without a network, an account or any change outside memory.
 class DemoInstaller {
@@ -14,19 +17,19 @@ class DemoInstaller {
   }
 
   async signIn() {
-    this.ui.browser({ service: 'blasto', url: 'https://admin.blasto.dev/', code: 'DEMO-1234', demo: true })
+    this.ui.browser({ service: 'blasto', url: demo.page, code: demo.code, demo: true })
     await this.wait(1500)
-    this.user = { email: 'you@example.com' }
+    this.user = { email: demo.email }
     return this.user
   }
 
   async connectCloudflare() {
     this.ui.browser({ service: 'cloudflare', demo: true })
     await this.wait(1500)
-    return { email: 'you@example.com', accounts: [{ id: 'demo', name: 'Example Company' }] }
+    return { email: demo.email, accounts: demo.accounts }
   }
 
-  async domains() { return [{ id: '1', name: 'example.com' }, { id: '2', name: 'example.org' }] }
+  async domains() { return demo.domains }
 
   connectEmail(details = {}) {
     return publicEmail(normalize(details, { target: details.target, domain: details.domain, ownerEmail: this.user?.email }))
@@ -48,14 +51,14 @@ class DemoInstaller {
 
   async install({ target, domain, database, storage = 'local' }) {
     const { urls } = await this.check({ domain })
-    if (target === 'cloudflare' && database === 'mysql' && !await this.ui.confirm('databaseCost', { price: null, demo: true }))
+    if (ask('ask.demoPrice', strings({ target, database })) && !await this.ui.confirm('databaseCost', { price: null, demo: true }))
       throw new Stop('databaseDeclined')
     for (const id of this.steps(target)) {
       this.ui.step(id, 'active')
       await this.wait(900)
       this.ui.step(id, 'done')
     }
-    this.result = { target, database, storage, email: this.user.email, password: 'demo-only-not-a-real-password', version: 'demo', urls }
+    this.result = { target, database, storage, email: this.user.email, password: demo.password, version: demo.version, urls }
     return this.result
   }
 

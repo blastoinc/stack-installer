@@ -4,6 +4,7 @@ const net = require('node:net')
 const path = require('node:path')
 const { spawn } = require('node:child_process')
 const { Duplex } = require('node:stream')
+const { ask, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
 const { toolEnv } = require('./run')
@@ -78,12 +79,11 @@ class OnPremise {
       if (!address) throw new Stop('serverOffline')
       const answers = await Promise.all(Object.values(hosts).map(host =>
         Promise.any([this.resolver.resolve4(host), this.resolver.resolve6(host)]).catch(() => [])))
-      if (!answers.every(list => list.includes(address)))
-        throw new Stop('domainNotPointed', { domain, address, type: address.includes(':') ? 'AAAA' : 'A' })
+      const { pointed, type } = ask('judge.pointed', { name: address, items: answers.map(list => list.join(' ')) })
+      if (!pointed) throw new Stop('domainNotPointed', { domain, address, type })
     }
     if (!this.store.state.started) {
-      const ports = hosts ? [80, 443] : services.map(service => service.port)
-      for (const port of ports)
+      for (const port of ask('text.ports', hosts ? 'hosted' : ''))
         if (await this.busy(port, hosts ? '0.0.0.0' : '127.0.0.1')) throw new Stop('portBusy', { port })
     }
     return hosts
@@ -158,9 +158,8 @@ class OnPremise {
       const id = state.coreD1?.id ?? (await cf(['d1', 'create', '--name', 'blasto-core'], { env })).uuid
       this.store.update({ coreD1: { accountId, id } })
       const groups = await cf(['user', 'tokens', 'permission-groups', 'list'])
-      const group = groups.find(({ name }) => name === 'D1 Write')
-      const policy = [{ effect: 'allow', permission_groups: [{ id: group.id }],
-        resources: { ['com.cloudflare.api.account.' + accountId]: '*' } }]
+      const group = groups.find(({ name }) => name === constants().d1Permission)
+      const policy = ask('ask.d1Policy', { account: accountId, group: group.id })
       const { value } = await cf(['user', 'tokens', 'create', '--name', 'Blasto Core D1', '--policies', JSON.stringify(policy)])
       if (!value) throw new Stop('d1Refused')
       return { accountId, id, token: this.store.secret('d1Token', () => value) }

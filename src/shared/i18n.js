@@ -1,36 +1,33 @@
+const { ask, write, strings } = require('../blasto-runtime')
 const catalogs = { en: require('./locales/en.json'), es: require('./locales/es.json') }
-const { services } = require('../engine/services')
 
-const language = value => /^es\b/i.test(value ?? '') ? 'es' : 'en'
+// blasto/i18n.blasto picks the texts. The sentences themselves are in the locale catalogs.
+const language = value => write('text.language', value ?? '')
 
 function translator(code) {
   const catalog = catalogs[code]
-  return (key, vars = {}) => (catalog[key] ?? key).replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? '')
+  return (key, vars) => {
+    const text = catalog[key] ?? key
+    return text.includes('{') ? write('make.text', { name: text, values: strings(vars) }) : text
+  }
 }
 
 /** Turns any error into one plain sentence. */
 function explain(t, error) {
   if (error?.name !== 'Stop') return t('error.unexpected')
-  // The billing database belongs to the website, which is not one of the apps.
-  const app = error.vars.app === 'core-safety' ? 'core-safety' : services.find(({ id }) => id === error.vars.app)?.name ?? 'Blasto'
-  return t('error.' + error.code, { ...error.vars, app })
+  return t('error.' + error.code, { ...error.vars, app: write('text.problemApp', error.vars.app ?? '') })
 }
 
-const taskName = (t, id) => {
-  const app = services.find(service => service.id === id)
-  return app ? t('task.app', { app: app.name }) : t('task.' + id)
+function taskName(t, id) {
+  const { key, app } = ask('text.task', id)
+  return t(key, { app })
 }
 
-const databaseKeys = {
-  cloudflare: { mysql: 'database.mysql', d1: 'database.d1', 'own-mysql': 'database.own' },
-  'on-premise': { mysql: 'database.localMysql', d1: 'database.localD1', 'own-mysql': 'database.localOwn' },
-}
-const databaseKey = (target, database) => databaseKeys[target][database]
-const storageKey = storage => 'storage.' + storage
-
-const nodeCommand = urls => `blasto-node worker --control-plane ${urls.core} --execute`
+const databaseKey = (target, database) => write('ask.databaseKey', strings({ target, database })) || undefined
+const storageKey = storage => write('text.storageKey', storage)
+const nodeCommand = urls => write('text.nodeCommand', urls.core)
 
 /** Command Center needs a Core with an HTTPS address, so nobody can sign in to it on a single computer. */
-const commandCenterClosed = ({ urls }) => !urls.core.startsWith('https:')
+const commandCenterClosed = ({ urls }) => ask('text.commandCenterClosed', urls.core)
 
 module.exports = { catalogs, language, translator, explain, taskName, databaseKey, storageKey, nodeCommand, commandCenterClosed }

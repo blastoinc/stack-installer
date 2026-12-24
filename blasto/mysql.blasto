@@ -1,0 +1,100 @@
+import { field, textField, record, stop } from "./json.blasto";
+import { Names, word, only, sized, printable, visible, hostLike } from "./text.blasto";
+import { dockerHost } from "./catalog.blasto";
+import { Server } from "./settings.blasto";
+
+/// Checks what a person entered about their own server.
+export function serverChoice(input: Server): string {
+    const host = input.host.trim().toLowerCase();
+    const user = input.user.trim();
+    const database = input.database.trim();
+    const names = host.length <= 253 && hostLike(host, "._-") && sized(database, 1, 64) && only(database, word() + "-") && visible(user, 32);
+    if (!names) { return stop("mysqlDetails"); }
+    if (const port = u16(input.port === "" ? "3306" : input.port)) {
+        if (port === 0) { return stop("mysqlDetails"); }
+        // The drivers of the apps encode other characters differently, so some apps could not sign in.
+        if (!printable(input.password, 1024)) { return stop("mysqlPassword"); }
+        return record([textField("host", host), field("port", port.toString()), textField("database", database),
+            textField("user", user), textField("password", input.password)]);
+    } else { return stop("mysqlDetails"); }
+}
+
+/// The data is on this server, so only the sign-in may change later.
+export function sameServer(saved: Map<string, string>, server: Map<string, string>): boolean {
+    return ["host", "port", "database"].every(name => (saved.get(name) ?? "") === (server.get(name) ?? ""));
+}
+
+export function loopback(host: string): boolean { return host === "localhost" || host.startsWith("127."); }
+
+/// Networks that Cloudflare cannot reach, as address/bits. Encryption may only be given up inside them.
+export function privateNetworks(): Names {
+    return { items: ["0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16",
+        "::1/128", "fc00::/7", "fe80::/10"] };
+}
+
+/// How to try the server, best encryption first.
+/// `near` is a private address, and `numeric` one without a name that a certificate could be issued for.
+/// This computer has a name inside of Docker.
+export function connectionPlan(target: string, host: string, near: boolean, numeric: boolean): string {
+    const cloud = target === "cloudflare";
+    if (cloud && near) { return stop("mysqlPrivate"); }
+    let attempts: string[] = [];
+    // The driver would skip the check of the name for a numeric address.
+    if (!numeric || loopback(host)) { attempts.push("verified"); }
+    // Hyperdrive encrypts by default without asking for a certificate authority. Many servers sign their own certificate.
+    if (cloud) { attempts.push("encrypted"); }
+    // On-premise, some apps offer only a verified certificate or no encryption, so the latter stays on private networks.
+    if (!cloud && near) { attempts.push("plain"); }
+    // Amazon signs database certificates with its own authorities, which no computer trusts by default.
+    return record([textField("address", loopback(host) ? dockerHost() : host), field("attempts", JSON.stringify(attempts)),
+        field("amazon", host.endsWith(".rds.amazonaws.com").toString())]);
+}
+
+export function signInProblems(): Map<string, string> {
+    const problems = new Map<string, string>();
+    problems.set("ER_ACCESS_DENIED_ERROR", "mysqlLogin");
+    problems.set("ER_ACCESS_DENIED_NO_PASSWORD_ERROR", "mysqlLogin");
+    problems.set("ER_HOST_NOT_PRIVILEGED", "mysqlLogin");
+    problems.set("ER_BAD_DB_ERROR", "mysqlDatabase");
+    problems.set("ER_DBACCESS_DENIED_ERROR", "mysqlDatabase");
+    problems.set("ER_SECURE_TRANSPORT_REQUIRED", "mysqlCertificate");
+    return problems;
+}
+
+/// Cloudflare connects once before it accepts a Hyperdrive configuration and answers with these numbers.
+export function cloudflareProblems(): Map<string, string> {
+    const problems = new Map<string, string>();
+    problems.set("2008", "mysqlBlocked");
+    problems.set("2009", "mysqlPrivate");
+    problems.set("2010", "mysqlBlocked");
+    problems.set("2011", "mysqlBlocked");
+    problems.set("2012", "mysqlNoEncryption");
+    problems.set("2013", "mysqlLogin");
+    problems.set("2014", "mysqlDatabase");
+    problems.set("2016", "mysqlPermission");
+    return problems;
+}
+
+/// Why a connection failed. `next` keeps the reason and tries weaker encryption, everything else ends the test.
+export function connectionFailure(code: string, answered: boolean, target: string): string {
+    if (code === "HANDSHAKE_NO_SSL_SUPPORT") { return record([textField("next", "mysqlNoEncryption")]); }
+    if (code === "HANDSHAKE_SSL_ERROR") { return record([textField("next", "mysqlCertificate")]); }
+    if (const problem = signInProblems().get(code)) { return stop(problem); } else {
+        if (answered) { return stop("mysqlRefused"); }
+        return target === "cloudflare" ? stop("mysqlUnreachable") : stop("mysqlUnreachableDocker");
+    }
+}
+
+/// The apps need MySQL 8. MariaDB calls itself MySQL but lacks some of its features.
+export function versionSupported(version: string): boolean {
+    if (version.toLowerCase().includes("mariadb")) { return false; }
+    const parts: string[] = version.trim().split(".");
+    if (const major = u32(parts[0])) { return major >= 8; } else { return false; }
+}
+
+/// Uses every permission the apps need on a table of its own, then removes it.
+export function permissionChecks(): Names {
+    const table = "blasto_installer_check";
+    return { items: [`CREATE TABLE IF NOT EXISTS ${table}(id INT NOT NULL PRIMARY KEY)`, `REPLACE INTO ${table}(id) VALUES(1)`,
+        `UPDATE ${table} SET id=2`, `SELECT id FROM ${table}`, `DELETE FROM ${table}`, `DROP TABLE ${table}`] };
+}

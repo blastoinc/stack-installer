@@ -1,0 +1,188 @@
+import { field, textField, optionalText, record } from "./json.blasto";
+import { over } from "./text.blasto";
+import { apps, appIds, appPort, databaseNames, dockerHost, mysqlCa } from "./catalog.blasto";
+import { StorageIn, fileServerIds, fileServerPort, objectPath, serverCount } from "./storage.blasto";
+import { SettingsIn, heartbeatTokens, nodeEnvironment } from "./settings.blasto";
+
+/// `safetyCore` goes to Core and `safety` to core-safety. `scripts` are the Node programs of the small containers.
+/// Without `hosts` the install stays on this computer.
+export interface ComposeIn {
+    settings: SettingsIn; images: Map<string, string>; hosts: Map<string, string>;
+    safetyCore: Map<string, string>; safety: Map<string, string>; scripts: Map<string, string>;
+}
+export interface GatewayIn { hosts: Map<string, string>; email: string; passwordHash: string; storage: StorageIn; }
+
+/// Core listens here. Only core-safety may reach it.
+export function corePort(): string { return "8766"; }
+
+export function restart(): string { return textField("restart", "unless-stopped"); }
+export function shared(): string { return textField("network_mode", "service:gateway"); }
+export function after(service: string, condition: string): string { return field(service, record([textField("condition", condition)])); }
+export function image(input: ComposeIn, id: string): string { return optionalText("image", input.images.get(id) ?? ""); }
+
+/// The folder the customer picked, or a volume that Docker manages.
+export function objectMount(storage: StorageIn, volume: string): string {
+    return (storage.dir === "" ? volume : storage.dir) + ":" + objectPath();
+}
+
+export function localDisk(storage: StorageIn): boolean { return storage.storage === "" || storage.storage === "local"; }
+export function ownServer(input: ComposeIn): boolean { return input.settings.mysql.address !== ""; }
+
+export function gateway(input: ComposeIn): string {
+    let ports: string[] = [];
+    let aliases: string[] = [];
+    for (const app of apps().items) {
+        if (input.hosts.size === 0) { ports.push(`127.0.0.1:${app.port}:${app.port}`); }
+        else { aliases.push(input.hosts.get(app.id) ?? ""); }
+    }
+    if (input.hosts.size > 0) {
+        ports.push("80:80");
+        ports.push("443:443");
+    }
+    if (serverCount(input.settings.storage) > 0) { ports.push(`127.0.0.1:${fileServerPort()}:${fileServerPort()}`); }
+    // Apps reach each other on their public addresses without leaving this server.
+    const network = record([field("default", record([field("aliases", JSON.stringify(aliases))]))]);
+    const host = input.settings.mysql.address === dockerHost();
+    return record([
+        textField("image", "caddy:2"), restart(), field("ports", JSON.stringify(ports)),
+        input.hosts.size === 0 ? "" : field("networks", network),
+        host ? field("extra_hosts", JSON.stringify([dockerHost() + ":host-gateway"])) : "",
+        field("volumes", JSON.stringify(["./Caddyfile:/etc/caddy/Caddyfile:ro", "gateway-data:/data"]))
+    ]);
+}
+
+export function database(input: ComposeIn): string {
+    const env = new Map<string, string>();
+    env.set("MYSQL_RANDOM_ROOT_PASSWORD", "yes");
+    env.set("MYSQL_USER", "blasto");
+    env.set("MYSQL_PASSWORD", input.settings.secrets.get("mysql") ?? "");
+    // The temporary server used during the first start does not listen on TCP.
+    const ping = "mysqladmin ping -h 127.0.0.1 -ublasto -p\"$MYSQL_PASSWORD\" --silent";
+    const check = record([field("test", JSON.stringify(["CMD-SHELL", ping])), textField("interval", "5s"),
+        textField("timeout", "5s"), field("retries", "60")]);
+    return record([textField("image", "mysql:8.4"), restart(), field("environment", JSON.stringify(env)),
+        field("volumes", JSON.stringify(["mysql-data:/var/lib/mysql", "./init.sql:/docker-entrypoint-initdb.d/blasto.sql:ro"])),
+        field("healthcheck", check)]);
+}
+
+/// Caddy and localhost clients still reach the port of Core in the shared network.
+export function coreSafety(input: ComposeIn): string {
+    const env = over(input.safety, new Map<string, string>());
+    env.set("HOST", "0.0.0.0");
+    env.set("PORT", appPort("core"));
+    env.set("UPSTREAM_CORE_URL", "http://127.0.0.1:" + corePort());
+    return record([image(input, "core-safety"), restart(), shared(), field("depends_on", JSON.stringify(["core"])),
+        field("environment", JSON.stringify(env))]);
+}
+
+/// Core also learns which signatures to trust.
+export function environment(id: string, input: ComposeIn): Map<string, string> {
+    const env = nodeEnvironment(id, input.settings);
+    if (id === "core") { return over(env, input.safetyCore); }
+    return env;
+}
+
+export function application(id: string, input: ComposeIn): string {
+    const command = ["ui", "--host", "127.0.0.1", "--port", corePort()];
+    let volumes: string[] = [];
+    volumes.push(id + "-data:/data");
+    if (localDisk(input.settings.storage)) { volumes.push(objectMount(input.settings.storage, "objects-data")); }
+    if (input.settings.mysql.ca) { volumes.push(`./mysql-ca.pem:${mysqlCa()}:ro`); }
+    const waits = record([after("gateway", "service_started"), ownServer(input) ? "" : after("mysql", "service_healthy")]);
+    return record([image(input, id), restart(), shared(), field("depends_on", waits),
+        field("environment", JSON.stringify(environment(id, input))),
+        id === "core" ? field("command", JSON.stringify(command)) : "", field("volumes", JSON.stringify(volumes))]);
+}
+
+/// A small Node program in the Vibe image, which has Node.
+export function helper(input: ComposeIn, script: string, start: string, env: Map<string, string>, volumes: string): string {
+    return record([image(input, "vibe"), restart(), field("init", "true"), shared(),
+        field("depends_on", record([after(start, "service_started")])),
+        field("entrypoint", JSON.stringify(["node", "-e", input.scripts.get(script) ?? ""])),
+        field("environment", JSON.stringify(env)), volumes]);
+}
+
+/// Speaks to Vibe behind the gateway's password.
+export function heartbeats(input: ComposeIn): string {
+    const env = heartbeatTokens(input.settings.secrets);
+    env.set("VIBE_URL", "http://127.0.0.1:3000");
+    return helper(input, "heartbeat", "vibe", env, "");
+}
+
+export function fileServer(input: ComposeIn, id: string, port: u32): string {
+    const env = new Map<string, string>();
+    env.set("PORT", port.toString());
+    env.set("OBJECT_STORAGE_PATH", objectPath());
+    env.set("FILE_SERVER_TOKEN", input.settings.secrets.get("fileServerToken") ?? "");
+    return helper(input, "fileServer", "gateway", env,
+        field("volumes", JSON.stringify([objectMount(input.settings.storage, id + "-data")])));
+}
+
+export function volumes(input: ComposeIn): string {
+    const storage = input.settings.storage;
+    let names: string[] = [];
+    names.push("gateway-data");
+    if (!ownServer(input)) { names.push("mysql-data"); }
+    for (const id of appIds().items) { names.push(id + "-data"); }
+    if (localDisk(storage) && storage.dir === "") { names.push("objects-data"); }
+    for (const id of fileServerIds(serverCount(storage)).items) { if (storage.dir === "") { names.push(id + "-data"); } }
+    return record(names.map(name => field(name, "{}")));
+}
+
+/// All apps share the gateway's network, so http://localhost:8081 means the same app to a browser on this computer and to
+/// the other apps. The database stays outside and is never published.
+export function composeFile(input: ComposeIn): string {
+    let services: string[] = [];
+    services.push(field("gateway", gateway(input)));
+    if (!ownServer(input)) { services.push(field("mysql", database(input))); }
+    services.push(field("core-safety", coreSafety(input)));
+    for (const id of appIds().items) { services.push(field(id, application(id, input))); }
+    services.push(field("vibe-heartbeat", heartbeats(input)));
+    let port = fileServerPort();
+    for (const id of fileServerIds(serverCount(input.settings.storage)).items) {
+        port += 1;
+        services.push(field(id, fileServer(input, id, port)));
+    }
+    const file = record([textField("name", "blasto-stack"), field("services", record(services)), field("volumes", volumes(input))]);
+    // Compose reads JSON. A single dollar sign would start a variable.
+    return file.replaceAll("$", "$$");
+}
+
+/// Asks for the owner's password and tells Vibe who signed in.
+export function vibeSite(email: string, hash: string): string {
+    return ["	basic_auth {", `		${email} ${hash}`, "	}", "	reverse_proxy 127.0.0.1:3000 {",
+        `		header_up X-Blasto-User-Id ${email}`, "		header_up X-Blasto-Workspace-Id default",
+        "		header_up -Authorization", "	}"].join("\n");
+}
+
+/// Sends each request for a file to the next node.
+export function fileSite(storage: StorageIn): string {
+    const count = serverCount(storage);
+    if (count === 0) { return ""; }
+    let nodes: string[] = [];
+    for (let at = 1; at <= count; at++) { nodes.push(`127.0.0.1:${fileServerPort() + at}`); }
+    return `:${fileServerPort()} {\n	reverse_proxy ${nodes.join(" ")} {\n		lb_policy round_robin\n	}\n}\n`;
+}
+
+export function caddyfile(input: GatewayIn): string {
+    const vibe = vibeSite(input.email, input.passwordHash);
+    const files = fileSite(input.storage);
+    if (input.hosts.size === 0) {
+        return "{\n	auto_https off\n	admin off\n}\n:" + appPort("vibe") + " {\n" + vibe + "\n}\n" + files;
+    }
+    let sites: string[] = [];
+    for (const id of appIds().items) {
+        const body = id === "vibe" ? vibe : "	reverse_proxy 127.0.0.1:" + appPort(id);
+        sites.push((input.hosts.get(id) ?? "") + " {\n" + body + "\n}\n");
+    }
+    return "{\n	email " + input.email + "\n	admin off\n}\n" + sites.join("") + files;
+}
+
+/// Creates one database per app and the billing table of the website.
+export function initSql(billing: string): string {
+    let lines: string[] = [];
+    for (const name of databaseNames().items) {
+        lines.push(`CREATE DATABASE IF NOT EXISTS ${name};\nGRANT ALL PRIVILEGES ON ${name}.* TO 'blasto'@'%';\n`);
+    }
+    return lines.join("") + "USE website;\n" + billing;
+}

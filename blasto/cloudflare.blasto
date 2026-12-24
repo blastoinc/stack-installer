@@ -1,0 +1,172 @@
+import { field, textField, record, list } from "./json.blasto";
+import { Names, over } from "./text.blasto";
+import { workerName } from "./catalog.blasto";
+import { fileServerIds, maxFileServers } from "./storage.blasto";
+
+/// A prebuilt Worker. `config` and `configVars` come from its package as JSON texts by name, because the installer only passes them on.
+export interface WorkerIn {
+    id: string; accountId: string; main: string; baseDir: string; database: string; databaseId: string; r2: string;
+    config: Map<string, string>; configVars: Map<string, string>; flags: string[]; vars: Map<string, string>;
+    fileServers: boolean; sendEmail: boolean;
+}
+export interface CompanionIn {
+    id: string; accountId: string; main: string; baseDir: string; vars: Map<string, string>; r2: string; nodes: string[];
+}
+export interface AddressChange { id: string; migrateCore: boolean; blocked: boolean; moves: string[]; }
+
+/// Apps call each other on public addresses in the same zone.
+export function publicFetch(): string { return "global_fetch_strictly_public"; }
+
+export function binding(name: string, worker: string): string {
+    return record([textField("binding", name), textField("service", workerName(worker))]);
+}
+
+export function kept(config: Map<string, string>, name: string): string {
+    if (const value = config.get(name)) { return field(name, value); } else { return ""; }
+}
+
+export function bucket(name: string): string {
+    if (name === "") { return ""; }
+    return field("r2_buckets", list([record([textField("binding", "R2_BUCKET"), textField("bucket_name", name)])]));
+}
+
+/// Nothing is public until the installer attaches an address.
+export function hidden(): string {
+    return [field("workers_dev", "false"), field("preview_urls", "false"), field("upload_source_maps", "false")].join(",");
+}
+
+/// Apps ask Core about sign-ins over a service binding. It leads to core-safety, the only Worker that may reach Core.
+export function services(input: WorkerIn): string {
+    if (input.id === "core-safety") { return field("services", list([binding("CORE_SERVICE", "core")])); }
+    const bindings = [input.id === "core" ? "" : binding("CORE", "core-safety"),
+        input.fileServers ? binding("FILE_SERVER", "file-server") : ""];
+    return bindings.every(item => item === "") ? "" : field("services", list(bindings));
+}
+
+export function data(input: WorkerIn): string {
+    if (input.id === "core-safety") { return field("ai", input.config.get("ai") ?? "{\"binding\":\"AI\"}"); }
+    if (input.database === "d1") {
+        return field("d1_databases", list([record([textField("binding", "DB"), textField("database_name", workerName(input.id)),
+            textField("database_id", input.databaseId)])]));
+    }
+    return field("hyperdrive", list([record([textField("binding", "HYPERDRIVE"), textField("id", input.databaseId)])]));
+}
+
+/// Settings of the installer win over the ones in the package.
+export function variables(input: WorkerIn): string {
+    const own = new Map<string, string>();
+    for (const [name, value] of input.vars) { own.set(name, JSON.stringify(value)); }
+    let fields: string[] = [];
+    for (const [name, value] of over(input.configVars, own)) { fields.push(field(name, value)); }
+    return record(fields);
+}
+
+/// Everything a prebuilt Worker needs. Account, database and addresses are added at install time.
+export function workerConfig(input: WorkerIn): string {
+    const config = input.config;
+    let flags: string[] = [];
+    for (const flag of input.flags) { flags.push(flag); }
+    flags.push(publicFetch());
+    const rules = (config.get("rules") ?? "[]") === "[]" ? "" : kept(config, "rules");
+    const email = input.sendEmail ? field("send_email", list([record([textField("name", "EMAIL")])])) : "";
+    return record([
+        textField("name", workerName(input.id)), textField("account_id", input.accountId),
+        textField("main", input.main), textField("base_dir", input.baseDir),
+        field("no_bundle", "true"), field("find_additional_modules", "true"), hidden(),
+        kept(config, "compatibility_date"), field("compatibility_flags", JSON.stringify(flags.unique())),
+        kept(config, "observability"), kept(config, "durable_objects"), kept(config, "migrations"), rules, kept(config, "assets"),
+        field("vars", variables(input)), email, services(input), data(input),
+        input.id === "core-safety" ? "" : bucket(input.r2)
+    ]);
+}
+
+/// One of the small Workers of the installer. `nodes` are the file servers behind the balancer.
+export function companionConfig(input: CompanionIn): string {
+    let nodes: string[] = [];
+    let number = 0;
+    for (const id of input.nodes) {
+        number += 1;
+        nodes.push(binding(`FILE_SERVER_${number}`, id));
+    }
+    const beats = input.id === "vibe-heartbeat";
+    const links = beats ? field("services", list([binding("VIBE", "vibe")])) : "";
+    return record([
+        textField("name", workerName(input.id)), textField("account_id", input.accountId),
+        textField("main", input.main), textField("base_dir", input.baseDir), field("no_bundle", "true"), hidden(),
+        textField("compatibility_date", "2026-05-01"), field("compatibility_flags", JSON.stringify([publicFetch()])),
+        field("observability", record([field("enabled", "true")])), field("vars", JSON.stringify(input.vars)),
+        beats ? field("triggers", record([field("crons", JSON.stringify(["* * * * *"]))])) : "",
+        bucket(input.r2), nodes.length === 0 ? links : field("services", list(nodes))
+    ]);
+}
+
+/// The names that an install may use, so that none of them belongs to another project.
+export function reservedWorkers(ids: string[]): Names {
+    let names: string[] = [];
+    for (const id of ids) { names.push(workerName(id)); }
+    names.push(workerName("vibe-heartbeat"));
+    names.push(workerName("file-server"));
+    for (const id of fileServerIds(maxFileServers()).items) { names.push(workerName(id)); }
+    return { items: names.unique() };
+}
+
+/// The ID of the closest zone that holds the domain, or an empty text. `zones` has a name for every ID.
+export function zoneFor(domain: string, zones: Map<string, string>): string {
+    let best = "";
+    let id = "";
+    for (const [zone, name] of zones) {
+        if ((domain === name || domain.endsWith("." + name)) && name.length > best.length) {
+            best = name;
+            id = zone;
+        }
+    }
+    return id;
+}
+
+/// A wildcard record answers for every name, which is not a conflict.
+export function addressesTaken(wildcard: string, answers: string[]): boolean {
+    return answers.some(answer => answer !== "" && answer !== wildcard);
+}
+
+/// "free", "taken" or "owner". The last one means that the current owner of the address decides.
+/// Only the installer's original Core hostname may move, and only from its own Core Worker to core-safety.
+export function addressChange(change: AddressChange): string {
+    if (change.blocked) { return "taken"; }
+    if (change.moves.length === 0) { return "free"; }
+    const allowed = change.migrateCore && change.id === "core-safety" && change.moves.length === 1;
+    return allowed && change.moves.every(id => id !== "") ? "owner" : "taken";
+}
+
+/// Whether the address still belongs to the Core Worker of this install.
+export function ownAddress(current: Map<string, string>, hostname: string, zone: string): boolean {
+    return (current.get("service") ?? "") === workerName("core") && (current.get("hostname") ?? "") === hostname &&
+        (current.get("zone_id") ?? "") === zone;
+}
+
+/// Never replaces a DNS record.
+export function addressRequest(hostname: string, zone: string, moved: boolean): string {
+    return record([field("override_scope", "true"), field("override_existing_origin", moved.toString()),
+        field("override_existing_dns_record", "false"),
+        field("origins", list([record([textField("hostname", hostname), textField("zone_id", zone)])]))]);
+}
+
+/// The port of the managed database when none is given.
+export function portNumber(text: string): u16 {
+    if (const port = u16(text)) { return port; } else { return 3306; }
+}
+
+/// The apps read their own writes, so cached answers would be wrong.
+export function hyperdriveConfig(name: string, server: Map<string, string>): string {
+    const port = portNumber(server.get("port") ?? "");
+    const origin = record([textField("scheme", "mysql"), textField("host", server.get("host") ?? ""), field("port", port.toString()),
+        textField("user", server.get("user") ?? ""), textField("password", server.get("password") ?? ""),
+        textField("database", server.get("database") ?? "")]);
+    return record([textField("name", name), field("origin", origin), field("caching", record([field("disabled", "true")]))]);
+}
+
+/// The permission that the key of an on-premise Core gets, and nothing else.
+export function d1Permission(): string { return "D1 Write"; }
+export function d1Policy(account: string, group: string): string {
+    return list([record([textField("effect", "allow"), field("permission_groups", list([record([textField("id", group)])])),
+        field("resources", record([textField("com.cloudflare.api.account." + account, "*")]))])]);
+}

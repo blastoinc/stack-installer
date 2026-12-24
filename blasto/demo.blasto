@@ -1,0 +1,18 @@
+import { field, textField, record, list } from "./json.blasto";
+
+/// The invented answers of the demo, which never leaves this computer. Nothing in here is a real account or secret.
+export function demoJson(): string {
+    const account = record([textField("id", "demo"), textField("name", "Example Company")]);
+    const zones = list([record([textField("id", "1"), textField("name", "example.com")]),
+        record([textField("id", "2"), textField("name", "example.org")])]);
+    return record([
+        textField("email", "you@example.com"), textField("page", "https://admin.blasto.dev/"), textField("code", "DEMO-1234"),
+        field("accounts", list([account])), field("domains", zones),
+        textField("password", "demo-only-not-a-real-password"), textField("version", "demo")
+    ]);
+}
+
+/// Only the managed database on Cloudflare costs money.
+export function demoAsksPrice(target: string, database: string): boolean {
+    return target === "cloudflare" && database === "mysql";
+}

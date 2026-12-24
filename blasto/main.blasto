@@ -1,0 +1,442 @@
+import { field, record } from "./json.blasto";
+import { Names, percent, units, hostLike, controlled, spaced } from "./text.blasto";
+import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady } from "./catalog.blasto";
+import { StorageIn, fileServerIds, storageChoice, objectVars, objectSecrets } from "./storage.blasto";
+import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress } from "./email.blasto";
+import { Server, SettingsIn, secretNames, heartbeatTokens, workerSettings, nodeSettings, nodeEnvironment } from "./settings.blasto";
+import { ComposeIn, GatewayIn, composeFile, caddyfile, initSql } from "./compose.blasto";
+import { WorkerIn, CompanionIn, AddressChange, workerConfig, companionConfig, reservedWorkers, zoneFor, addressesTaken, addressChange, ownAddress, addressRequest, hyperdriveConfig, d1Policy } from "./cloudflare.blasto";
+import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSupported, loopback } from "./mysql.blasto";
+import { managedCommand } from "./planetscale.blasto";
+import { Client, RegisterIn, OwnerIn, Progress, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
+import { Download, Grant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
+import { domainChoice, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
+import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
+import { demoAsksPrice } from "./demo.blasto";
+import { constants } from "./constants.blasto";
+import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
+
+/// src/blasto-runtime.js calls one operation at a time. The answer is JSON, or plain text for files and sentences.
+/// An expected problem comes back as {"problem":"code"}.
+function main(op: string, input: string): void {
+    if (op === "constants") { console.log(constants()); }
+    if (op.startsWith("text.")) { plain(op, input); }
+    if (op.startsWith("ask.")) { ask(op, input); }
+    if (op.startsWith("make.")) { make(op, input); }
+    if (op.startsWith("judge.")) { judge(op, input); }
+}
+
+/// The input is one plain text.
+function plain(op: string, input: string): void {
+    if (op === "text.language") { console.log(language(input)); }
+    if (op === "text.problemApp") { console.log(problemApp(input)); }
+    if (op === "text.task") { console.log(taskText(input)); }
+    if (op === "text.storageKey") { console.log(storageKey(input)); }
+    if (op === "text.nodeCommand") { console.log(nodeCommand(input)); }
+    if (op === "text.commandCenterClosed") { console.log(commandCenterClosed(input).toString()); }
+    if (op === "text.domain") { console.log(domainChoice(input)); }
+    if (op === "text.steps") { console.log(JSON.stringify(installSteps(input).items)); }
+    if (op === "text.ports") { console.log(gatewayPorts(input === "hosted")); }
+    if (op === "text.version") { console.log(versionSupported(input).toString()); }
+    if (op === "text.loopback") { console.log(loopback(input).toString()); }
+    if (op === "text.fileServers") {
+        if (const count = u32(input)) { console.log(JSON.stringify(fileServerIds(count).items)); } else { console.log("[]"); }
+    }
+    if (op === "text.initSql") { console.log(initSql(input)); }
+}
+
+/// The input is a set of named texts.
+function ask(op: string, input: string): void {
+    const request: Map<string, string> = JSON.parse(input);
+    const target = part(request, "target");
+    if (op === "ask.hostnames") { console.log(byApp(hostnames(part(request, "domain"), part(request, "prefix")))); }
+    if (op === "ask.urls") { console.log(byApp(publicUrls(request))); }
+    if (op === "ask.heartbeats") { console.log(JSON.stringify(heartbeatTokens(request))); }
+    if (op === "ask.ssoApps") { console.log(JSON.stringify(ssoApps(target, part(request, "core")).items)); }
+    if (op === "ask.secrets") {
+        const names = secretNames(target, part(request, "core"), part(request, "storage"), part(request, "server") !== "");
+        console.log(JSON.stringify(names.items));
+    }
+    if (op === "ask.mailDefaults") { console.log(mailDefaults(target, part(request, "domain"), part(request, "owner"))); }
+    if (op === "ask.mailFields") {
+        console.log(JSON.stringify(mailFields(part(request, "provider"), part(request, "microsoft")).items));
+    }
+    if (op === "ask.mailCredential") { console.log(mailCredential(part(request, "provider"), part(request, "microsoft"))); }
+    if (op === "ask.connection") {
+        const near = part(request, "near") === "true";
+        console.log(connectionPlan(target, part(request, "host"), near, part(request, "numeric") === "true"));
+    }
+    if (op === "ask.failure") { console.log(connectionFailure(part(request, "code"), part(request, "answered") === "true", target)); }
+    if (op === "ask.managed") {
+        const command = managedCommand(part(request, "action"), part(request, "org"), part(request, "stamp"));
+        console.log(JSON.stringify(command.items));
+    }
+    if (op === "ask.address") {
+        console.log(addressRequest(part(request, "hostname"), part(request, "zone"), part(request, "moved") === "true"));
+    }
+    if (op === "ask.d1Policy") { console.log(d1Policy(part(request, "account"), part(request, "group"))); }
+    if (op === "ask.signInHost") { console.log(signInHost(part(request, "host"), part(request, "server")).toString()); }
+    if (op === "ask.signIn") {
+        console.log(signInAnswer(part(request, "status"), part(request, "token") === "true", part(request, "error")));
+    }
+    if (op === "ask.grant") { console.log(grantAnswer(part(request, "status"), part(request, "error"))); }
+    if (op === "ask.package") {
+        console.log(packageValid(part(request, "schema"), part(request, "id"), part(request, "wanted")).toString());
+    }
+    if (op === "ask.safetyMode") { console.log(safetyMode(request)); }
+    if (op === "ask.safety") { console.log(safetySettings(part(request, "key"), part(request, "publicKey"))); }
+    if (op === "ask.databaseKey") { console.log(databaseKey(target, part(request, "database"))); }
+    if (op === "ask.demoPrice") { console.log(demoAsksPrice(target, part(request, "database")).toString()); }
+}
+
+/// The input is a typed document, and so is the answer.
+function make(op: string, input: string): void {
+    if (op === "make.storage") {
+        const choice: StorageIn = JSON.parse(input);
+        console.log(storageChoice(choice));
+    }
+    if (op === "make.objects") {
+        const request: ObjectsIn = JSON.parse(input);
+        console.log(record([field("vars", JSON.stringify(objectVars(request.storage, request.target))),
+            field("secrets", JSON.stringify(objectSecrets(request.storage, request.cloud, request.token)))]));
+    }
+    if (op === "make.mail") {
+        const request: MailIn = JSON.parse(input);
+        console.log(mailChoice(request));
+    }
+    if (op === "make.appMail") {
+        const request: MailFor = JSON.parse(input);
+        console.log(appMail(request));
+    }
+    if (op === "make.mailTemplate") {
+        const mail: Mail = JSON.parse(input);
+        console.log(mailTemplate(mail));
+    }
+    if (op === "make.workerSettings") {
+        const request: SettingsIn = JSON.parse(input);
+        console.log(workerSettings(request));
+    }
+    if (op === "make.nodeSettings") {
+        const request: SettingsIn = JSON.parse(input);
+        console.log(nodeSettings(request));
+    }
+    if (op === "make.compose") {
+        const request: ComposeIn = JSON.parse(input);
+        console.log(composeFile(request));
+    }
+    if (op === "make.caddyfile") {
+        const request: GatewayIn = JSON.parse(input);
+        console.log(caddyfile(request));
+    }
+    if (op === "make.worker") {
+        const request: WorkerIn = JSON.parse(input);
+        console.log(workerConfig(request));
+    }
+    if (op === "make.companion") {
+        const request: CompanionIn = JSON.parse(input);
+        console.log(companionConfig(request));
+    }
+    if (op === "make.reserved") {
+        const ids: Names = JSON.parse(input);
+        console.log(JSON.stringify(reservedWorkers(ids.items).items));
+    }
+    if (op === "make.hyperdrive") {
+        const request: Named = JSON.parse(input);
+        console.log(hyperdriveConfig(request.name, request.values));
+    }
+    if (op === "make.server") {
+        const server: Server = JSON.parse(input);
+        console.log(serverChoice(server));
+    }
+    if (op === "make.registrations") {
+        const request: RegisterIn = JSON.parse(input);
+        console.log(registrations(request));
+    }
+    if (op === "make.owner") {
+        const owner: OwnerIn = JSON.parse(input);
+        console.log(ownerUpdate(owner));
+    }
+    if (op === "make.text") {
+        const request: Named = JSON.parse(input);
+        console.log(filledText(request.name, request.values));
+    }
+}
+
+/// The input is a typed document and the answer a decision.
+function judge(op: string, input: string): void {
+    if (op === "judge.zone") {
+        const request: Named = JSON.parse(input);
+        console.log(zoneFor(request.name, request.values));
+    }
+    if (op === "judge.taken") {
+        const request: Listed = JSON.parse(input);
+        console.log(addressesTaken(request.name, request.items).toString());
+    }
+    if (op === "judge.tables") {
+        const request: Listed = JSON.parse(input);
+        console.log(tablesReady(request.name, request.items).toString());
+    }
+    if (op === "judge.pointed") {
+        const request: Listed = JSON.parse(input);
+        console.log(domainPointed(request.name, request.items));
+    }
+    if (op === "judge.move") {
+        const change: AddressChange = JSON.parse(input);
+        console.log(addressChange(change));
+    }
+    if (op === "judge.ownAddress") {
+        const request: Pair = JSON.parse(input);
+        console.log(ownAddress(request.saved, part(request.chosen, "hostname"), part(request.chosen, "zone")).toString());
+    }
+    if (op === "judge.sameServer") {
+        const request: Pair = JSON.parse(input);
+        console.log(sameServer(request.saved, request.chosen).toString());
+    }
+    if (op === "judge.sameInstall") {
+        const request: Pair = JSON.parse(input);
+        console.log(sameInstall(request.saved, request.chosen).toString());
+    }
+    if (op === "judge.grant") {
+        const grant: Grant = JSON.parse(input);
+        console.log(grantValid(grant).toString());
+    }
+    if (op === "judge.clients") {
+        const listed: Names = JSON.parse(input);
+        console.log(nativeClientsReady(listed.items).toString());
+    }
+    if (op === "judge.setup") {
+        const progress: Progress = JSON.parse(input);
+        console.log(setupFinished(progress).toString());
+    }
+    if (op === "judge.ssoLogin") {
+        const request: LoginIn = JSON.parse(input);
+        console.log(ssoLogin(request.login, request.id, request.urls).toString());
+    }
+    if (op === "judge.ssoReturn") {
+        const request: LoginIn = JSON.parse(input);
+        console.log(ssoReturn(request.login, request.id, request.urls).toString());
+    }
+}
+
+// Text rules
+test(percent("a b/ñ'!") === "a%20b%2F%C3%B1'!");
+test(units("añ😀") === 4);
+test(hostLike("db.example.com", ".-") === true);
+test(hostLike("-db", "-") === false);
+test(hostLike("db-", "-") === false);
+test(hostLike("", "-") === false);
+test(controlled("a\tb") === true);
+test(controlled("José") === false);
+test(spaced("a\nb") === true);
+test(spaced("ab") === false);
+
+// The apps and their addresses
+test(byApp(hostnames("example.com", "")).startsWith("{\"core\":\"core.example.com\",\"admin\":\"admin.example.com\"") === true);
+test((hostnames("example.com", "blasto-").get("command-center") ?? "") === "blasto-command.example.com");
+test((publicUrls(new Map<string, string>()).get("vibe") ?? "") === "http://localhost:8085");
+test((publicUrls(hostnames("example.com", "")).get("vibe") ?? "") === "https://vibe.example.com");
+test(ssoApps("cloudflare", "https://core.example.com").items.join(",") === "admin,bots,pulse,vibe,command-center");
+test(ssoApps("on-premise", "https://core.example.com").items.join(",") === "admin,bots,pulse,command-center");
+test(ssoApps("on-premise", "http://localhost:8765").items.join(",") === "admin,bots,pulse");
+test(tablesReady("core", ["x_state", "x_checkpoints", "x_health"]) === true);
+test(tablesReady("core", ["x_state", "x_checkpoints"]) === false);
+test(tablesReady("vibe", ["my_vibe_documents", "vibe_document_parts"]) === false);
+
+// File storage
+test(storageChoice({ storage: "local", dir: "", servers: "" }) === "{\"storage\":\"local\",\"storageDir\":null,\"fileServers\":null}");
+test(storageChoice({ storage: "node", dir: "", servers: "" }).includes("\"fileServers\":2") === true);
+test(storageChoice({ storage: "node", dir: "", servers: "9" }) === "{\"problem\":\"choiceInvalid\"}");
+test(storageChoice({ storage: "node", dir: "", servers: "invalid" }) === "{\"problem\":\"choiceInvalid\"}");
+test(storageChoice({ storage: "ftp", dir: "", servers: "" }) === "{\"problem\":\"choiceInvalid\"}");
+
+// Email
+function mail(provider: string, port: string, password: string): Mail {
+    return {
+        provider: provider, microsoft: "", from: "", fromName: "", replyTo: "", host: "", port: port, secure: "", user: "me@example.com",
+        password: password, tenant: "", clientId: "", clientSecret: "", emailSecret: ""
+    };
+}
+function mailResult(provider: string, port: string, password: string): string {
+    return mailChoice({ details: mail(provider, port, password), target: "on-premise", domain: "example.com", owner: "", needsSecret: true });
+}
+test(emailAddress(" Me@Example.com ") === "me@example.com");
+test(emailAddress("me@example") === "");
+test(emailAddress("a@b@c.de") === "");
+test(emailAddress("a b@c.de") === "");
+test(mailResult("later", "", "") === "{\"provider\":\"later\"}");
+test(mailResult("gmail", "", "app password").includes("\"host\":\"smtp.gmail.com\",\"port\":587,\"secure\":false") === true);
+test(mailResult("gmail", "", "") === "{\"problem\":\"emailPassword\"}");
+test(mailResult("gmail", "0", "secret") === "{\"problem\":\"emailDetails\"}");
+test(mailResult("smtp", "", "secret") === "{\"problem\":\"emailDetails\"}");
+test(mailResult("cloudflare", "", "") === "{\"problem\":\"emailDetails\"}");
+test(mailResult("pigeon", "", "") === "{\"problem\":\"emailDetails\"}");
+test(mailTemplate(mail("gmail", "587", "never-shown")).includes("never-shown") === false);
+
+// Settings
+function settings(target: string, core: string): SettingsIn {
+    const license = new Map<string, string>();
+    license.set("key", "license");
+    license.set("server", "https://admin.blasto.dev");
+    const secrets = new Map<string, string>();
+    for (const name of secretNames(target, core, "node", false).items) { secrets.set(name, name + "$"); }
+    const keys = new Map<string, string>();
+    keys.set("OPENAI_API_KEY", "ai");
+    const urls = core.startsWith("https:") ? publicUrls(hostnames("example.com", "")) : publicUrls(new Map<string, string>());
+    const none = new Map<string, string>();
+    return {
+        target: target, database: "hyperdrive", local: !core.startsWith("https:"), accountId: "account", license: license, urls: urls,
+        secrets: secrets, aiKeys: keys, storage: { storage: "node", dir: "", servers: "2" }, cloud: none, mail: mail("", "", ""),
+        mysql: { host: "", port: "", database: "", user: "", password: "", encryption: "", address: "", ca: false }, d1: none
+    };
+}
+function node(id: string, name: string): string {
+    return nodeEnvironment(id, settings("on-premise", "http://localhost:8765")).get(name) ?? "";
+}
+test(node("core", "CORE_API_TOKEN") === "coreToken$");
+test(node("vibe", "VIBE_CORE_TOKEN") === "coreToken$");
+test(node("core", "OPENAI_API_KEY") === "ai");
+test(node("bots", "OPENAI_API_KEY") === "");
+test(node("command-center", "CORE_API_TOKEN") === "");
+test(node("command-center", "CORE_SSO_CLIENT_SECRET") === "");
+test(node("pulse", "CORE_SSO_CLIENT_SECRET") === "sso-pulse$");
+test(node("admin", "DATABASE_URL") === "mysql://blasto:mysql%24@mysql:3306/admin?allowPublicKeyRetrieval=true");
+test(workerSettings(settings("cloudflare", "https://core.example.com")).includes("\"secrets\":{\"VIBE_WORKER_TOKEN\":\"vibeWorkerToken$\",\"VIBE_CORE_TOKEN\":\"coreToken$\",\"VIBE_BOTS_TOKEN\":\"vibeBotsToken$\"}") === true);
+
+// Docker files
+function composed(): string {
+    const none = new Map<string, string>();
+    const images = new Map<string, string>();
+    images.set("core", "registry/core:1");
+    return composeFile({
+        settings: settings("on-premise", "http://localhost:8765"), images: images, hosts: none, safetyCore: none, safety: none, scripts: none
+    });
+}
+test(composed().includes("\"command\":[\"ui\",\"--host\",\"127.0.0.1\",\"--port\",\"8766\"]") === true);
+test(composed().includes("\"UPSTREAM_CORE_URL\":\"http:\\/\\/127.0.0.1:8766\"") === true);
+test(composed().includes("0.0.0.0:8766") === false);
+test(composed().includes("coreToken$$") === true);
+test(composed().includes("$$MYSQL_PASSWORD") === true);
+test(caddyfile({ hosts: new Map<string, string>(), email: "a@b.co", passwordHash: "hash", storage: { storage: "local", dir: "", servers: "" } }).includes("header_up X-Blasto-User-Id a@b.co") === true);
+
+// Cloudflare
+function worker(id: string): string {
+    const none = new Map<string, string>();
+    const flags: string[] = [];
+    return workerConfig({
+        id: id, accountId: "account", main: "/m.js", baseDir: "/", database: "d1", databaseId: "db", r2: "", config: none, configVars: none,
+        flags: flags, vars: none, fileServers: false, sendEmail: false
+    });
+}
+test(worker("core").includes("\"workers_dev\":false,\"preview_urls\":false") === true);
+test(worker("core").includes("\"services\"") === false);
+test(worker("command-center").includes("{\"binding\":\"CORE\",\"service\":\"blasto-core-safety\"}") === true);
+test(worker("command-center").includes("\"service\":\"blasto-core\"") === false);
+test(worker("core-safety").includes("{\"binding\":\"CORE_SERVICE\",\"service\":\"blasto-core\"}") === true);
+function zone(domain: string): string {
+    const zones = new Map<string, string>();
+    zones.set("1", "example.com");
+    zones.set("2", "shop.example.com");
+    return zoneFor(domain, zones);
+}
+test(zone("shop.example.com") === "2");
+test(zone("a.example.com") === "1");
+test(zone("badexample.com") === "");
+test(addressesTaken("1.1.1.1", ["", "1.1.1.1"]) === false);
+test(addressesTaken("", ["1.1.1.1"]) === true);
+test(addressChange({ id: "core-safety", migrateCore: true, blocked: false, moves: ["1"] }) === "owner");
+test(addressChange({ id: "core-safety", migrateCore: false, blocked: false, moves: ["1"] }) === "taken");
+test(addressChange({ id: "core-safety", migrateCore: true, blocked: false, moves: ["1", "2"] }) === "taken");
+test(addressChange({ id: "admin", migrateCore: true, blocked: false, moves: ["1"] }) === "taken");
+test(addressChange({ id: "core-safety", migrateCore: true, blocked: true, moves: ["1"] }) === "taken");
+test(addressRequest("a.example.com", "1", true).includes("\"override_existing_dns_record\":false") === true);
+
+// The customer's own MySQL server
+function server(host: string, port: string, password: string): string {
+    return serverChoice({ host: host, port: port, database: "db", user: "me", password: password, encryption: "", address: "", ca: false });
+}
+test(server("DB.example.com", "", "secret").startsWith("{\"host\":\"db.example.com\",\"port\":3306,") === true);
+test(server("db", "70000", "secret") === "{\"problem\":\"mysqlDetails\"}");
+test(server("db", "3306", "señal") === "{\"problem\":\"mysqlPassword\"}");
+test(connectionPlan("cloudflare", "db.example.com", false, false).includes("[\"verified\",\"encrypted\"]") === true);
+test(connectionPlan("cloudflare", "10.0.0.1", true, true) === "{\"problem\":\"mysqlPrivate\"}");
+test(connectionPlan("on-premise", "db.example.com", false, false).includes("[\"verified\"]") === true);
+test(connectionPlan("on-premise", "10.0.0.1", true, true).includes("[\"plain\"]") === true);
+test(connectionPlan("on-premise", "127.0.0.1", true, true).includes("\"address\":\"host.docker.internal\",\"attempts\":[\"verified\",\"plain\"]") === true);
+test(connectionPlan("on-premise", "8.8.8.8", false, true).includes("\"attempts\":[]") === true);
+test(connectionFailure("ER_BAD_DB_ERROR", true, "cloudflare") === "{\"problem\":\"mysqlDatabase\"}");
+test(connectionFailure("ER_OTHER", true, "cloudflare") === "{\"problem\":\"mysqlRefused\"}");
+test(connectionFailure("ETIMEDOUT", false, "on-premise") === "{\"problem\":\"mysqlUnreachableDocker\"}");
+test(versionSupported("8.4.2") === true);
+test(versionSupported("10.1") === true);
+test(versionSupported("5.7.44") === false);
+test(versionSupported("11.4.2-MariaDB") === false);
+
+// Accounts in Core
+test(displayName(["", "x".repeat(101)], "ann@example.com") === "ann");
+test(displayName([" Ann "], "a@b.co") === "Ann");
+function registered(saved: Client[]): string {
+    return registrations({ apps: ["admin"], urls: publicUrls(hostnames("example.com", "")), saved: saved });
+}
+function renamed(): string {
+    return registered([{ client_id: "admin", app: "", name: "Ours", public: false, redirect_uris: ["https://extra.example.com/cb"],
+        post_logout_redirect_uris: [], backchannel_logout_uri: "" }]);
+}
+test(renamed().includes("\"name\":\"Ours\"") === true);
+test(renamed().includes("https:\\/\\/extra.example.com\\/cb") === true);
+test(renamed().startsWith("[{\"secret\":\"sso-admin\"") === true);
+test(renamed().includes("{\"secret\":\"\",\"client\":{\"client_id\":\"vibe-desktop\"") === true);
+test(nativeClients().items.length === 8);
+test(nativeClients().items.every(client => client.public) === true);
+test(nativeClientsReady(["vibe-desktop"]) === false);
+test(setupFinished({ app: "core", steps: ["owner", "storage"], checklist: [], authenticated: false, answered: true }) === true);
+test(setupFinished({ app: "bots", steps: ["owner", "storage"], checklist: [], authenticated: false, answered: true }) === false);
+
+// License, release and domain
+function grant(sha256: string, https: boolean, file: boolean, local: boolean): boolean {
+    return grantValid({ texts: ["a"], https: true, local: local, packages: [{ https: https, file: file, sha256: sha256 }], images: ["reg/core:1"] });
+}
+test(grant("0a".repeat(32), true, false, false) === true);
+test(grant("0a".repeat(32), false, true, true) === true);
+test(grant("0a".repeat(32), false, true, false) === false);
+test(grant("0A".repeat(32), true, false, false) === false);
+test(grant("0a", true, false, false) === false);
+test(signInHost("admin.blasto.dev", "other.example") === true);
+test(signInHost("evilblasto.dev", "other.example") === false);
+test(signInAnswer("400", false, "slow_down") === "slower");
+test(signInAnswer("500", false, "") === "accountResponse");
+test(grantAnswer("401", "") === "signInFirst");
+test(grantAnswer("200", "") === "");
+test(grantAnswer("403", "no_license") === "noLicense");
+test(domainChoice("www.example.com") === "{\"domain\":\"example.com\"}");
+test(domainChoice("localhost") === "{\"problem\":\"domainInvalid\"}");
+test(domainChoice("1.2.3.4") === "{\"problem\":\"domainInvalid\"}");
+test(domainPointed("1.1.1.1", ["1.1.1.1 2.2.2.2", "1.1.1.1"]) === "{\"pointed\":true,\"type\":\"A\"}");
+test(domainPointed("::1", ["::1", ""]) === "{\"pointed\":false,\"type\":\"AAAA\"}");
+test(installSteps("on-premise").items.join(",") === "database,start,core,admin,bots,pulse,vibe,command-center,verify");
+
+// Core-safety is never optional
+function safety(name: string, value: string): string {
+    const env = new Map<string, string>();
+    env.set(name, value);
+    return safetyMode(env);
+}
+test(safetyMode(new Map<string, string>()) === "{\"mode\":\"enforce\"}");
+test(safety("BLASTO_CORE_SAFETY", "0") === "{\"problem\":\"safetyConfig\"}");
+test(safety("CORE_SAFETY_MODE", "shadow") === "{\"problem\":\"safetyConfig\"}");
+test(safety("CORE_SAFETY_FAIL_MODE", "open") === "{\"problem\":\"safetyConfig\"}");
+test(safetySettings("private", "public").includes("\"BLASTO_CORE_SAFETY_REQUIRED\":\"true\"") === true);
+test(safetySettings("private", "public").includes("\"core\":{\"BLASTO_CORE_SAFETY_PUBLIC_KEY\":\"private\"") === false);
+
+// Sentences
+test(language("ES-mx") === "es");
+test(language("est") === "en");
+test(language("") === "en");
+function sentence(template: string): string {
+    const values = new Map<string, string>();
+    values.set("app", "{b}");
+    return filledText(template, values);
+}
+test(sentence("Open {app} at {url}.") === "Open {b} at .");
+test(sentence("{a b} {}") === "{a b} {}");
+test(problemApp("website") === "Blasto");
+test(problemApp("core-safety") === "core-safety");

@@ -1,0 +1,26 @@
+import { Names } from "./text.blasto";
+
+/// The one database that the installer creates, and its size.
+export function managedName(): string { return "blasto"; }
+export function managedSize(): string { return "PS_10"; }
+
+/// The arguments for PlanetScale's own tool. Nothing in here is secret. The billing permission travels on standard input.
+export function managedCommand(action: string, org: string, stamp: string): Names {
+    const name = managedName();
+    if (action === "check") { return { items: ["auth", "check", "--format", "json"] }; }
+    if (action === "login") { return { items: ["auth", "login", "--format", "json"] }; }
+    if (action === "organizations") { return { items: ["org", "list", "--format", "json"] }; }
+    if (action === "sizes") { return { items: ["size", "cluster", "list", "--engine", "mysql", "--org", org, "--format", "json"] }; }
+    if (action === "show") { return { items: ["database", "show", name, "--org", org, "--format", "json"] }; }
+    if (action === "create") {
+        return { items: ["database", "create", name, "--org", org, "--engine", "mysql", "--cluster-size", managedSize(),
+            "--cloudflare-billing", "@-", "--format", "json"] };
+    }
+    if (action === "branch") { return { items: ["branch", "show", name, "main", "--org", org, "--format", "json"] }; }
+    if (action === "password") {
+        // The apps create their own tables, which needs the admin role on this one database.
+        return { items: ["password", "create", name, "main", "blasto-stack-" + stamp, "--role", "admin", "--org", org, "--format", "json"] };
+    }
+    const none: string[] = [];
+    return { items: none };
+}

@@ -2,9 +2,10 @@ const fs = require('node:fs')
 const dns = require('node:dns/promises')
 const path = require('node:path')
 const crypto = require('node:crypto')
+const { ask, write, strings } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
-const { hostnames, workerName, companions, d1Tables } = require('./services')
+const { hostnames, workerName, companions } = require('./services')
 
 const api = 'https://api.cloudflare.com/client/v4'
 const link = /https:\/\/dash\.cloudflare\.com\/\S+/
@@ -17,71 +18,23 @@ async function authoritative(servers) {
   return resolver
 }
 
-/** Everything a prebuilt Worker needs. Account, database and addresses are added at install time. */
+const raw = values => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined)
+  .map(([name, value]) => [name, JSON.stringify(value)]))
+
+/** Everything a prebuilt Worker needs. blasto/cloudflare.blasto decides. The settings of its package travel as JSON texts. */
 function workerConfig({ id, accountId, variant, dir, database, databaseId, vars, r2, fileServers, sendEmail }) {
-  const { config } = variant
-  return {
-    name: workerName(id),
-    account_id: accountId,
-    main: path.join(dir, variant.dir, variant.main),
-    base_dir: path.join(dir, variant.dir),
-    no_bundle: true,
-    find_additional_modules: true,
-    workers_dev: false,
-    preview_urls: false,
-    upload_source_maps: false,
-    compatibility_date: config.compatibility_date,
-    // Apps call each other on public addresses in the same zone.
-    compatibility_flags: [...new Set([...config.compatibility_flags ?? [], 'global_fetch_strictly_public'])],
-    observability: config.observability,
-    durable_objects: config.durable_objects,
-    migrations: config.migrations,
-    ...(config.rules?.length && { rules: config.rules }),
-    ...(config.assets && { assets: { ...config.assets, directory: path.join(dir, config.assets.directory) } }),
-    vars: { ...config.vars, ...vars },
-    ...(sendEmail && { send_email: [{ name: 'EMAIL' }] }),
-    // Apps ask Core about sign-ins over a service binding. It leads to core-safety, the only Worker that may reach Core.
-    ...(id !== 'core' && id !== 'core-safety' && { services: [{ binding: 'CORE', service: workerName('core-safety') }] }),
-    ...(id === 'core-safety'
-      ? { services: [{ binding: 'CORE_SERVICE', service: workerName('core') }], ai: config.ai ?? { binding: 'AI' } }
-      : database === 'd1'
-      ? { d1_databases: [{ binding: 'DB', database_name: workerName(id), database_id: databaseId }] }
-      : { hyperdrive: [{ binding: 'HYPERDRIVE', id: databaseId }] }),
-    ...(r2 && id !== 'core-safety' && { r2_buckets: [{ binding: 'R2_BUCKET', bucket_name: r2 }] }),
-    ...(fileServers && id !== 'core-safety' && { services: [
-      ...(id !== 'core' ? [{ binding: 'CORE', service: workerName('core-safety') }] : []),
-      { binding: 'FILE_SERVER', service: workerName('file-server') },
-    ] }),
-  }
+  const { compatibility_date, compatibility_flags = [], observability, durable_objects, migrations, rules, ai, assets, vars: own } = variant.config
+  return ask('make.worker', {
+    id, accountId, main: path.join(dir, variant.dir, variant.main), baseDir: path.join(dir, variant.dir),
+    database, databaseId: databaseId ?? '', r2: r2 ?? '', flags: compatibility_flags, vars: strings(vars), configVars: raw(own ?? {}),
+    config: raw({ compatibility_date, observability, durable_objects, migrations, rules, ai,
+      assets: assets && { ...assets, directory: path.join(dir, assets.directory) } }),
+    fileServers: Boolean(fileServers), sendEmail: Boolean(sendEmail),
+  })
 }
 
-// Settings that only one companion needs.
-const companionSettings = {
-  'vibe-heartbeat': {
-    triggers: { crons: ['* * * * *'] },
-    services: [{ binding: 'VIBE', service: workerName('vibe') }],
-  },
-}
-
-function companionConfig({ id, accountId, main, vars, r2, nodes }) {
-  return {
-    name: workerName(id),
-    account_id: accountId,
-    main,
-    base_dir: path.dirname(main),
-    no_bundle: true,
-    workers_dev: false,
-    preview_urls: false,
-    upload_source_maps: false,
-    compatibility_date: '2026-05-01',
-    compatibility_flags: ['global_fetch_strictly_public'],
-    observability: { enabled: true },
-    vars,
-    ...companionSettings[id],
-    ...(r2 && { r2_buckets: [{ binding: 'R2_BUCKET', bucket_name: r2 }] }),
-    ...(nodes && { services: nodes.map((name, index) => ({ binding: 'FILE_SERVER_' + (index + 1), service: workerName(name) })) }),
-  }
-}
+const companionConfig = ({ id, accountId, main, vars, r2, nodes }) =>
+  ask('make.companion', { id, accountId, main, baseDir: path.dirname(main), vars: strings(vars), r2: r2 ?? '', nodes: nodes ?? [] })
 
 class Cloudflare {
   constructor({ run, fetch = globalThis.fetch, store, resolverFor = authoritative, remember = () => {}, sleep, signal }) {
@@ -175,17 +128,16 @@ class Cloudflare {
       return results.flatMap(result => result.status === 'fulfilled' ? result.value : []).sort()
     }
     const domain = Object.values(hosts)[0].split('.').slice(1).join('.')
-    // A wildcard record answers for every name, which is not a conflict.
     const wildcard = (await lookup('blasto-check-' + crypto.randomBytes(4).toString('hex') + '.' + domain)).join()
     const answers = await Promise.all(Object.values(hosts).map(lookup))
-    return answers.some(answer => answer.length && answer.join() !== wildcard)
+    return ask('judge.taken', { name: wildcard, items: answers.map(answer => answer.join()) })
   }
 
   /** Finds the zone for a domain and six free addresses under it. Existing addresses are never replaced. */
   async plan(accountId, domain) {
-    const zone = (await this.domains(accountId))
-      .filter(({ name }) => domain === name || domain.endsWith('.' + name))
-      .sort((a, b) => b.name.length - a.name.length)[0]
+    const zones = await this.domains(accountId)
+    const closest = write('judge.zone', { name: domain, values: Object.fromEntries(zones.map(({ id, name }) => [id, name])) })
+    const zone = zones.find(({ id }) => id === closest)
     if (!zone) throw new Stop('domainNotInCloudflare', { domain })
     if (this.store.state.hosts && this.store.state.domain === domain) return { zoneId: zone.id, hosts: this.store.state.hosts }
     for (const prefix of ['', 'blasto-']) {
@@ -199,9 +151,7 @@ class Cloudflare {
   async checkWorkers(accountId, ids) {
     const existing = new Set((await this.api('GET', `/accounts/${accountId}/workers/scripts`)).map(({ id }) => id))
     const deployed = this.store.state.deployed ?? {}
-    const conflict = [...ids, ...companions.map(({ id }) => id), 'file-server', 'file-server-1', 'file-server-2', 'file-server-3',
-      'file-server-4', 'file-server-5', 'file-server-6', 'file-server-7', 'file-server-8'].map(workerName)
-      .find(name => existing.has(name) && !deployed[name])
+    const conflict = ask('make.reserved', { items: ids }).find(name => existing.has(name) && !deployed[name])
     if (conflict) throw new Stop('appExists', { name: conflict })
   }
 
@@ -233,19 +183,16 @@ class Cloudflare {
       if (this.signal?.aborted) throw new Stop('cancelled')
       const [{ results = [] } = {}] = await this.queryD1(accountId, id, "SELECT name FROM sqlite_master WHERE type = 'table'")
       const names = results.map(({ name }) => name)
-      if (d1Tables[app].every(table => names.some(name => table.startsWith('_') ? name.endsWith(table) : name === table))) return
+      if (ask('judge.tables', { name: app, items: names })) return
     }
     throw new Stop('databaseIncomplete', { app })
   }
 
   /** Creates a Hyperdrive configuration, or replaces the one with the given ID, and returns its ID. */
-  async saveHyperdrive(accountId, name, { host, port = 3306, user, password, database }, id) {
+  async saveHyperdrive(accountId, name, { host, port, user, password, database }, id) {
     const route = `/accounts/${accountId}/hyperdrive/configs`
-    const saved = await this.api(id ? 'PUT' : 'POST', id ? route + '/' + id : route, {
-      name, origin: { scheme: 'mysql', host, port, user, password, database },
-      // The apps read their own writes, so cached answers would be wrong.
-      caching: { disabled: true },
-    })
+    const saved = await this.api(id ? 'PUT' : 'POST', id ? route + '/' + id : route,
+      ask('make.hyperdrive', { name, values: strings({ host, port, user, password, database }) }))
     return id ?? saved.id
   }
 
@@ -297,18 +244,18 @@ class Cloudflare {
   /** Only transfer the installer's original Core hostname from its own Core Worker. */
   async attach(accountId, id, hostname, zoneId, { migrateCore = false } = {}) {
     const base = `/accounts/${accountId}/workers/scripts/${workerName(id)}/domains`
-    const origins = [{ hostname, zone_id: zoneId }]
-    const changes = await this.api('POST', base + '/changeset?replace_state=true', origins)
+    const changes = await this.api('POST', base + '/changeset?replace_state=true', [{ hostname, zone_id: zoneId }])
     const moves = (changes.updated ?? []).filter(row => row.modified)
     const taken = () => new Stop('addressesTaken', { domain: hostname })
-    if (changes.conflicting?.length || changes.removed?.length) throw taken()
-    if (moves.length) {
-      if (!migrateCore || id !== 'core-safety' || moves.length !== 1 || !moves[0].id) throw taken()
+    const change = write('judge.move', { id, migrateCore, blocked: Boolean(changes.conflicting?.length || changes.removed?.length),
+      moves: moves.map(row => row.id ?? '') })
+    if (change === 'taken') throw taken()
+    if (change === 'owner') {
       const current = await this.api('GET', `/accounts/${accountId}/workers/domains/records/${moves[0].id}`)
-      if (current.service !== workerName('core') || current.hostname !== hostname || current.zone_id !== zoneId) throw taken()
+      const saved = strings({ service: current.service, hostname: current.hostname, zone_id: current.zone_id })
+      if (!ask('judge.ownAddress', { saved, chosen: { hostname, zone: zoneId } })) throw taken()
     }
-    await this.api('PUT', base + '/records', { override_scope: true, override_existing_origin: moves.length === 1,
-      override_existing_dns_record: false, origins })
+    await this.api('PUT', base + '/records', ask('ask.address', strings({ hostname, zone: zoneId, moved: change === 'owner' })))
   }
 }
 

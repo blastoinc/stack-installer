@@ -1,21 +1,21 @@
 const fs = require('node:fs')
+const { ask, write, strings, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 
-const accountUrl = env => new URL(env.BLASTO_ACCOUNT_URL || 'https://admin.blasto.dev').origin
-const text = value => typeof value === 'string' && value.trim() !== ''
+// The rules for every answer are in blasto/account.blasto.
+const accountUrl = env => new URL(env.BLASTO_ACCOUNT_URL || constants().accountServer).origin
+const text = value => typeof value === 'string' ? value : ''
 const https = value => { try { return new URL(value).protocol === 'https:' } catch { return false } }
 
 /** Checks everything the install depends on before anything is created. */
 function validateGrant(grant, { local = false } = {}) {
-  const ok = grant && text(grant.account?.email) && text(grant.license?.key) && text(grant.license?.public_key) &&
-    https(grant.license?.server) && text(grant.release?.version)
-  if (!ok) throw new Stop('accountResponse')
-  for (const item of Object.values(grant.release.packages ?? {})) {
-    const source = https(item?.url) || (local && text(item?.file))
-    if (!source || !/^[0-9a-f]{64}$/.test(item.sha256)) throw new Stop('accountResponse')
-  }
-  for (const image of Object.values(grant.release.images ?? {}))
-    if (!/^[\w.\-/:@]+$/.test(image)) throw new Stop('accountResponse')
+  const { account, license, release } = grant ?? {}
+  if (!ask('judge.grant', {
+    texts: [account?.email, license?.key, license?.public_key, release?.version].map(text), https: https(license?.server), local,
+    packages: Object.values(release?.packages ?? {}).map(item =>
+      ({ https: https(item?.url), file: text(item?.file).trim() !== '', sha256: text(item?.sha256) })),
+    images: Object.values(release?.images ?? {}).map(String),
+  })) throw new Stop('accountResponse')
   return grant
 }
 
@@ -53,9 +53,9 @@ class Account {
     const start = await this.request('device', { body: { client: 'stack-installer', language } })
     if (start.status === 404) throw new Stop('accountUnavailable')
     const { device_code, user_code, verification_uri_complete: url, expires_in, interval = 5 } = start.data ?? {}
-    if (start.status !== 200 || !text(device_code) || !https(url)) throw new Stop('accountResponse')
+    if (start.status !== 200 || !text(device_code).trim() || !https(url)) throw new Stop('accountResponse')
     const { hostname } = new URL(url)
-    if (hostname !== new URL(this.base).hostname && !/(^|\.)blasto\.dev$/.test(hostname)) throw new Stop('accountResponse')
+    if (!ask('ask.signInHost', { host: hostname, server: new URL(this.base).hostname })) throw new Stop('accountResponse')
     ui.browser({ service: 'blasto', url, code: user_code })
 
     let wait = interval
@@ -64,14 +64,14 @@ class Account {
       await this.sleep(wait * 1000)
       if (this.signal?.aborted) throw new Stop('cancelled')
       const { status, data, error } = await this.request('device/token', { body: { device_code } })
-      if (status === 200 && text(data?.access_token)) {
+      const next = write('ask.signIn', strings({ status, token: text(data?.access_token).trim() !== '', error }))
+      if (next === 'done') {
         this.token = data.access_token
         return data.account
       }
-      if (error === 'slow_down') wait += 5
-      else if (error === 'access_denied') throw new Stop('accountDenied')
-      else if (error === 'expired_token') break
-      else if (error !== 'authorization_pending') throw new Stop('accountResponse')
+      if (next === 'expired') break
+      if (next === 'slower') wait += 5
+      else if (next !== 'wait') throw new Stop(next)
     }
     throw new Stop('accountExpired')
   }
@@ -81,12 +81,8 @@ class Account {
     if (this.grant) return this.grant
     if (!this.token) throw new Stop('signInFirst')
     const { status, data, error } = await this.request('grant?target=' + target, { token: this.token })
-    if (status === 401) throw new Stop('signInFirst')
-    if (error === 'access_pending') throw new Stop('accessPending')
-    if (error === 'no_license') throw new Stop('noLicense')
-    if (error === 'plan_incomplete') throw new Stop('planIncomplete')
-    if (error === 'INSTALLER_RELEASE_UNAVAILABLE') throw new Stop('releaseUnavailable')
-    if (status !== 200) throw new Stop('accountResponse')
+    const problem = write('ask.grant', strings({ status, error }))
+    if (problem) throw new Stop(problem)
     return validateGrant(data)
   }
 }

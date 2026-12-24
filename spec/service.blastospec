@@ -56,6 +56,14 @@
     "status": "in_review",
     "implementation": "https://github.com/blastoinc/admin/pull/9"
   },
+  "rules": {
+    "language": "blasto",
+    "entry": "blasto/main.blasto",
+    "module": "generated/blasto/program.wasm",
+    "checksums": "generated/blasto/SHA256SUMS",
+    "bridge": "src/blasto-runtime.js",
+    "check": "scripts/build-blasto.mjs"
+  },
   "packageSchema": "blasto.stack.package.v1",
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
   "i18n": "spec/i18n.blastospec",

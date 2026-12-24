@@ -1,0 +1,52 @@
+import { textField, record } from "./json.blasto";
+import { word, only } from "./text.blasto";
+import { appName } from "./catalog.blasto";
+
+/// "es" for Spanish in any country, "en" for everything else.
+export function language(value: string): string {
+    if (!value.toLowerCase().startsWith("es")) { return "en"; }
+    return word().includes(value.charAt(2) ?? "-") ? "en" : "es";
+}
+
+/// Puts values into the {places} of a text. A place without a value stays empty.
+export function filledText(template: string, values: Map<string, string>): string {
+    const parts: string[] = template.split("{");
+    let out: string[] = [];
+    let start = true;
+    for (const part of parts) {
+        const end = part.indexOf("}") ?? 0;
+        const name = part.slice(0, i64(end));
+        if (start) { out.push(part); }
+        else if (end > 0 && only(name, word())) { out.push((values.get(name) ?? "") + part.slice(i64(end) + 1, i64(part.length))); }
+        else { out.push("{" + part); }
+        start = false;
+    }
+    return out.join("");
+}
+
+/// How a problem names the app it is about.
+/// The billing database belongs to the website, which is not one of the apps.
+export function problemApp(id: string): string {
+    if (id === "core-safety") { return id; }
+    const name = appName(id);
+    return name === "" ? "Blasto" : name;
+}
+
+export function taskText(id: string): string {
+    const app = appName(id);
+    return record([textField("key", app === "" ? "task." + id : "task.app"), textField("app", app)]);
+}
+
+export function databaseKey(target: string, database: string): string {
+    const local = target === "on-premise";
+    return match (database) {
+        "mysql" => local ? "database.localMysql" : "database.mysql",
+        "d1" => local ? "database.localD1" : "database.d1",
+        "own-mysql" => local ? "database.localOwn" : "database.own",
+        _ => ""
+    };
+}
+
+export function storageKey(storage: string): string { return "storage." + storage; }
+
+export function nodeCommand(core: string): string { return `blasto-node worker --control-plane ${core} --execute`; }
