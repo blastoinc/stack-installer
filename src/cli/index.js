@@ -2,9 +2,9 @@ const readline = require('node:readline/promises')
 const { Writable } = require('node:stream')
 const { spawn } = require('node:child_process')
 const { parseArgs } = require('node:util')
-const { Installer, Stop, services, targets, databases } = require('../engine')
+const { Installer, Stop, services, targets, databases, storages } = require('../engine')
 const { DemoInstaller } = require('../engine/demo')
-const { language, translator, explain, taskName, databaseKey, nodeCommand, commandCenterClosed } = require('../shared/i18n')
+const { language, translator, explain, taskName, databaseKey, storageKey, nodeCommand, commandCenterClosed } = require('../shared/i18n')
 
 function openPage(url) {
   const [command, args] = process.platform === 'darwin' ? ['open', [url]]
@@ -146,6 +146,14 @@ async function gather({ ui, t, installer, options }) {
     value, label: t(databaseKey(target, value)) + (index ? '' : ` (${t('place.recommended')})`), hint: t(databaseKey(target, value) + 'Hint'),
   })))
   if (choice.database === 'own-mysql') choice.mysql = await connectMysql({ ui, t, installer, target })
+  choice.storage = options.storage ?? (options.yes ? 'local' : await ui.pick(t('storage.title'), storages.map((value, index) => ({
+    value, label: t(storageKey(value)) + (index ? '' : ` (${t('place.recommended')})`), hint: t(storageKey(value) + 'Hint'),
+  }))))
+  if (choice.storage === 'local') {
+    const folder = options.storageDir ?? (options.yes ? '' : await ui.ask('\n' + t('storage.folder') + ' (' + t('cli.default', { number: t('storage.folderDefault') }) + '):'))
+    if (folder) choice.storageDir = folder
+  }
+  if (choice.storage === 'node') choice.fileServers = Number(options.fileServers ?? 2)
   return choice
 }
 
@@ -156,13 +164,17 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
   try {
     ({ values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       target: { type: 'string' }, domain: { type: 'string' }, local: { type: 'boolean' }, database: { type: 'string' },
+      storage: { type: 'string' }, 'storage-dir': { type: 'string' }, 'file-servers': { type: 'string' },
       language: { type: 'string' }, yes: { type: 'boolean' }, demo: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     } }))
     if (values.language && !['en', 'es'].includes(values.language) || positionals.length > 1 ||
         !['install', 'show', undefined].includes(positionals[0]) ||
         values.target && !targets.includes(values.target) || values.database && !databases.includes(values.database) ||
+        values.storage && !storages.includes(values.storage) ||
         values.local && (values.domain || values.target === 'cloudflare')) throw Error()
+    values.storageDir = values['storage-dir']
+    values.fileServers = values['file-servers']
   } catch {
     output.write(t('cli.invalid') + '\n')
     return 2
@@ -191,6 +203,8 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     ui.print('\n' + t('review.title'))
     ui.print(`  ${t('review.place')}: ${t('place.' + choice.target)}`)
     ui.print(`  ${t('review.database')}: ${choice.mysql ? t('review.mysql', choice.mysql) : t(databaseKey(choice.target, choice.database))}`)
+    ui.print(`  ${t('review.storage')}: ${t(storageKey(choice.storage ?? 'local'))}`)
+    if (choice.storageDir) ui.print(`    ${choice.storageDir}`)
     if (choice.mysql) ui.print(`    ${t('mysql.' + choice.mysql.encryption)}`)
     if (safetyMode) ui.print(t('review.safety', { mode: safetyMode }))
     ui.print(`  ${t('review.addresses')}:`)

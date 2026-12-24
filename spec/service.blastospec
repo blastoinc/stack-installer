@@ -13,6 +13,15 @@
     "recommended": "mysql",
     "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
   },
+  "storage": {
+    "options": ["local", "node", "r2", "s3", "azure_blob", "gcs"],
+    "recommended": "local",
+    "default": "local",
+    "local": { "zeroConfig": true, "optionalDir": true, "path": "/data/objects", "needsCloud": false },
+    "node": { "backend": "node", "nodes": "file_server", "defaultCount": 2, "loadBalanced": true, "onPremisePort": 8090 },
+    "cloud": ["r2", "s3", "azure_blob", "gcs"],
+    "asksForCloudSignIn": false
+  },
   "installs": ["core", "core-safety", "admin", "bots", "pulse", "vibe", "command-center"],
   "signIn": "spec/shared-sign-in.blastospec",
   "coreSafety": {

@@ -5,7 +5,8 @@
 | Path | Purpose |
 | --- | --- |
 | `src/engine` | The install. No user interface and no wording. Problems are `Stop` errors with a code. |
-| `src/engine/workers` | A small Worker that the installer uploads itself. The file is one module without imports. |
+| `src/engine/workers` | Small Workers that the installer uploads itself. Each file is one module without imports. |
+| `src/engine/storage.js` | The file storage choice: local disk, `file_server` nodes, or cloud backends. |
 | `src/cli`, `src/gui` | Two front ends for the same engine. |
 | `src/shared` | English and Spanish text. |
 | `release.json`, `scripts/build-release.js` | Builds the app packages that customers download. |
@@ -30,10 +31,11 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 | Worker | Purpose |
 | --- | --- |
 | `blasto-vibe-heartbeat` | A Cron Trigger that tells Vibe every minute that the worker, Core and Bots connections are set up. Vibe forgets a service after five minutes. It reaches Vibe through its `VIBE` service binding, not over the public address. The heartbeat shows that the installer linked the service. It does not test whether Core or Bots is running. |
+| `blasto-file-server` | Load balancer for the `node` backend. It sends each request to one `blasto-file-server-N` Worker. Those nodes keep objects in the R2 bucket `blasto-objects`. Apps reach the balancer through a `FILE_SERVER` service binding. |
 
 Vibe accepts a different secret for each service: `VIBE_WORKER_TOKEN`, `VIBE_CORE_TOKEN` and `VIBE_BOTS_TOKEN`. Do not give Vibe `CORE_API_TOKEN`, because it would then expect that one for Core. A new Cron Trigger can take several minutes to start, so the installer sends the first heartbeats itself.
 
-`scripts/bundle-app.js` minifies this Worker without source maps. `scripts/verify-compiled.js` fails if it is missing, has comments or indentation, or refers to a source map. Keep template text in the file free of indentation, because minifying does not change it.
+`scripts/bundle-app.js` minifies these Workers without source maps. `scripts/verify-compiled.js` fails if one is missing, has comments or indentation, or refers to a source map. Keep template text in the file free of indentation, because minifying does not change it.
 
 Earlier versions also uploaded `blasto-command-center-identity`, with a route for `/api/auth/*` on the Command Center address. That route would catch the shared sign-in, so a repair deletes the route and the Worker with its stored account. It does so only if `state.json` shows that this installer created the Worker.
 
@@ -106,6 +108,8 @@ The Vibe container has no sign-in pages. Caddy asks for the password in front of
 The `vibe-heartbeat` container does the work of the Cron Worker with the Vibe image and the same three secrets. It sends the first heartbeats when it starts and logs only changes.
 
 The installer writes its own Compose file. The one in the Core repository passes database settings that the other apps do not read, and Admin refuses to start with them.
+
+Local disk is the default object store. Each app mounts `/data/objects`, or a folder the customer chose. No S3 or R2 account is required. With the `node` backend the installer starts `file-server-1` and more nodes, and Caddy load balances `127.0.0.1:8090` across them. Apps receive `OBJECT_STORAGE_BACKEND`, and for local disk `OBJECT_STORAGE_PATH`.
 
 ## Core-safety deployment
 

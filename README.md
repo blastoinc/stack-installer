@@ -2,7 +2,7 @@
 
 Installs the whole Blasto stack: Core, Admin, Bots, Pulse, Vibe and Command Center, plus the billing table used by the website. It runs as an app with windows or on the command line. Both install on Cloudflare or on your own computer or server.
 
-You sign in with your browser and make two choices. The most you need to know is your domain name. The installer creates and stores every password and key itself. Only if you choose to use a MySQL server you already have does it ask for that server's sign-in.
+You sign in with your browser and choose where Blasto runs, where it keeps data, and where it keeps files. The most you need to know is your domain name. The installer creates and stores every password and key itself. Only if you choose to use a MySQL server you already have does it ask for that server's sign-in. Local disk is the default for files, so localhost and self-hosted installs need no S3 or R2 account.
 
 [core-safety](https://github.com/blastoinc/core-safety) is always on in front of Blasto Core on Cloudflare and Docker. It runs in `enforce` mode and blocks content requests if screening is unavailable. [Installing or upgrading](docs/INSTALL.md#core-safety-front-door) keeps your Core address unchanged.
 
@@ -36,6 +36,16 @@ The same download contains the command line. It asks the same questions.
 | **Use my own MySQL (optional)** | Hyperdrive connects to a MySQL server you already have, such as Amazon Aurora, Amazon RDS, Google Cloud SQL or one you run yourself. | The apps connect to that server directly. |
 
 [What your own MySQL server needs](docs/INSTALL.md#use-my-own-mysql)
+
+## The file storage choice
+
+| | What it does |
+| --- | --- |
+| **Local disk (recommended)** | Files stay on this computer or server. No S3, R2, Azure or Google account is required. You may pick another folder. |
+| **File servers (`node`)** | Optional `file_server` nodes keep the files. The installer starts them and load balances requests across the nodes. |
+| **Cloud storage** | Cloudflare R2, Amazon S3, Azure Blob Storage or Google Cloud Storage. The installer never asks for cloud sign-in details. |
+
+[Local disk and file servers](docs/INSTALL.md#choose-where-files-are-kept)
 
 ## Computers and AI workers
 

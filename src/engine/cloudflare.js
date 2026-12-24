@@ -18,7 +18,7 @@ async function authoritative(servers) {
 }
 
 /** Everything a prebuilt Worker needs. Account, database and addresses are added at install time. */
-function workerConfig({ id, accountId, variant, dir, database, databaseId, vars }) {
+function workerConfig({ id, accountId, variant, dir, database, databaseId, vars, r2, fileServers }) {
   const { config } = variant
   return {
     name: workerName(id),
@@ -46,6 +46,11 @@ function workerConfig({ id, accountId, variant, dir, database, databaseId, vars 
       : database === 'd1'
       ? { d1_databases: [{ binding: 'DB', database_name: workerName(id), database_id: databaseId }] }
       : { hyperdrive: [{ binding: 'HYPERDRIVE', id: databaseId }] }),
+    ...(r2 && id !== 'core-safety' && { r2_buckets: [{ binding: 'R2_BUCKET', bucket_name: r2 }] }),
+    ...(fileServers && id !== 'core-safety' && { services: [
+      ...(id !== 'core' ? [{ binding: 'CORE', service: workerName('core-safety') }] : []),
+      { binding: 'FILE_SERVER', service: workerName('file-server') },
+    ] }),
   }
 }
 
@@ -57,7 +62,7 @@ const companionSettings = {
   },
 }
 
-function companionConfig({ id, accountId, main, vars }) {
+function companionConfig({ id, accountId, main, vars, r2, nodes }) {
   return {
     name: workerName(id),
     account_id: accountId,
@@ -72,6 +77,8 @@ function companionConfig({ id, accountId, main, vars }) {
     observability: { enabled: true },
     vars,
     ...companionSettings[id],
+    ...(r2 && { r2_buckets: [{ binding: 'R2_BUCKET', bucket_name: r2 }] }),
+    ...(nodes && { services: nodes.map((name, index) => ({ binding: 'FILE_SERVER_' + (index + 1), service: workerName(name) })) }),
   }
 }
 
@@ -191,8 +198,19 @@ class Cloudflare {
   async checkWorkers(accountId, ids) {
     const existing = new Set((await this.api('GET', `/accounts/${accountId}/workers/scripts`)).map(({ id }) => id))
     const deployed = this.store.state.deployed ?? {}
-    const conflict = [...ids, ...companions.map(({ id }) => id)].map(workerName).find(name => existing.has(name) && !deployed[name])
+    const conflict = [...ids, ...companions.map(({ id }) => id), 'file-server', 'file-server-1', 'file-server-2', 'file-server-3',
+      'file-server-4', 'file-server-5', 'file-server-6', 'file-server-7', 'file-server-8'].map(workerName)
+      .find(name => existing.has(name) && !deployed[name])
     if (conflict) throw new Stop('appExists', { name: conflict })
+  }
+
+  async createR2(accountId, name) {
+    const saved = this.store.state.r2
+    if (saved) return saved
+    try { await this.api('POST', `/accounts/${accountId}/r2/buckets`, { name }) }
+    catch (error) { if (error.vars?.number !== 10004) throw error }
+    this.store.update({ r2: name })
+    return name
   }
 
   async createD1(accountId, name) {
@@ -231,20 +249,21 @@ class Cloudflare {
   }
 
   /** Uploads one app. Secrets travel in a private temporary file, never in arguments. */
-  async deploy({ id, accountId, pack, database, databaseId, settings }) {
+  async deploy({ id, accountId, pack, database, databaseId, settings, r2, fileServers }) {
     const variant = pack.manifest.variants[database]
     if (!variant) throw new Stop('packageMissing', { app: id })
-    const config = workerConfig({ id, accountId, variant, dir: pack.dir, database, databaseId, vars: settings.vars })
+    const config = workerConfig({ id, accountId, variant, dir: pack.dir, database, databaseId, vars: settings.vars, r2, fileServers })
     await this.upload(id, id, config, settings.secrets)
   }
 
   /** Uploads one of the small Workers in the workers folder. Wrangler cannot read inside the packaged app, so it gets a copy. */
-  async deployCompanion({ id, accountId, settings }) {
+  async deployCompanion({ id, accountId, settings, r2, nodes, module = id }) {
     // Wrangler uploads every module next to the main one, so each has its own folder.
     const main = this.store.path('deploy', id, 'index.mjs')
-    writePrivate(main, fs.readFileSync(path.join(__dirname, 'workers', id + '.mjs'), 'utf8'))
-    const config = companionConfig({ id, accountId, main, vars: settings.vars })
-    await this.upload(id, companions.find(companion => companion.id === id).app, config, settings.secrets)
+    writePrivate(main, fs.readFileSync(path.join(__dirname, 'workers', module + '.mjs'), 'utf8'))
+    const config = companionConfig({ id, accountId, main, vars: settings.vars, r2, nodes })
+    const owner = companions.find(companion => companion.id === module || companion.id === id)?.app ?? 'core'
+    await this.upload(id, owner, config, settings.secrets)
   }
 
   /** Removes a Worker that only earlier installer versions used, with its routes. Others are left alone. */

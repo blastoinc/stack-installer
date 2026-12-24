@@ -50,7 +50,17 @@ The installer tests the connection before it continues and says what to correct.
 
 If the password changes later, open the installer again and sign in. It notices that the old password no longer works and asks for the new one. The server and database cannot be changed after the install has started, because your data is there. Backups and updates of this server remain your responsibility.
 
-## 5. Install and sign in
+## 5. Choose where files are kept
+
+Local disk is recommended. On localhost and on your own server it needs no S3 or R2 account. Leave the folder empty to use the default, or type another folder on this computer.
+
+**File servers** start optional `file_server` nodes. The apps use the `node` backend. On your own server the installer runs those nodes in Docker and Caddy sends each request to the next node. On Cloudflare the installer uploads the nodes as Workers and puts a load balancer in front of them. Two nodes is the usual choice.
+
+**Cloud storage** can use Cloudflare R2, Amazon S3, Azure Blob Storage or Google Cloud Storage. For R2 on Cloudflare the installer creates the bucket. It never asks for cloud sign-in details. If those details are already on this computer, it uses them. Otherwise add storage later in Core.
+
+The file choice cannot be changed after the install has started, because your files are there.
+
+## 6. Install and sign in
 
 Choose **Install** and keep the window open. The apps are connected to each other for you. The last step, **Check every app**, confirms that each app is healthy, opens with your Blasto account and has finished its setup. Only then does the installer say that Blasto is ready.
 
