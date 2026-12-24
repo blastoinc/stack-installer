@@ -11,7 +11,7 @@ const port = id => services.find(service => service.id === id).port
 const heartbeat = `const { VIBE_URL, ...env } = process.env, last = {}
 const note = (service, result) => { if (last[service] !== result) console.log(service, last[service] = result) }
 const beat = () => { for (const service of ['worker', 'core', 'bots']) fetch(VIBE_URL + '/api/setup/heartbeat', {
-  method: 'POST', signal: AbortSignal.timeout(20000), body: JSON.stringify({ service }),
+  method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000), body: JSON.stringify({ service }),
   headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env['VIBE_' + service.toUpperCase() + '_TOKEN'] },
 }).then(response => note(service, response.status), error => note(service, error.name)) }
 beat()
@@ -38,8 +38,8 @@ http.createServer((req,res)=>{
 // All apps share the gateway's network, so http://localhost:8081 means the same app to a browser
 // on this computer and to the other apps. The database stays outside and is never published.
 // `mysql` is a server that the customer already has. It replaces the database container.
-function composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage, email, accountId }) {
-  const settings = nodeSettings({ grant, urls, secret, local: !hosts, d1, mysql, storage, email, accountId })
+function composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage, email, accountId, aiKeys }) {
+  const settings = nodeSettings({ grant, urls, secret, local: !hosts, d1, mysql, storage, email, accountId, aiKeys })
   const localDisk = !storage || storage.storage === 'local'
   const nodes = storage?.storage === 'node' ? fileServerIds(storage.fileServers) : []
   const objectVolume = id => localDisk ? [storage?.storageDir ? `${storage.storageDir}:${objectPath}` : `objects-data:${objectPath}`] : []

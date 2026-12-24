@@ -19,8 +19,8 @@ const publicUrls = hosts => hosts ? byId(service => 'https://' + hosts[service.i
   : byId(service => 'http://localhost:' + service.port)
 
 /**
- * Apps that sign in through Core. Two cannot do it yet: the Vibe image has no sign-in pages, so the gateway keeps
- * protecting it on-premise, and Command Center accepts only a Core with an HTTPS address.
+ * Vibe's Docker proxy cannot yet forward sign-in cookies. Keep the gateway password on-premise.
+ * Command Center accepts only a Core with an HTTPS address.
  */
 const ssoApps = (target, urls) => services.map(({ id }) => id).filter(id => id !== 'core' &&
   !(id === 'vibe' && target === 'on-premise') && !(id === 'command-center' && !urls.core.startsWith('https:')))
@@ -62,9 +62,9 @@ function license(grant) {
   }
 }
 
-/** One token per service that reports to Vibe. Vibe and the heartbeat sender hold the same three. */
+/** Vibe checks Core heartbeats against CORE_API_TOKEN first. All senders must use the same value. */
 const heartbeatTokens = secret => ({
-  VIBE_WORKER_TOKEN: secret('vibeWorkerToken'), VIBE_CORE_TOKEN: secret('vibeCoreToken'), VIBE_BOTS_TOKEN: secret('vibeBotsToken'),
+  VIBE_WORKER_TOKEN: secret('vibeWorkerToken'), VIBE_CORE_TOKEN: secret('coreToken'), VIBE_BOTS_TOKEN: secret('vibeBotsToken'),
 })
 
 /** Public addresses of the other apps, so every app switcher can link to them. */
@@ -72,8 +72,19 @@ const appLinks = urls => ({
   COMMAND_CENTER_URL: urls['command-center'], CORE_URL: urls.core, VIBE_URL: urls.vibe, PULSE_URL: urls.pulse, BOTS_URL: urls.bots,
 })
 
+// Vibe reads *_PUBLIC_URL for the switcher and VIBE_URL for email links. Bots reads PUBLIC_URL for itself.
+function linksFor(id, urls) {
+  const links = appLinks(urls)
+  if (id === 'bots') links.PUBLIC_URL = urls.bots
+  if (id === 'vibe') {
+    for (const [key, value] of Object.entries(links)) links[key.replace('_URL', '_PUBLIC_URL')] = value
+    links.ADMIN_PUBLIC_URL = urls.admin
+  }
+  return links
+}
+
 /** Worker variables and secrets per app and companion. `database` is "hyperdrive" or "d1". */
-function workerSettings({ grant, database, urls, secret, storage, email, target = 'cloudflare', accountId }) {
+function workerSettings({ grant, database, urls, secret, storage, email, target = 'cloudflare', accountId, aiKeys }) {
   const licensed = license(grant)
   const invites = { ADMIN_API_URL: urls.admin }
   const protectedValues = {
@@ -82,26 +93,22 @@ function workerSettings({ grant, database, urls, secret, storage, email, target 
     CORE_API_TOKEN: secret('coreToken'),
   }
   const { BLASTO_LICENSE_KEY, ...adminSecrets } = protectedValues
-  const { CORE_API_TOKEN, ...vibeSecrets } = protectedValues
   const settings = {
-    admin: { vars: { BLASTO_DATABASE: database, ADMIN_PUBLIC_URL: urls.admin, CORE_URL: urls.core }, secrets: adminSecrets },
+    admin: { vars: { BLASTO_DATABASE: database, ADMIN_PUBLIC_URL: urls.admin }, secrets: adminSecrets },
     core: {
       vars: { ...licensed, ...invites, BLASTO_DATABASE: database === 'd1' ? 'd1' : 'hyperdrive_mysql', BLASTO_PUBLIC_URL: urls.core },
-      secrets: { ...protectedValues, CORE_SECRET_KEY: secret('coreKey'), BLASTO_INVITE_CODES: secret('coreInvite') },
+      secrets: { ...protectedValues, ...aiKeys, CORE_SECRET_KEY: secret('coreKey'), BLASTO_INVITE_CODES: secret('coreInvite') },
     },
-    bots: { vars: { ...licensed, ...invites, DATABASE_PROVIDER: database, CORE_URL: urls.core, VIBE_URL: urls.vibe }, secrets: protectedValues },
-    pulse: {
-      vars: { ...licensed, ...invites, STORAGE_BACKEND: database, CORE_URL: urls.core, VIBE_URL: urls.vibe }, secrets: protectedValues,
-    },
+    bots: { vars: { ...licensed, ...invites, DATABASE_PROVIDER: database }, secrets: protectedValues },
+    pulse: { vars: { ...licensed, ...invites, STORAGE_BACKEND: database }, secrets: protectedValues },
     vibe: {
-      vars: { ...licensed, ...invites, VIBE_DATABASE: database, BLASTO_ADMIN_URL: licensed.ADMIN_PUBLIC_URL, CORE_URL: urls.core },
-      secrets: { ...vibeSecrets, ...heartbeatTokens(secret), VIBE_OWNER_KEY: secret('vibeOwner') },
+      vars: { ...licensed, ...invites, VIBE_DATABASE: database, BLASTO_ADMIN_URL: licensed.ADMIN_PUBLIC_URL },
+      secrets: { ...protectedValues, ...heartbeatTokens(secret), VIBE_OWNER_KEY: secret('vibeOwner') },
     },
     'vibe-heartbeat': { vars: { VIBE_URL: urls.vibe }, secrets: heartbeatTokens(secret) },
     'command-center': { vars: { ...licensed, STORAGE_BACKEND: database }, secrets: { BLASTO_LICENSE_KEY } },
   }
-  // Switcher links. Admin and Command Center do not call Core with CORE_API_TOKEN, so they only get the addresses.
-  for (const id of ['admin', 'bots', 'pulse', 'command-center']) Object.assign(settings[id].vars, appLinks(urls))
+  for (const { id } of services) Object.assign(settings[id].vars, linksFor(id, urls))
   if (storage) {
     const { objectVars, objectSecrets } = require('./storage')
     const vars = objectVars(storage, { target: 'cloudflare' })
@@ -151,12 +158,11 @@ function mysqlUrls({ secret, mysql }) {
 }
 
 /** Container settings per app. The Node servers use other names than the Workers. */
-function nodeSettings({ grant, urls, secret, local, d1, mysql, storage, email, accountId }) {
+function nodeSettings({ grant, urls, secret, local, d1, mysql, storage, email, accountId, aiKeys }) {
   const licensed = { ...license(grant), BLASTO_LICENSE_KEY: grant.license.key }
   const mode = { BLASTO_LOCAL_MODE: String(local) }
   const invites = { ADMIN_API_URL: urls.admin, BLASTO_INVITE_SERVICE_SECRET: secret('inviteService') }
-  const core = { CORE_URL: urls.core, CORE_API_TOKEN: secret('coreToken') }
-  const links = { ...core, VIBE_URL: urls.vibe }
+  const core = { CORE_API_TOKEN: secret('coreToken') }
   const database = mysqlUrls({ secret, mysql })
   const trust = mysql?.ca && { NODE_EXTRA_CA_CERTS: mysqlCa }
   const port = id => String(services.find(service => service.id === id).port)
@@ -164,23 +170,23 @@ function nodeSettings({ grant, urls, secret, local, d1, mysql, storage, email, a
   const settings = {
     admin: { ...node('admin'), ...core, ADMIN_PUBLIC_URL: urls.admin, BLASTO_INVITE_SERVICE_SECRET: secret('inviteService') },
     core: {
-      ...mode, ...licensed, ...invites, BLASTO_PUBLIC_URL: urls.core,
-      CORE_API_TOKEN: secret('coreToken'), CORE_SECRET_KEY: secret('coreKey'), BLASTO_ENABLE_LOCAL_WORKER: 'false',
+      ...mode, ...licensed, ...invites, ...core, ...aiKeys, BLASTO_PUBLIC_URL: urls.core,
+      CORE_SECRET_KEY: secret('coreKey'), BLASTO_ENABLE_LOCAL_WORKER: 'false',
       BLASTO_INVITE_CODES: secret('coreInvite'),
       ...(d1 ? { BLASTO_DATABASE: 'd1', CF_ACCOUNT_ID: d1.accountId, D1_DATABASE_ID: d1.id, CF_API_TOKEN: d1.token }
         : { BLASTO_DATABASE: 'hyperdrive_mysql', MYSQL_URL: database.core }),
     },
-    bots: { ...node('bots'), ...licensed, ...invites, ...links, PUBLIC_URL: urls.bots },
-    pulse: { ...node('pulse'), ...licensed, ...invites, ...links },
-    // The Vibe image has no sign-in pages. It listens on loopback behind the gateway, which asks for the password.
+    bots: { ...node('bots'), ...licensed, ...invites, ...core },
+    pulse: { ...node('pulse'), ...licensed, ...invites, ...core },
+    // Vibe listens on loopback behind the gateway, which asks for the password.
     vibe: {
-      ...licensed, ...trust, BLASTO_LOCAL_MODE: 'false', VIBE_HOST: '127.0.0.1', PORT: '3000',
-      BLASTO_ADMIN_URL: license(grant).ADMIN_PUBLIC_URL, VIBE_DATABASE: 'mysql', VIBE_DATABASE_URL: database.vibe,
-      CORE_URL: urls.core, ...heartbeatTokens(secret),
+      ...licensed, ...trust, ...mode, VIBE_HOST: '127.0.0.1', PORT: '3000',
+      BLASTO_ADMIN_URL: licensed.ADMIN_PUBLIC_URL, VIBE_DATABASE: 'mysql', VIBE_DATABASE_URL: database.vibe,
+      ...core, ...heartbeatTokens(secret),
     },
     'command-center': { ...node('command-center'), ...licensed },
   }
-  for (const id of ['admin', 'bots', 'pulse', 'command-center']) Object.assign(settings[id], appLinks(urls))
+  for (const { id } of services) Object.assign(settings[id], linksFor(id, urls))
   for (const id of ssoApps('on-premise', urls))
     Object.assign(settings[id], { CORE_SSO_URL: urls.core, CORE_SSO_CLIENT_ID: id, CORE_SSO_CLIENT_SECRET: ssoSecret(id, secret) })
   if (storage) {

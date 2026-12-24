@@ -93,7 +93,7 @@ class OnPremise {
     return this.run('docker', ['compose', '--file', this.store.path('server', 'compose.json'), ...args], options)
   }
 
-  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId }) {
+  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys }) {
     const missing = services.find(({ id }) => !grant.release.images?.[id])
     if (missing) throw new Stop('packageMissing', { app: missing.id })
     const { registry } = grant.release
@@ -105,7 +105,7 @@ class OnPremise {
       this.store.secret('vibeHash', () => hash)
     }
     writePrivate(this.store.path('server', 'compose.json'), composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage,
-      email: delivery, accountId }))
+      email: delivery, accountId, aiKeys }))
     writePrivate(this.store.path('server', 'email.env.example'), template(delivery))
     writePrivate(this.store.path('server', 'Caddyfile'), caddyfile({ hosts, email, passwordHash: this.store.secrets.vibeHash, storage }))
     // Containers read these as another user. They hold no secrets.

@@ -3,8 +3,10 @@ const os = require('node:os')
 const path = require('node:path')
 const { Stop } = require('./stop')
 
-// Credentials already in the environment would silently redirect the install to another account.
-const ignored = ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_EMAIL', 'CLOUDFLARE_ACCOUNT_ID',
+// Only Core receives these optional defaults. Child tools must not inherit them.
+const aiKeyNames = ['XAI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY']
+// Other credentials already in the environment could silently redirect an install to another account.
+const ignored = [...aiKeyNames, 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_EMAIL', 'CLOUDFLARE_ACCOUNT_ID',
   'CF_API_TOKEN', 'CF_API_KEY', 'CF_ACCOUNT_ID', 'PLANETSCALE_SERVICE_TOKEN', 'PLANETSCALE_SERVICE_TOKEN_ID']
 
 const unpacked = file => file.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
@@ -62,4 +64,4 @@ function createRunner({ log = () => {}, redact = text => text, signal } = {}) {
   }
 }
 
-module.exports = { createRunner, toolEnv, unpacked }
+module.exports = { createRunner, toolEnv, unpacked, aiKeyNames }

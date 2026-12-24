@@ -109,6 +109,18 @@ test('Gmail details stay hidden and the install can use them', async () => {
   assert.ok(!text.includes('gmail-app-password'))
 })
 
+test('self-hosted Cloudflare email uses the signed-in account and hides the sending secret', async () => {
+  const { create, commands } = await world()
+  const { code, text, answers } = await cli(['--local', '--database', 'mysql', '--email', 'cloudflare'], {
+    create: ui => create({ ui }), answers: ['', '', 'from@example.com', 'sending-secret', 'y'],
+  })
+  assert.equal(code, 0, text)
+  assert.deepEqual(answers, [])
+  assert.ok(!text.includes('sending-secret'))
+  assert.equal(commands.filter(({ name, args }) => name === 'wrangler' && args[0] === 'whoami').length, 1)
+  assert.ok(!commands.some(({ args }) => args.join(' ').includes('sending-secret')))
+})
+
 test('the real engine runs through the CLI and show repeats the sign-in', async () => {
   const { create } = await world()
   const make = ui => create({ ui })

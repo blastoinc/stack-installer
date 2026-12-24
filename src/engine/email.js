@@ -2,7 +2,7 @@ const { Stop } = require('./stop')
 
 const providers = ['later', 'cloudflare', 'gmail', 'microsoft', 'icloud', 'smtp']
 const microsoftModes = ['smtp', 'graph']
-const mailApps = ['admin', 'core', 'bots', 'pulse', 'command-center']
+const mailApps = ['admin', 'core', 'bots', 'pulse', 'vibe', 'command-center']
 
 const presets = {
   gmail: { host: 'smtp.gmail.com', port: 587, secure: false },
@@ -77,12 +77,30 @@ function publicEmail(email) {
   return rest
 }
 
-function smtpSettings(email) {
-  return {
+function smtpSettings(email, { id, target }) {
+  const sender = {
     EMAIL_PROVIDER: email.provider === 'microsoft' ? 'microsoft-smtp' : email.provider,
     EMAIL_FROM: email.from, EMAIL_FROM_NAME: email.fromName, EMAIL_REPLY_TO: email.replyTo,
-    SMTP_HOST: email.host, SMTP_PORT: String(email.port), SMTP_SECURE: String(email.secure),
-    SMTP_USER: email.user, SMTP_PASS: email.password,
+  }
+  const server = { SMTP_HOST: email.host, SMTP_PORT: String(email.port), SMTP_SECURE: String(email.secure) }
+  if (id === 'core') {
+    // Both Core runtimes use APP_PASSWORD for presets. iCloud has a different username field on each target.
+    if (email.provider === 'icloud') return {
+      vars: { ...sender, EMAIL_PROVIDER: 'apple', [target === 'cloudflare' ? 'EMAIL_USERNAME' : 'EMAIL']: email.user },
+      secrets: { APP_PASSWORD: email.password },
+    }
+    return {
+      vars: { ...sender, ...server, EMAIL_PROVIDER: email.provider, SMTP_USERNAME: email.user },
+      secrets: email.provider === 'smtp' ? { SMTP_PASSWORD: email.password } : { APP_PASSWORD: email.password },
+    }
+  }
+  // These Node adapters require implicit TLS for authentication. Admin and Pulse reject STARTTLS at startup.
+  if (target === 'on-premise' && ['admin', 'bots', 'pulse'].includes(id) && !email.secure) {
+    if (email.provider !== 'gmail') return { vars: sender, secrets: {} }
+    Object.assign(server, { SMTP_PORT: '465', SMTP_SECURE: 'true' })
+  }
+  return {
+    vars: { ...sender, ...server, SMTP_USER: email.user }, secrets: { SMTP_PASS: email.password },
   }
 }
 
@@ -115,28 +133,25 @@ function appEmail(email, options = {}) {
     const { GRAPH_CLIENT_SECRET, ...vars } = settings
     return { vars, secrets: { GRAPH_CLIENT_SECRET }, sendEmail: false }
   }
-  const settings = smtpSettings(email)
-  const { SMTP_PASS, ...vars } = settings
-  return { vars, secrets: { SMTP_PASS }, sendEmail: false }
+  return { ...smtpSettings(email, options), sendEmail: false }
 }
 
 function applyEmail(settings, email, options = {}) {
-  const mail = appEmail(email, options)
   for (const id of mailApps) {
     if (!settings[id]) continue
+    const mail = appEmail(email, { ...options, id })
     if (settings[id].vars) {
       Object.assign(settings[id].vars, mail.vars)
       settings[id].secrets = { ...settings[id].secrets, ...mail.secrets }
       settings[id].sendEmail = mail.sendEmail
     } else Object.assign(settings[id], mail.vars, mail.secrets)
   }
-  return mail
 }
 
 function template(email = { provider: 'later' }) {
   const lines = [
     '# Email delivery for a self-hosted Blasto install.',
-    '# Copy values into the app environment. Keep passwords and secrets out of logs.',
+    '# The installer adapts these settings for each app. Keep passwords and secrets out of logs.',
     '# EMAIL_PROVIDER is later, cloudflare, gmail, microsoft-smtp, microsoft-graph, icloud or smtp.',
     'EMAIL_PROVIDER=' + (email.provider === 'microsoft'
       ? (email.microsoft === 'graph' ? 'microsoft-graph' : 'microsoft-smtp') : (email.provider || 'later')),
@@ -144,13 +159,16 @@ function template(email = { provider: 'later' }) {
     'EMAIL_FROM_NAME=' + (email.fromName || 'Blasto'),
     'EMAIL_REPLY_TO=' + (email.replyTo || ''),
     '',
-    '# Cloudflare Email Sending. Workers use the EMAIL binding. Self-hosted Core uses the account and sending secret.',
+    '# Cloudflare Email Sending. Workers use the EMAIL binding. Self-hosted apps receive the account and sending secret.',
     'CLOUDFLARE_ACCOUNT_ID=',
     'CLOUDFLARE_EMAIL_API_TOKEN=',
     '',
-    '# Gmail: smtp.gmail.com port 587. Use an app password.',
-    '# Microsoft 365 SMTP: smtp.office365.com port 587.',
-    '# Apple iCloud SMTP: smtp.mail.me.com port 587. Use an app-specific password.',
+    '# Gmail uses smtp.gmail.com on port 587 or port 465 for implicit TLS. Use an app password.',
+    '# Microsoft 365 SMTP uses smtp.office365.com on port 587.',
+    '# Apple iCloud SMTP uses smtp.mail.me.com on port 587. Use an app-specific password.',
+    '# Admin, Bots and Pulse require implicit TLS with a password.',
+    '# Core uses SMTP_USERNAME with SMTP_PASSWORD for custom SMTP or APP_PASSWORD for Gmail and Microsoft.',
+    '# For iCloud, self-hosted Core uses EMAIL_PROVIDER=apple with EMAIL and APP_PASSWORD.',
     'SMTP_HOST=' + (email.host || ''),
     'SMTP_PORT=' + (email.port || ''),
     'SMTP_SECURE=' + (email.secure === undefined ? '' : String(email.secure)),
