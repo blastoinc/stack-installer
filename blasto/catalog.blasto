@@ -1,0 +1,162 @@
+import { field, textField, record, list } from "./json.blasto";
+import { Names } from "./text.blasto";
+
+export interface App { id: string; name: string; host: string; port: u32; }
+export interface Apps { items: App[]; }
+
+/// Install order. Core holds the only owner account, so the other apps can sign in as soon as they start.
+export function apps(): Apps {
+    return { items: [
+        { id: "core", name: "Blasto Core", host: "core", port: 8765 },
+        { id: "admin", name: "Blasto Admin", host: "admin", port: 8081 },
+        { id: "bots", name: "Blasto Bots", host: "bots", port: 8082 },
+        { id: "pulse", name: "Blasto Pulse", host: "pulse", port: 8083 },
+        { id: "vibe", name: "Blasto Vibe", host: "vibe", port: 8085 },
+        { id: "command-center", name: "Blasto Command Center", host: "command", port: 8084 }
+    ] };
+}
+
+export function appIds(): Names {
+    return { items: apps().items.map(app => app.id) };
+}
+
+/// The name of an app, or an empty text for anything else.
+export function appName(id: string): string {
+    if (const app = apps().items.find(item => item.id === id)) { return app.name; } else { return ""; }
+}
+
+export function appPort(id: string): string {
+    if (const app = apps().items.find(item => item.id === id)) { return app.port.toString(); } else { return ""; }
+}
+
+export function targets(): Names { return { items: ["cloudflare", "on-premise"] }; }
+
+/// MySQL comes first, because the front ends recommend the first choice.
+export function databaseChoices(): Names { return { items: ["mysql", "d1", "own-mysql"] }; }
+
+export function workerName(id: string): string { return "blasto-" + id; }
+
+/// An id as Core and the databases write it.
+export function underscored(id: string): string { return id.replace("-", "_"); }
+
+export function hostnames(domain: string, prefix: string): Map<string, string> {
+    const hosts = new Map<string, string>();
+    for (const app of apps().items) { hosts.set(app.id, `${prefix}${app.host}.${domain}`); }
+    return hosts;
+}
+
+/// Without hostnames everything runs on this computer.
+export function publicUrls(hosts: Map<string, string>): Map<string, string> {
+    const urls = new Map<string, string>();
+    for (const app of apps().items) {
+        urls.set(app.id, hosts.size === 0 ? `http://localhost:${app.port}` : "https://" + (hosts.get(app.id) ?? ""));
+    }
+    return urls;
+}
+
+/// Keeps the install order, which a map does not.
+export function byApp(values: Map<string, string>): string {
+    let fields: string[] = [];
+    for (const app of apps().items) { fields.push(textField(app.id, values.get(app.id) ?? "")); }
+    return record(fields);
+}
+
+/// Command Center accepts only a Core with an HTTPS address.
+export function commandCenterClosed(core: string): boolean { return !core.startsWith("https:"); }
+
+/// Vibe's Docker proxy cannot yet forward sign-in cookies. Keep the gateway password on-premise.
+export function ssoApps(target: string, core: string): Names {
+    let ids: string[] = [];
+    for (const id of appIds().items) {
+        const gateway = id === "vibe" && target === "on-premise";
+        const closed = id === "command-center" && commandCenterClosed(core);
+        if (id !== "core" && !gateway && !closed) { ids.push(id); }
+    }
+    return { items: ids };
+}
+
+export function ssoSecret(id: string): string { return "sso-" + id; }
+
+/// Public addresses of the other apps, so every app switcher can link to them.
+export function appLinks(urls: Map<string, string>): Map<string, string> {
+    const links = new Map<string, string>();
+    links.set("COMMAND_CENTER_URL", urls.get("command-center") ?? "");
+    links.set("CORE_URL", urls.get("core") ?? "");
+    links.set("VIBE_URL", urls.get("vibe") ?? "");
+    links.set("PULSE_URL", urls.get("pulse") ?? "");
+    links.set("BOTS_URL", urls.get("bots") ?? "");
+    return links;
+}
+
+/// Vibe reads *_PUBLIC_URL for the switcher and VIBE_URL for email links. Bots reads PUBLIC_URL for itself.
+export function linksFor(id: string, urls: Map<string, string>): Map<string, string> {
+    const links = appLinks(urls);
+    if (id === "bots") { links.set("PUBLIC_URL", urls.get("bots") ?? ""); }
+    if (id === "vibe") {
+        for (const [name, value] of appLinks(urls)) { links.set(name.replace("_URL", "_PUBLIC_URL"), value); }
+        links.set("ADMIN_PUBLIC_URL", urls.get("admin") ?? "");
+    }
+    return links;
+}
+
+/// One database per app, and one for the website.
+export function databaseNames(): Names {
+    return { items: ["core", "admin", "bots", "pulse", "command_center", "vibe", "website"] };
+}
+
+/// Tables that show that an app has set up its D1 database. A name that starts with _ is an ending.
+export function d1Tables(app: string): Names {
+    if (app === "admin") { return { items: ["blasto_admin_records", "blasto_admin_meta"] }; }
+    if (app === "core") { return { items: ["_state", "_checkpoints", "_health"] }; }
+    if (app === "bots") { return { items: ["bots_kv", "bots_meta"] }; }
+    if (app === "pulse") { return { items: ["pulse_kv", "pulse_meta"] }; }
+    if (app === "vibe") { return { items: ["vibe_documents", "vibe_document_parts"] }; }
+    if (app === "command-center") { return { items: ["cc_tenant", "cc_snapshot", "cc_audit", "cc_license"] }; }
+    return { items: ["billing_records"] };
+}
+
+export function d1TablesJson(): string {
+    let fields: string[] = [];
+    for (const id of appIds().items) { fields.push(field(id, JSON.stringify(d1Tables(id).items))); }
+    fields.push(field("website", JSON.stringify(d1Tables("website").items)));
+    return record(fields);
+}
+
+/// Every table must be there. A name can carry a prefix of the app.
+export function tablesReady(app: string, names: string[]): boolean {
+    for (const table of d1Tables(app).items) {
+        let found = false;
+        for (const name of names) {
+            if (table.startsWith("_") ? name.endsWith(table) : name === table) { found = true; }
+        }
+        if (!found) { return false; }
+    }
+    return true;
+}
+
+/// Small Workers that the installer brings itself. Each one supports an app.
+export function companionsJson(): string {
+    return list([
+        record([textField("id", "vibe-heartbeat"), textField("app", "vibe")]),
+        record([textField("id", "file-server"), textField("app", "core")])
+    ]);
+}
+
+export function mysqlCa(): string { return "/etc/blasto/mysql-ca.pem"; }
+
+/// The name under which containers reach the computer they run on.
+export function dockerHost(): string { return "host.docker.internal"; }
+
+/// Only Core receives these optional defaults. Child tools must not inherit them.
+export function aiKeyNames(): Names { return { items: ["XAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"] }; }
+
+/// Other credentials already in the environment could silently redirect an install to another account.
+export function ignoredCredentials(): Names {
+    let names: string[] = [];
+    for (const name of aiKeyNames().items) { names.push(name); }
+    for (const name of ["CLOUDFLARE_API_TOKEN", "CLOUDFLARE_API_KEY", "CLOUDFLARE_EMAIL", "CLOUDFLARE_ACCOUNT_ID",
+        "CF_API_TOKEN", "CF_API_KEY", "CF_ACCOUNT_ID", "PLANETSCALE_SERVICE_TOKEN", "PLANETSCALE_SERVICE_TOKEN_ID"]) {
+        names.push(name);
+    }
+    return { items: names };
+}

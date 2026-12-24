@@ -1,35 +1,21 @@
 const { Stop } = require('./stop')
-const { services, heartbeatTokens, ssoPath, ssoSecret, ssoClient, nativeClients } = require('./services')
+const { ask, strings, constants } = require('../blasto-runtime')
+const { services, heartbeatTokens, ssoPath } = require('./services')
 
 const clientsPath = '/api/admin/sso/clients'
 const ownerPath = '/api/users/owner'
-// Both targets install all six apps, including those without browser sign-in.
-const ownerRoles = { core: 'owner', vibe: 'admin', pulse: 'admin', bots: 'admin', command_center: 'owner', admin: 'admin' }
-
-function displayName(account, email) {
-  for (const name of [account.display_name, account.name, email.split('@')[0]]) {
-    if (typeof name === 'string' && name.trim() && name.trim().length <= 100 && !/\p{Cc}/u.test(name)) return name.trim()
-  }
-  return 'Blasto'
-}
+// blasto/owners.blasto decides what Core and the apps are told and when they are ready. This file asks them.
+const { signInPaths, checks, heartbeats } = constants()
 
 const basicAuth = ({ email, password }) => 'Basic ' + Buffer.from(`${email}:${password}`).toString('base64')
 
-// Password sign-in, as older phone and desktop apps use it. Core checks the password for every app.
-const signInPaths = { core: '/auth/login', bots: '/api/login', pulse: '/api/auth/login' }
-
-// What each app reports about itself. Email, compute workers, AI providers and phones may still be open.
-const steps = (...ids) => data => ids.every(id => data?.steps?.some(step => step.id === id && step.status === 'complete'))
-const walkthrough = '/api/setup/walkthrough'
-const checks = {
-  admin: { health: '/api/health', page: '/api/auth/session', finished: data => data?.authenticated === true },
-  core: { health: '/api/health', page: walkthrough, finished: steps('owner', 'storage') },
-  bots: { health: '/api/health', page: walkthrough, finished: steps('owner', 'storage', 'services') },
-  pulse: { health: '/api/health', page: walkthrough,
-    finished: data => ['owner', 'core', 'vibe'].every(id => data?.checklist?.[id] === true) },
-  vibe: { health: '/api/capabilities', page: walkthrough, finished: steps('owner', 'storage', 'worker', 'services') },
-  'command-center': { health: '/api/health', page: '/api/home', finished: data => Boolean(data) },
-}
+/** Whether the page of an app reports a finished setup. */
+const finished = (app, data) => ask('judge.setup', {
+  app, answered: Boolean(data), authenticated: data?.authenticated === true,
+  steps: (Array.isArray(data?.steps) ? data.steps : []).filter(step => step?.status === 'complete').map(({ id }) => String(id)),
+  checklist: Object.entries(data?.checklist ?? {}).filter(([, value]) => value === true).map(([name]) => name),
+})
+const texts = list => (Array.isArray(list) ? list : []).filter(value => typeof value === 'string')
 
 // Creates the owner in Core right after it starts, before anyone else can, and signs that owner in to the other apps.
 class Owners {
@@ -105,21 +91,18 @@ class Owners {
     const user = await this.askCore(urls, ownerPath, { problem, accepts: data => data?.id === 'owner' &&
       (data.email == null || typeof data.email === 'string') && (data.display_name == null || typeof data.display_name === 'string') &&
       (data.apps == null || typeof data.apps === 'object' && !Array.isArray(data.apps)) })
-    const body = {}
-    if (!user.email?.trim()) body.email = email
-    if (!user.display_name?.trim()) body.display_name = displayName(account, body.email ?? user.email)
+    const saved = user.apps ?? {}
+    const { email: login, display_name, roles, tenant: assigned } = ask('make.owner', {
+      email: user.email?.trim() ?? '', displayName: user.display_name?.trim() ?? '', login: email,
+      names: texts([account.display_name, account.name]), tenant: tenant ?? '', savedTenant: String(saved.command_center?.scopes?.tenant_id ?? ''),
+      roles: Object.fromEntries(Object.entries(saved).map(([app, value]) => [app, String(value?.role || '')])),
+    })
+    const body = { ...(login && { email: login }), ...(display_name && { display_name }) }
     // Core replaces the whole apps map on PATCH. Keep custom apps, permissions and scopes.
-    const apps = { ...user.apps }
-    for (const [app, role] of Object.entries(ownerRoles)) {
-      if (apps[app]?.role) continue
-      apps[app] = { ...apps[app], role }
-      body.apps = apps
-    }
-    const command = apps.command_center
-    if (tenant && command.scopes?.tenant_id !== tenant) {
-      apps.command_center = { ...command, scopes: { ...command.scopes, tenant_id: tenant } }
-      body.apps = apps
-    }
+    const apps = { ...saved }
+    for (const [app, role] of Object.entries(roles)) apps[app] = { ...apps[app], role }
+    if (assigned) apps.command_center = { ...apps.command_center, scopes: { ...apps.command_center?.scopes, tenant_id: assigned } }
+    if (assigned || Object.keys(roles).length) body.apps = apps
     if (Object.keys(body).length) await this.askCore(urls, ownerPath, { problem, method: 'PATCH', body })
   }
 
@@ -130,30 +113,29 @@ class Owners {
   async register(urls, apps) {
     const call = (path, options) => this.askCore(urls, path, options)
     const { clients: saved = [] } = await call(clientsPath)
-    const web = apps.map(id => ssoClient(id, urls))
-    for (const client of [...web, ...nativeClients]) {
-      const known = saved.find(({ client_id }) => client_id === client.client_id)
-      const merged = list => [...new Set([...client[list], ...known?.[list] ?? []])]
-      await call(clientsPath, { body: { ...client, name: known?.name ?? client.name,
-        ...(!client.public && { client_secret: ssoSecret(client.client_id, name => this.store.secret(name)) }),
-        ...(known?.backchannel_logout_uri && { backchannel_logout_uri: known.backchannel_logout_uri }),
-        redirect_uris: merged('redirect_uris'), post_logout_redirect_uris: merged('post_logout_redirect_uris') } })
-    }
+    const clients = ask('make.registrations', { apps, urls: strings(urls), saved: saved.map(client => ({
+      client_id: String(client.client_id), app: '', name: client.name ?? '', public: client.public === true,
+      redirect_uris: texts(client.redirect_uris), post_logout_redirect_uris: texts(client.post_logout_redirect_uris),
+      backchannel_logout_uri: client.backchannel_logout_uri ?? '',
+    })) })
+    for (const { client, secret } of clients)
+      await call(clientsPath, { body: { ...client, ...(secret && { client_secret: this.store.secret(secret) }) } })
   }
 
   /** Opens an app like a browser that is signed in to Core only. Returns the session of the app. */
   async enter(id, urls, coreCookie) {
     const url = urls[id], problem = new Stop('ssoFailed', { app: id })
-    const { client_id, redirect_uris: [callback] } = ssoClient(id, urls)
     const answered = { ready: status => status < 500 }
     await this.until(problem, url, '/api/auth/session', { ready: (status, data) =>
       status < 300 && data?.sso_enabled === true && data.sso_login_url === ssoPath + 'login' })
     const login = await this.until(problem, url, ssoPath + 'login', answered)
     const target = URL.parse(login.location ?? '')
-    if (login.status !== 302 || !target || target.origin + target.pathname !== urls.core + '/authorize' ||
-      target.searchParams.get('client_id') !== client_id || target.searchParams.get('redirect_uri') !== callback) throw problem
+    if (!target || !ask('judge.ssoLogin', { id, urls: strings(urls), login: strings({ status: login.status,
+      address: target.origin + target.pathname, client_id: target.searchParams.get('client_id'),
+      redirect_uri: target.searchParams.get('redirect_uri') }) })) throw problem
     const { location } = await this.until(problem, urls.core, target.pathname + target.search, { ...answered, cookie: coreCookie })
-    if (!location?.startsWith(callback + '?') || !new URL(location).searchParams.get('code')) throw problem
+    if (!ask('judge.ssoReturn', { id, urls: strings(urls),
+      login: strings({ address: location, code: URL.parse(location ?? '')?.searchParams.get('code') }) })) throw problem
     // The code works once, so this request is not repeated.
     const { cookies } = await this.until(problem, url, location.slice(url.length),
       { cookie: login.cookies, attempts: 1, ready: status => status === 302 })
@@ -198,7 +180,7 @@ class Owners {
   /** Sends the first heartbeats, because a new schedule can take several minutes to start. */
   async heartbeat(url) {
     const tokens = heartbeatTokens(name => this.store.secret(name))
-    for (const service of ['worker', 'core', 'bots'])
+    for (const service of heartbeats)
       await this.until(new Stop('heartbeatFailed'), url, '/api/setup/heartbeat',
         { body: { service }, authorization: 'Bearer ' + tokens[`VIBE_${service.toUpperCase()}_TOKEN`] })
   }
@@ -211,13 +193,13 @@ class Owners {
   async verify(target, urls, owner, apps) {
     await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, '/.well-known/openid-configuration', { ready: (status, data) =>
       status < 300 && data?.issuer === urls.core && data.authorization_endpoint === urls.core + '/authorize' })
-    await this.askCore(urls, clientsPath, { accepts: data => nativeClients.every(native =>
-      data?.clients?.some(client => client.client_id === native.client_id && client.public === true)) })
+    await this.askCore(urls, clientsPath, { accepts: data => ask('judge.clients',
+      { items: (data?.clients ?? []).filter(client => client.public === true).map(client => String(client.client_id)) }) })
     await this.askCore(urls, ownerPath, { problem: new Stop('verifyFailed', { app: 'core' }),
       accepts: user => user?.id === 'owner' && user.email?.trim() })
     const coreCookie = await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
     for (const { id: app } of services) {
-      const { health, page, finished } = checks[app]
+      const { health, page } = checks[app]
       const problem = new Stop('verifyFailed', { app })
       const healthy = options => this.until(problem, urls[app], health,
         { ...options, ready: (status, data) => status < 300 && data?.safe_mode !== true })
@@ -233,7 +215,7 @@ class Owners {
       }
       const cookie = app === 'core' ? coreCookie : await this.enter(app, urls, coreCookie)
       await healthy({ cookie })
-      await this.until(problem, urls[app], page, { cookie, ready: (status, data) => status < 300 && finished(data) })
+      await this.until(problem, urls[app], page, { cookie, ready: (status, data) => status < 300 && finished(app, data) })
     }
     // Ends the sessions of the installer in every app. They would also expire by themselves.
     for (const cookie of [coreCookie, this.coreCookie]) if (cookie)

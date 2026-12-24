@@ -1,0 +1,253 @@
+import { field, textField, optionalText, record, stop } from "./json.blasto";
+import { Names, word, only, sized, printable, visible, hostLike, spaced } from "./text.blasto";
+
+/// Email delivery with every possible field. Empty texts are open.
+export interface Mail {
+    provider: string; microsoft: string; from: string; fromName: string; replyTo: string;
+    host: string; port: string; secure: string; user: string; password: string;
+    tenant: string; clientId: string; clientSecret: string; emailSecret: string;
+}
+/// `needsSecret` is set while saving when no sending secret is known yet.
+export interface MailIn { details: Mail; target: string; domain: string; owner: string; needsSecret: boolean; }
+export interface MailFor { mail: Mail; id: string; target: string; accountId: string; }
+
+export function providers(): Names { return { items: ["later", "cloudflare", "gmail", "microsoft", "icloud", "smtp"] }; }
+export function microsoftModes(): Names { return { items: ["smtp", "graph"] }; }
+export function mailApps(): Names { return { items: ["admin", "core", "bots", "pulse", "vibe", "command-center"] }; }
+/// These never leave secrets.json.
+export function mailSecretFields(): Names { return { items: ["password", "clientSecret", "emailSecret"] }; }
+
+export function presetHost(provider: string): string {
+    return match (provider) {
+        "gmail" => "smtp.gmail.com",
+        "microsoft" => "smtp.office365.com",
+        "icloud" => "smtp.mail.me.com",
+        _ => ""
+    };
+}
+
+export function preset(provider: string): string {
+    return field(provider, record([textField("host", presetHost(provider)), field("port", "587"), field("secure", "false")]));
+}
+
+export function presetsJson(): string { return record([preset("gmail"), preset("microsoft"), preset("icloud")]); }
+
+/// The address in lower case, or an empty text when it cannot be one.
+export function emailAddress(value: string): string {
+    const address = value.trim().toLowerCase();
+    if (!sized(address, 5, 254) || spaced(address)) { return ""; }
+    if (const parts: string[] = address.split("@")) {
+        if (parts.length !== 2 || parts[0] === "") { return ""; }
+        const domain = parts[1];
+        for (let i = 1; i + 1 < domain.length; i++) {
+            if ((domain.charAt(i) ?? "") === ".") { return address; }
+        }
+        return "";
+    } else { return ""; }
+}
+
+/// The first text that is not empty.
+export function first(value: string, other: string): string { return value === "" ? other : value; }
+
+export function defaultSender(domain: string, owner: string): string {
+    if (domain !== "") { return "noreply@" + domain; }
+    return first(emailAddress(owner), "noreply@example.com");
+}
+
+export function mailDefaults(target: string, domain: string, owner: string): string {
+    const from = defaultSender(domain, owner);
+    return record([textField("provider", target === "cloudflare" ? "cloudflare" : "later"), textField("from", from),
+        textField("fromName", "Blasto"), textField("replyTo", from)]);
+}
+
+/// What the front ends ask for, in order.
+export function mailFields(provider: string, microsoft: string): Names {
+    if (provider === "cloudflare") { return { items: ["from"] }; }
+    if (provider === "microsoft" && microsoft === "graph") { return { items: ["tenant", "clientId", "clientSecret", "from"] }; }
+    if (provider === "smtp") { return { items: ["host", "port", "secure", "user", "password", "from"] }; }
+    if (presetHost(provider) !== "") { return { items: ["user", "password", "from"] }; }
+    const none: string[] = [];
+    return { items: none };
+}
+
+/// Where secrets.json keeps the one secret of a provider, and the field it belongs to.
+export function mailCredential(provider: string, microsoft: string): string {
+    if (provider === "microsoft" && microsoft === "graph") {
+        return record([textField("store", "emailGraph"), textField("field", "clientSecret")]);
+    }
+    if (provider === "cloudflare") { return record([textField("store", "emailCloudflare"), textField("field", "emailSecret")]); }
+    return record([textField("store", "emailPassword"), textField("field", "password")]);
+}
+
+export function microsoftId(value: string): boolean { return sized(value, 1, 64) && only(value, word() + ".-"); }
+
+export function sender(input: MailIn, microsoft: string): string {
+    const details = input.details;
+    const own = first(emailAddress(details.from), emailAddress(details.user));
+    const from = first(own, defaultSender(input.domain, input.owner));
+    return [textField("provider", details.provider), textField("from", from),
+        textField("fromName", first(details.fromName.trim(), "Blasto")),
+        textField("replyTo", first(emailAddress(details.replyTo), from))].join(",") +
+        (microsoft === "" ? "" : "," + textField("microsoft", microsoft));
+}
+
+export function smtpChoice(details: Mail, saved: string): string {
+    const known = presetHost(details.provider);
+    const host = first(details.host.trim(), known).toLowerCase();
+    if (!hostLike(host, ".-")) { return stop("emailDetails"); }
+    if (const port = u16(first(details.port, "587"))) {
+        if (port === 0) { return stop("emailDetails"); }
+        const secure = details.secure === "true" || details.secure === "yes" || (known === "" && port === 465);
+        const user = details.user.trim();
+        if (!visible(user, 128)) { return stop("emailDetails"); }
+        if (!printable(details.password, 256)) { return stop("emailPassword"); }
+        return record([saved, textField("host", host), field("port", port.toString()), field("secure", secure.toString()),
+            textField("user", user), textField("password", details.password)]);
+    } else { return stop("emailDetails"); }
+}
+
+/// Checks and completes what a person entered.
+export function mailChoice(input: MailIn): string {
+    const details = input.details;
+    if (details.provider === "" || details.provider === "later") { return record([textField("provider", "later")]); }
+    if (!providers().items.includes(details.provider)) { return stop("emailDetails"); }
+    const mode = microsoftModes().items.includes(details.microsoft) ? details.microsoft : "smtp";
+    const microsoft = details.provider === "microsoft" ? mode : "";
+    const saved = sender(input, microsoft);
+    if (details.provider === "cloudflare") {
+        const secret = details.emailSecret.trim();
+        if (secret !== "" && (secret.length < 8 || !printable(secret, 256))) { return stop("emailDetails"); }
+        if (secret === "" && input.needsSecret && input.target === "on-premise") { return stop("emailDetails"); }
+        return record([saved, optionalText("emailSecret", secret)]);
+    }
+    if (microsoft === "graph") {
+        const tenant = details.tenant.trim();
+        const client = details.clientId.trim();
+        const secret = details.clientSecret.trim();
+        if (!microsoftId(tenant) || !microsoftId(client) || !printable(secret, 256)) { return stop("emailDetails"); }
+        return record([saved, textField("tenant", tenant), textField("clientId", client), textField("clientSecret", secret)]);
+    }
+    return smtpChoice(details, saved);
+}
+
+/// How the apps call the provider. The two ways of Microsoft 365 have names of their own.
+export function providerName(mail: Mail): string {
+    if (mail.provider !== "microsoft") { return mail.provider; }
+    return mail.microsoft === "graph" ? "microsoft-graph" : "microsoft-smtp";
+}
+
+export function delivers(mail: Mail): boolean { return mail.provider !== "" && mail.provider !== "later"; }
+export function graph(mail: Mail): boolean { return mail.provider === "microsoft" && mail.microsoft === "graph"; }
+
+/// These Node adapters require implicit TLS for authentication. Admin and Pulse reject STARTTLS at startup.
+export function implicitTls(request: MailFor): boolean {
+    const strict = request.id === "admin" || request.id === "bots" || request.id === "pulse";
+    return strict && request.target === "on-premise" && request.mail.secure !== "true";
+}
+
+/// Settings for apps that send mail. Secrets stay out of them.
+export function mailVars(request: MailFor): Map<string, string> {
+    const mail = request.mail;
+    const vars = new Map<string, string>();
+    if (!delivers(mail)) { return vars; }
+    const core = request.id === "core";
+    vars.set("EMAIL_PROVIDER", providerName(mail));
+    vars.set("EMAIL_FROM", mail.from);
+    vars.set("EMAIL_FROM_NAME", mail.fromName);
+    vars.set("EMAIL_REPLY_TO", mail.replyTo);
+    if (mail.provider === "cloudflare") {
+        if (request.target !== "cloudflare") { vars.set("CLOUDFLARE_ACCOUNT_ID", request.accountId); }
+        return vars;
+    }
+    if (graph(mail)) {
+        vars.set("GRAPH_TENANT_ID", mail.tenant);
+        vars.set("GRAPH_CLIENT_ID", mail.clientId);
+        return vars;
+    }
+    if (core && mail.provider === "icloud") {
+        // iCloud has a different username field on each target.
+        vars.set("EMAIL_PROVIDER", "apple");
+        vars.set(request.target === "cloudflare" ? "EMAIL_USERNAME" : "EMAIL", mail.user);
+        return vars;
+    }
+    const strict = implicitTls(request);
+    if (strict && mail.provider !== "gmail") { return vars; }
+    vars.set("SMTP_HOST", mail.host);
+    vars.set("SMTP_PORT", strict ? "465" : mail.port);
+    vars.set("SMTP_SECURE", strict ? "true" : mail.secure);
+    if (core) { vars.set("EMAIL_PROVIDER", mail.provider); }
+    vars.set(core ? "SMTP_USERNAME" : "SMTP_USER", mail.user);
+    return vars;
+}
+
+export function mailSecrets(request: MailFor): Map<string, string> {
+    const mail = request.mail;
+    const secrets = new Map<string, string>();
+    if (!delivers(mail)) { return secrets; }
+    if (mail.provider === "cloudflare") {
+        if (request.target !== "cloudflare" && mail.emailSecret !== "") { secrets.set("CLOUDFLARE_EMAIL_API_TOKEN", mail.emailSecret); }
+        return secrets;
+    }
+    if (graph(mail)) {
+        secrets.set("GRAPH_CLIENT_SECRET", mail.clientSecret);
+        return secrets;
+    }
+    if (request.id === "core") {
+        // Both Core runtimes use APP_PASSWORD for presets.
+        secrets.set(mail.provider === "smtp" ? "SMTP_PASSWORD" : "APP_PASSWORD", mail.password);
+        return secrets;
+    }
+    if (implicitTls(request) && mail.provider !== "gmail") { return secrets; }
+    secrets.set("SMTP_PASS", mail.password);
+    return secrets;
+}
+
+/// A Worker sends through a binding of its own instead of a password.
+export function mailBinding(request: MailFor): boolean {
+    return request.mail.provider === "cloudflare" && request.target === "cloudflare";
+}
+
+export function appMail(request: MailFor): string {
+    return record([field("vars", JSON.stringify(mailVars(request))), field("secrets", JSON.stringify(mailSecrets(request))),
+        field("sendEmail", mailBinding(request).toString())]);
+}
+
+/// The example file next to an install. It never contains a password or secret.
+export function mailTemplate(mail: Mail): string {
+    const top = [
+        "# Email delivery for a self-hosted Blasto install.",
+        "# The installer adapts these settings for each app. Keep passwords and secrets out of logs.",
+        "# EMAIL_PROVIDER is later, cloudflare, gmail, microsoft-smtp, microsoft-graph, icloud or smtp.",
+        "EMAIL_PROVIDER=" + first(providerName(mail), "later"),
+        "EMAIL_FROM=" + mail.from,
+        "EMAIL_FROM_NAME=" + first(mail.fromName, "Blasto"),
+        "EMAIL_REPLY_TO=" + mail.replyTo,
+        "",
+        "# Cloudflare Email Sending. Workers use the EMAIL binding. Self-hosted apps receive the account and sending secret.",
+        "CLOUDFLARE_ACCOUNT_ID=",
+        "CLOUDFLARE_EMAIL_API_TOKEN=",
+        ""
+    ];
+    const smtp = [
+        "# Gmail uses smtp.gmail.com on port 587 or port 465 for implicit TLS. Use an app password.",
+        "# Microsoft 365 SMTP uses smtp.office365.com on port 587.",
+        "# Apple iCloud SMTP uses smtp.mail.me.com on port 587. Use an app-specific password.",
+        "# Admin, Bots and Pulse require implicit TLS with a password.",
+        "# Core uses SMTP_USERNAME with SMTP_PASSWORD for custom SMTP or APP_PASSWORD for Gmail and Microsoft.",
+        "# For iCloud, self-hosted Core uses EMAIL_PROVIDER=apple with EMAIL and APP_PASSWORD.",
+        "SMTP_HOST=" + mail.host,
+        "SMTP_PORT=" + mail.port,
+        "SMTP_SECURE=" + mail.secure,
+        "SMTP_USER=" + mail.user,
+        "SMTP_PASS=",
+        ""
+    ];
+    const microsoft = [
+        "# Microsoft 365 Graph.",
+        "GRAPH_TENANT_ID=" + mail.tenant,
+        "GRAPH_CLIENT_ID=" + mail.clientId,
+        "GRAPH_CLIENT_SECRET=",
+        ""
+    ];
+    return [top.join("\n"), smtp.join("\n"), microsoft.join("\n")].join("\n");
+}

@@ -6,7 +6,7 @@ const path = require('node:path')
 const { parseArgs } = require('node:util')
 const tar = require('tar')
 
-const rawFile = /\.(map|py|tsx|[cm]?ts)$/i
+const rawFile = /\.(map|py|tsx|[cm]?ts|blasto)$/i
 const testPath = /(^|\/)(tests?|specs?|__tests__)\/|\.(test|spec)\.\w+$/i
 const sourcePath = /(^|\/)(src|bin|scripts)\//
 const readable = /\.([cm]?js|css|html)$/i
@@ -50,7 +50,7 @@ const minifiedProblem = ({ name, read }) => workerFile.test(name) && /^([ \t]+\S
 
 function verifyAsar(file) {
   report(file, readAsar(file), ['dist-app/main.js', 'dist-app/preload.js', 'dist-app/cli.js', 'dist-app/renderer/index.html',
-    'dist-app/workers/vibe-heartbeat.mjs', 'dist-app/workers/file-server.mjs'], entry => {
+    'dist-app/workers/vibe-heartbeat.mjs', 'dist-app/workers/file-server.mjs', 'generated/blasto/program.wasm'], entry => {
     // Published dependencies keep their own folder names, such as wrangler/bin.
     if (entry.name.startsWith('node_modules/')) return runtimeSource.test(entry.name) ? undefined : rawProblem(entry)
     return rawProblem(entry) ?? testProblem(entry) ?? (sourcePath.test(entry.name) ? `${entry.name} is raw source` : mapProblem(entry) ?? minifiedProblem(entry))

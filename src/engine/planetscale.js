@@ -1,13 +1,13 @@
 const fs = require('node:fs')
 const path = require('node:path')
+const { ask, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 const { download, sha256 } = require('./packages')
 const pinned = require('./pscale.json')
 
 const billing = fs.readFileSync(path.join(__dirname, 'sql/billing.mysql.sql'), 'utf8')
-const name = 'blasto'
-const branch = 'main'
-const size = 'PS_10'
+// blasto/planetscale.blasto has the commands for PlanetScale's own tool.
+const { managedName: name, managedSize: size } = constants()
 
 const parse = text => { try { return JSON.parse(text) } catch { throw new Stop('databaseProvider') } }
 
@@ -40,15 +40,15 @@ class PlanetScale {
     return binary
   }
 
-  async pscale(args, options) {
-    return this.run(await this.tool(), [...args, '--format', 'json'], options)
+  async pscale(action, { org = '', stamp = '', ...options } = {}) {
+    return this.run(await this.tool(), ask('ask.managed', { action, org, stamp }), options)
   }
 
   async signIn(ui) {
-    const check = await this.pscale(['auth', 'check'], { allowFailure: true })
+    const check = await this.pscale('check', { allowFailure: true })
     if (!check.code) return
     let output = ''
-    const { code } = await this.pscale(['auth', 'login'], { allowFailure: true, onOutput(text) {
+    const { code } = await this.pscale('login', { allowFailure: true, onOutput(text) {
       output += text
       const url = output.match(/"verification_url":\s*"(https:\/\/[^"]+)"/)?.[1]
       const user = output.match(/"user_code":\s*"([^"]+)"/)?.[1]
@@ -61,13 +61,13 @@ class PlanetScale {
   }
 
   async organization(ui) {
-    const list = parse((await this.pscale(['org', 'list'])).stdout).map(org => org.name)
+    const list = parse((await this.pscale('organizations')).stdout).map(org => org.name)
     if (!list.length) throw new Stop('databaseNoOrganization')
     return list.length === 1 ? list[0] : ui.choose('organization', list.map(value => ({ value, label: value })))
   }
 
   async price(org) {
-    const { code, stdout } = await this.pscale(['size', 'cluster', 'list', '--engine', 'mysql', '--org', org], { allowFailure: true })
+    const { code, stdout } = await this.pscale('sizes', { org, allowFailure: true })
     const row = code ? null : parse(stdout).find(item => item.name === size)
     return typeof row?.rate === 'number' ? '$' + row.rate : null
   }
@@ -80,7 +80,7 @@ class PlanetScale {
     const org = state.mysqlOrganization ?? await this.organization(ui)
     if (!state.mysqlOrganization) {
       if (!await ui.confirm('databaseCost', { price: await this.price(org) })) throw new Stop('databaseDeclined')
-      const existing = await this.pscale(['database', 'show', name, '--org', org], { allowFailure: true })
+      const existing = await this.pscale('show', { org, allowFailure: true })
       if (!existing.code) throw new Stop('databaseExists', { name })
       onCreate()
       // Cloudflare signs a short-lived permission to bill this database to the customer's account.
@@ -88,13 +88,11 @@ class PlanetScale {
         { env: { CLOUDFLARE_ACCOUNT_ID: accountId } })
       const { signature } = parse(proof)
       this.remember(signature)
-      await this.pscale(['database', 'create', name, '--org', org, '--engine', 'mysql', '--cluster-size', size,
-        '--cloudflare-billing', '@-'], { input: proof })
+      await this.pscale('create', { org, input: proof })
       this.store.update({ mysqlOrganization: org })
     }
     await this.ready(org)
-    // The apps create their own tables, which needs the admin role on this one database.
-    const { stdout } = await this.pscale(['password', 'create', name, branch, 'blasto-stack-' + Date.now(), '--role', 'admin', '--org', org])
+    const { stdout } = await this.pscale('password', { org, stamp: String(Date.now()) })
     const login = parse(stdout)
     const access = { host: login.access_host_url, user: login.username, password: login.plain_text, database: name }
     if (!access.host || !access.user || !access.password) throw new Stop('databaseProvider')
@@ -107,7 +105,7 @@ class PlanetScale {
 
   async ready(org) {
     for (let attempt = 0; attempt < 60; attempt++) {
-      const { code, stdout } = await this.pscale(['branch', 'show', name, branch, '--org', org], { allowFailure: true })
+      const { code, stdout } = await this.pscale('branch', { org, allowFailure: true })
       if (!code && parse(stdout).ready) return
       await this.sleep(10000)
     }

@@ -1,0 +1,110 @@
+// Character rules shared by the checks. All of them are ASCII unless they say otherwise.
+
+export interface Names { items: string[]; }
+
+export function lowercase(): string { return "abcdefghijklmnopqrstuvwxyz"; }
+export function digits(): string { return "0123456789"; }
+export function word(): string { return lowercase() + lowercase().toUpperCase() + digits() + "_"; }
+
+export function only(value: string, alphabet: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        if (!alphabet.includes(value.charAt(i) ?? "")) { return false; }
+    }
+    return true;
+}
+
+export function sized(value: string, least: u32, most: u32): boolean {
+    return value.length >= least && value.length <= most;
+}
+
+/// Characters from the first to the last one, both included.
+export function within(value: string, first: string, last: string): boolean {
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charAt(i) ?? "";
+        if (c < first || c > last) { return false; }
+    }
+    return true;
+}
+
+/// Visible ASCII and spaces. Drivers encode other characters differently.
+export function printable(value: string, most: u32): boolean {
+    return sized(value, 1, most) && within(value, " ", "~");
+}
+
+export function visible(value: string, most: u32): boolean {
+    return sized(value, 1, most) && within(value, "!", "~");
+}
+
+/// Starts and ends with a letter or digit and has only the extra characters in between.
+export function hostLike(host: string, extra: string): boolean {
+    const edge = lowercase() + digits();
+    if (host === "" || !only(host, edge + extra)) { return false; }
+    return edge.includes(host.charAt(0) ?? "-") && edge.includes(host.charAt(host.length - 1) ?? "-");
+}
+
+/// Every kind of space that Unicode knows, as UTF-8.
+export function spaces(): string {
+    const ascii = "090a0b0c0d20";
+    const wide = "c2a0e19a80e28080e28081e28082e28083e28084e28085e28086e28087e28088e28089e2808ae280a8e280a9e280afe2819fe38080efbbbf";
+    return Bytes.toString(Bytes.fromHex(ascii + wide)) ?? " ";
+}
+
+export function spaced(value: string): boolean {
+    const blank = spaces();
+    for (let i = 0; i < value.length; i++) {
+        if (blank.includes(value.charAt(i) ?? "")) { return true; }
+    }
+    return false;
+}
+
+/// Control characters, including the ones between U+007F and U+009F.
+export function controlled(value: string): boolean {
+    const first = Bytes.toString(Bytes.fromHex("7f")) ?? "";
+    const last = Bytes.toString(Bytes.fromHex("c29f")) ?? "";
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charAt(i) ?? "";
+        if (c < " " || (c >= first && c <= last)) { return true; }
+    }
+    return false;
+}
+
+/// The length that Core and browsers count, where an emoji takes two places.
+export function units(value: string): u32 {
+    let count = 0;
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charAt(i) ?? "";
+        count += c.bytes() === 4 ? 2 : 1;
+    }
+    return count;
+}
+
+/// Percent-encoding for one part of an address, the same as encodeURIComponent.
+export function percent(value: string): string {
+    const plain = word() + "-.!~*'()";
+    let out: string[] = [];
+    for (let i = 0; i < value.length; i++) {
+        const c = value.charAt(i) ?? "";
+        if (plain.includes(c)) { out.push(c); } else {
+            const hex = Bytes.toHex(Bytes.fromString(c)).toUpperCase();
+            for (let at = 0; at < hex.length; at += 2) {
+                out.push("%" + hex.substr(i64(at), 2));
+            }
+        }
+    }
+    return out.join("");
+}
+
+/// Lay the second map over the first one.
+export function over(base: Map<string, string>, more: Map<string, string>): Map<string, string> {
+    const all = new Map<string, string>();
+    for (const [name, value] of base) { all.set(name, value); }
+    for (const [name, value] of more) { all.set(name, value); }
+    return all;
+}
+
+/// Adds one entry, unless its value is empty.
+export function filled(base: Map<string, string>, name: string, value: string): Map<string, string> {
+    const all = over(base, new Map<string, string>());
+    if (value !== "") { all.set(name, value); }
+    return all;
+}

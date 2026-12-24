@@ -1,0 +1,44 @@
+import { field, textField, record } from "./json.blasto";
+import { apps, targets, databaseChoices, companionsJson, d1TablesJson, databaseNames, mysqlCa, dockerHost, aiKeyNames, ignoredCredentials } from "./catalog.blasto";
+import { storages, fileServerPort, objectPath, r2Bucket, cloudNames } from "./storage.blasto";
+import { providers, microsoftModes, mailApps, mailSecretFields, presetsJson } from "./email.blasto";
+import { heartbeatServices } from "./settings.blasto";
+import { d1Permission } from "./cloudflare.blasto";
+import { privateNetworks, signInProblems, cloudflareProblems, permissionChecks } from "./mysql.blasto";
+import { managedName, managedSize } from "./planetscale.blasto";
+import { ssoPath, nativeClientsJson, checksJson, signInPathsJson } from "./owners.blasto";
+import { accountServer, answerProblems } from "./account.blasto";
+import { requiredArtifacts } from "./install.blasto";
+import { demoJson } from "./demo.blasto";
+
+export function names(name: string, items: string[]): string { return field(name, JSON.stringify(items)); }
+
+/// Every fixed value that the bridge and the front ends need. The bridge reads it once.
+export function constants(): string {
+    const catalog = [
+        field("apps", JSON.stringify(apps().items)), names("targets", targets().items), names("databases", databaseChoices().items),
+        field("companions", companionsJson()), field("d1Tables", d1TablesJson()), names("databaseNames", databaseNames().items),
+        textField("mysqlCa", mysqlCa()), textField("dockerHost", dockerHost()), names("aiKeyNames", aiKeyNames().items),
+        names("ignoredCredentials", ignoredCredentials().items), names("artifacts", requiredArtifacts().items),
+        textField("accountServer", accountServer()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
+    ];
+    const storage = [
+        names("storages", storages().items), field("fileServerPort", fileServerPort().toString()),
+        textField("objectPath", objectPath()), textField("r2Bucket", r2Bucket()),
+        field("cloudNames", record(storages().items.map(id => field(id, JSON.stringify(cloudNames(id).items)))))
+    ];
+    const email = [
+        names("providers", providers().items), names("microsoftModes", microsoftModes().items), names("mailApps", mailApps().items),
+        names("mailSecretFields", mailSecretFields().items), field("presets", presetsJson())
+    ];
+    const databases = [
+        names("privateNetworks", privateNetworks().items), field("signInProblems", JSON.stringify(signInProblems())),
+        field("cloudflareProblems", JSON.stringify(cloudflareProblems())), names("permissionChecks", permissionChecks().items),
+        textField("managedName", managedName()), textField("managedSize", managedSize()), textField("d1Permission", d1Permission())
+    ];
+    const signIn = [
+        textField("ssoPath", ssoPath()), field("nativeClients", nativeClientsJson()), field("checks", checksJson()),
+        field("signInPaths", signInPathsJson())
+    ];
+    return record([catalog.join(","), storage.join(","), email.join(","), databases.join(","), signIn.join(",")]);
+}

@@ -1,0 +1,80 @@
+import { field, textField, record, stop } from "./json.blasto";
+import { Names } from "./text.blasto";
+
+/// The choice as it arrives. Empty texts are open, and `servers` is a whole number or anything else for a mistake.
+export interface StorageIn { storage: string; dir: string; servers: string; }
+
+export function storages(): Names { return { items: ["local", "node", "r2", "s3", "azure_blob", "gcs"] }; }
+export function fileServerPort(): u32 { return 8090; }
+export function objectPath(): string { return "/data/objects"; }
+export function r2Bucket(): string { return "blasto-objects"; }
+export function maxFileServers(): u32 { return 8; }
+
+/// The number of file servers, or 0 when it is not allowed.
+export function serverCount(choice: StorageIn): u32 {
+    if (choice.storage !== "node") { return 0; }
+    if (choice.servers === "") { return 2; }
+    if (const count = u32(choice.servers)) { return count > maxFileServers() ? 0 : count; } else { return 0; }
+}
+
+/// Fills the optional storage choice. Local disk is the default and needs no cloud account.
+export function storageChoice(choice: StorageIn): string {
+    if (!storages().items.includes(choice.storage)) { return stop("choiceInvalid"); }
+    const local = choice.storage === "local" && choice.dir !== "";
+    if (local && choice.dir.includes(Bytes.toString(Bytes.fromHex("00")) ?? "")) { return stop("storageDirInvalid"); }
+    const count = serverCount(choice);
+    if (choice.storage === "node" && count === 0) { return stop("choiceInvalid"); }
+    return record([
+        textField("storage", choice.storage),
+        field("storageDir", local ? JSON.stringify(choice.dir) : "null"),
+        field("fileServers", choice.storage === "node" ? count.toString() : "null")
+    ]);
+}
+
+export function fileServerIds(count: u32): Names {
+    let ids: string[] = [];
+    for (let number = 1; number <= count; number++) { ids.push(`file-server-${number}`); }
+    return { items: ids };
+}
+
+/// Cloud settings that may already be in the environment. The installer never asks for them.
+export function cloudNames(storage: string): Names {
+    if (storage === "s3") {
+        return { items: ["S3_ENDPOINT", "S3_ACCESS_KEY_ID", "S3_SECRET_ACCESS_KEY", "S3_SESSION_TOKEN", "S3_BUCKET", "S3_REGION"] };
+    }
+    if (storage === "azure_blob") {
+        return { items: ["AZURE_STORAGE_ACCOUNT", "AZURE_STORAGE_CONTAINER", "AZURE_STORAGE_SAS_TOKEN", "AZURE_BLOB_ENDPOINT"] };
+    }
+    if (storage === "gcs") { return { items: ["GCS_BUCKET", "GCS_PROJECT_ID", "GCS_ACCESS_TOKEN", "GCS_ENDPOINT"] }; }
+    if (storage === "r2") {
+        return { items: ["R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "S3_ENDPOINT"] };
+    }
+    const none: string[] = [];
+    return { items: none };
+}
+
+/// Every app gets the same storage settings. The token of the file servers is a secret and is not in here.
+export function objectVars(choice: StorageIn, target: string): Map<string, string> {
+    const vars = new Map<string, string>();
+    if (choice.storage === "") { return vars; }
+    const here = target === "on-premise";
+    vars.set("OBJECT_STORAGE_BACKEND", choice.storage);
+    if (choice.storage === "local") {
+        vars.set("OBJECT_STORAGE_PATH", here ? objectPath() : choice.dir === "" ? "objects" : choice.dir);
+    }
+    if (choice.storage === "node") {
+        if (here) { vars.set("FILE_SERVER_URL", `http://127.0.0.1:${fileServerPort()}`); }
+        vars.set("OBJECT_STORAGE_NODES", serverCount(choice).toString());
+    }
+    if (choice.storage === "r2") { vars.set("R2_BUCKET_NAME", r2Bucket()); }
+    return vars;
+}
+
+export function objectSecrets(choice: StorageIn, cloud: Map<string, string>, token: string): Map<string, string> {
+    const values = new Map<string, string>();
+    for (const name of cloudNames(choice.storage).items) {
+        if (const value = cloud.get(name)) { values.set(name, value); } else { continue; }
+    }
+    if (choice.storage === "node") { values.set("FILE_SERVER_TOKEN", token); }
+    return values;
+}

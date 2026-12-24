@@ -1,6 +1,7 @@
 const fs = require('node:fs')
 const crypto = require('node:crypto')
 const path = require('node:path')
+const { ask, strings } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 
 const sha256 = data => crypto.createHash('sha256').update(data).digest('hex')
@@ -29,7 +30,7 @@ async function unpackPackage({ store, fetch }, id, item) {
     fs.rmSync(archive)
   }
   const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'))
-  if (manifest.schema !== 'blasto.stack.package.v1' || manifest.id !== id) throw new Stop('downloadDamaged')
+  if (!ask('ask.package', strings({ schema: manifest.schema, id: manifest.id, wanted: id }))) throw new Stop('downloadDamaged')
   return { dir, manifest }
 }
 

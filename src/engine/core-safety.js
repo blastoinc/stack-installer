@@ -1,24 +1,15 @@
 const crypto = require('node:crypto')
-const { Stop } = require('./stop')
+const { ask, strings } = require('../blasto-runtime')
 
-const mode = 'enforce'
-
-function safetyMode(env) {
-  if ((env.BLASTO_CORE_SAFETY ?? '1') !== '1' ||
-    (env.CORE_SAFETY_MODE ?? mode) !== mode ||
-    (env.CORE_SAFETY_FAIL_MODE ?? 'closed') !== 'closed') throw new Stop('safetyConfig')
-  return mode
-}
+// The policy is in blasto/install.blasto. This file only creates and keeps the key.
+const safetyMode = ({ BLASTO_CORE_SAFETY, CORE_SAFETY_MODE, CORE_SAFETY_FAIL_MODE }) =>
+  ask('ask.safetyMode', strings({ BLASTO_CORE_SAFETY, CORE_SAFETY_MODE, CORE_SAFETY_FAIL_MODE })).mode
 
 function safetySettings(store) {
   const key = store.secret('safetyKey', () =>
     JSON.stringify(crypto.generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' })))
-  const publicKey = crypto.createPublicKey({ key: JSON.parse(key), format: 'jwk' })
-  return {
-    core: { BLASTO_CORE_SAFETY_PUBLIC_KEY: publicKey.export({ format: 'jwk' }).x, BLASTO_CORE_SAFETY_REQUIRED: 'true' },
-    vars: { CORE_SAFETY_MODE: mode, CORE_SAFETY_FAIL_MODE: 'closed' },
-    secrets: { SIGNING_JWK: key },
-  }
+  const publicKey = crypto.createPublicKey({ key: JSON.parse(key), format: 'jwk' }).export({ format: 'jwk' }).x
+  return ask('ask.safety', { key, publicKey })
 }
 
 module.exports = { safetyMode, safetySettings }

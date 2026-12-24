@@ -1,0 +1,11 @@
+import { StorageIn } from "./storage.blasto";
+
+/// The shapes that several operations share. Everything is text, because the bridge passes on what people typed.
+export interface Listed { name: string; items: string[]; }
+export interface Named { name: string; values: Map<string, string>; }
+export interface Pair { saved: Map<string, string>; chosen: Map<string, string>; }
+export interface ObjectsIn { storage: StorageIn; target: string; cloud: Map<string, string>; token: string; }
+export interface LoginIn { id: string; login: Map<string, string>; urls: Map<string, string>; }
+
+/// A value of a request, or an empty text.
+export function part(values: Map<string, string>, name: string): string { return values.get(name) ?? ""; }

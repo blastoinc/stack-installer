@@ -1,0 +1,28 @@
+// Builds JSON documents piece by piece, because a record cannot leave out a field.
+
+export function field(name: string, json: string): string {
+    return JSON.stringify(name) + ":" + json;
+}
+
+export function textField(name: string, value: string): string {
+    return field(name, JSON.stringify(value));
+}
+
+/// Leave the field out when there is nothing to say.
+export function optionalText(name: string, value: string): string {
+    return value === "" ? "" : textField(name, value);
+}
+
+/// Empty pieces are left out.
+export function record(fields: string[]): string {
+    return "{" + fields.filter(item => item !== "").join(",") + "}";
+}
+
+export function list(items: string[]): string {
+    return "[" + items.filter(item => item !== "").join(",") + "]";
+}
+
+/// An expected problem. The bridge turns it into a Stop error with a sentence from the locale catalogs.
+export function stop(code: string): string {
+    return record([textField("problem", code)]);
+}

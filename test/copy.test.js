@@ -6,6 +6,7 @@ const { catalogs, explain, translator, databaseKey, taskName } = require('../src
 const { Installer, Stop, targets, databases, storages, emailProviders } = require('../src/engine')
 const { storageKey } = require('../src/shared/i18n')
 const { signInProblems, cloudflareProblems } = require('../src/engine/mysql')
+const { constants } = require('../src/blasto-runtime')
 
 const root = path.join(__dirname, '../src')
 const read = dir => fs.readdirSync(dir, { recursive: true }).filter(name => name.endsWith('.js'))
@@ -21,7 +22,10 @@ test('both languages have the same keys and placeholders', () => {
 })
 
 test('every error and text used in the code is translated', () => {
-  for (const [, code] of read(path.join(root, 'engine')).matchAll(/new Stop\('(\w+)'/g))
+  const blasto = path.join(root, '../blasto')
+  const rules = fs.readdirSync(blasto).map(name => fs.readFileSync(path.join(blasto, name), 'utf8')).join('\n')
+  assert.match(rules, /stop\("domainInvalid"\)/)
+  for (const [, code] of [...read(path.join(root, 'engine')).matchAll(/new Stop\('(\w+)'/g), ...rules.matchAll(/\bstop\("(\w+)"\)/g)])
     assert.ok(catalogs.en['error.' + code], 'error.' + code)
   const surfaces = read(path.join(root, 'cli')) + read(path.join(root, 'gui'))
   for (const [, key] of surfaces.matchAll(/(?:\bt|text|heading|button)\('([\w.-]+\.[\w-]+)'/g))
@@ -30,8 +34,8 @@ test('every error and text used in the code is translated', () => {
     assert.ok(catalogs.en[key], key)
 })
 
-test('every answer from a customer\'s MySQL server is translated', () => {
-  for (const code of [...Object.values(signInProblems), ...Object.values(cloudflareProblems)])
+test('every answer from a customer\'s MySQL server and from the account server is translated', () => {
+  for (const code of [...Object.values(signInProblems), ...Object.values(cloudflareProblems), ...constants().accountProblems])
     assert.ok(catalogs.en['error.' + code], 'error.' + code)
   for (const target of targets) for (const database of databases) for (const suffix of ['', 'Hint'])
     assert.ok(catalogs.en[databaseKey(target, database) + suffix])

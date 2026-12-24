@@ -1,0 +1,224 @@
+import { field, record } from "./json.blasto";
+import { Names, percent, over, filled } from "./text.blasto";
+import { appIds, appPort, linksFor, ssoApps, ssoSecret, underscored, mysqlCa } from "./catalog.blasto";
+import { StorageIn, objectVars, objectSecrets } from "./storage.blasto";
+import { Mail, MailFor, mailVars, mailSecrets, mailBinding } from "./email.blasto";
+
+/// The customer's own MySQL server. Without an address the install brings its own. `ca` tells that a certificate file comes along.
+export interface Server {
+    host: string; port: string; database: string; user: string; password: string; encryption: string; address: string; ca: boolean;
+}
+
+/// Everything the apps are told. `secrets` holds the names from secretNames, and `d1` is empty unless Core uses D1 on-premise.
+export interface SettingsIn {
+    target: string; database: string; local: boolean; accountId: string;
+    license: Map<string, string>; urls: Map<string, string>; secrets: Map<string, string>; aiKeys: Map<string, string>;
+    storage: StorageIn; cloud: Map<string, string>; mail: Mail; mysql: Server; d1: Map<string, string>;
+}
+
+/// The values an install needs from secrets.json. The bridge creates the missing ones once.
+export function secretNames(target: string, core: string, storage: string, ownServer: boolean): Names {
+    let names = ["inviteService", "coreToken", "coreKey", "coreInvite", "vibeWorkerToken", "vibeBotsToken"];
+    if (target === "cloudflare") { names.push("vibeOwner"); }
+    if (target === "on-premise" && !ownServer) { names.push("mysql"); }
+    if (storage === "node") { names.push("fileServerToken"); }
+    for (const id of ssoApps(target, core).items) { names.push(ssoSecret(id)); }
+    return { items: names };
+}
+
+export function secret(input: SettingsIn, name: string): string { return input.secrets.get(name) ?? ""; }
+
+export function licensed(input: SettingsIn): Map<string, string> {
+    const vars = new Map<string, string>();
+    vars.set("ADMIN_PUBLIC_URL", input.license.get("server") ?? "");
+    vars.set("LICENSE_ED25519_PUBLIC_KEY", input.license.get("public_key") ?? "");
+    return filled(vars, "LICENSE_TENANT_ID", input.license.get("tenant_id") ?? "");
+}
+
+/// The services that report to Vibe, in the order of their heartbeats. The value is the name in secrets.json.
+export function heartbeatSecret(service: string): string {
+    return match (service) { "worker" => "vibeWorkerToken", "core" => "coreToken", "bots" => "vibeBotsToken", _ => "" };
+}
+export function heartbeatServices(): Names { return { items: ["worker", "core", "bots"] }; }
+export function heartbeatName(service: string): string { return `VIBE_${service.toUpperCase()}_TOKEN`; }
+
+/// Vibe checks Core heartbeats against CORE_API_TOKEN first. All senders must use the same value.
+export function heartbeatTokens(secrets: Map<string, string>): Map<string, string> {
+    const tokens = new Map<string, string>();
+    for (const service of heartbeatServices().items) {
+        tokens.set(heartbeatName(service), secrets.get(heartbeatSecret(service)) ?? "");
+    }
+    return tokens;
+}
+
+/// The variables of one app on Cloudflare. `database` is "hyperdrive" or "d1".
+export function workerVars(id: string, input: SettingsIn): Map<string, string> {
+    const urls = input.urls;
+    let vars = id === "admin" ? new Map<string, string>() : licensed(input);
+    if (id === "admin") {
+        vars.set("BLASTO_DATABASE", input.database);
+        vars.set("ADMIN_PUBLIC_URL", urls.get("admin") ?? "");
+    }
+    if (id !== "admin" && id !== "command-center") { vars.set("ADMIN_API_URL", urls.get("admin") ?? ""); }
+    if (id === "core") {
+        vars.set("BLASTO_DATABASE", input.database === "d1" ? "d1" : "hyperdrive_mysql");
+        vars.set("BLASTO_PUBLIC_URL", urls.get("core") ?? "");
+    }
+    if (id === "bots") { vars.set("DATABASE_PROVIDER", input.database); }
+    if (id === "pulse" || id === "command-center") { vars.set("STORAGE_BACKEND", input.database); }
+    if (id === "vibe") {
+        vars.set("VIBE_DATABASE", input.database);
+        vars.set("BLASTO_ADMIN_URL", input.license.get("server") ?? "");
+    }
+    return over(vars, linksFor(id, urls));
+}
+
+/// Admin issues licenses and needs none. Command Center gets nothing but its license.
+export function workerSecrets(id: string, input: SettingsIn): Map<string, string> {
+    const values = new Map<string, string>();
+    if (id !== "admin") { values.set("BLASTO_LICENSE_KEY", input.license.get("key") ?? ""); }
+    if (id === "command-center") { return values; }
+    values.set("BLASTO_INVITE_SERVICE_SECRET", secret(input, "inviteService"));
+    values.set("CORE_API_TOKEN", secret(input, "coreToken"));
+    if (id === "core") {
+        values.set("CORE_SECRET_KEY", secret(input, "coreKey"));
+        values.set("BLASTO_INVITE_CODES", secret(input, "coreInvite"));
+        return over(values, input.aiKeys);
+    }
+    if (id === "vibe") {
+        values.set("VIBE_OWNER_KEY", secret(input, "vibeOwner"));
+        return over(values, heartbeatTokens(input.secrets));
+    }
+    return values;
+}
+
+export function ssoVars(id: string, input: SettingsIn): Map<string, string> {
+    const vars = new Map<string, string>();
+    const core = input.urls.get("core") ?? "";
+    if (ssoApps(input.target, core).items.includes(id)) {
+        vars.set("CORE_SSO_URL", core);
+        vars.set("CORE_SSO_CLIENT_ID", id);
+    }
+    return vars;
+}
+
+export function ssoSecrets(id: string, input: SettingsIn): Map<string, string> {
+    const values = new Map<string, string>();
+    if (ssoApps(input.target, input.urls.get("core") ?? "").items.includes(id)) {
+        values.set("CORE_SSO_CLIENT_SECRET", secret(input, ssoSecret(id)));
+    }
+    return values;
+}
+
+export function mailFor(id: string, input: SettingsIn): MailFor {
+    return { mail: input.mail, id: id, target: input.target, accountId: input.accountId };
+}
+
+export function heartbeatWorker(input: SettingsIn): string {
+    const vars = new Map<string, string>();
+    vars.set("VIBE_URL", input.urls.get("vibe") ?? "");
+    let tokens: string[] = [];
+    const values = heartbeatTokens(input.secrets);
+    for (const service of heartbeatServices().items) {
+        const name = heartbeatName(service);
+        tokens.push(field(name, JSON.stringify(values.get(name) ?? "")));
+    }
+    return record([field("vars", JSON.stringify(vars)), field("secrets", record(tokens))]);
+}
+
+/// Worker variables and secrets per app, and the ones of the heartbeat Worker.
+export function workerSettings(input: SettingsIn): string {
+    const objects = objectVars(input.storage, "cloudflare");
+    const objectKeys = objectSecrets(input.storage, input.cloud, secret(input, "fileServerToken"));
+    let all: string[] = [];
+    for (const id of appIds().items) {
+        const mail = mailFor(id, input);
+        const vars = over(over(over(workerVars(id, input), objects), ssoVars(id, input)), mailVars(mail));
+        const secrets = over(over(over(workerSecrets(id, input), objectKeys), ssoSecrets(id, input)), mailSecrets(mail));
+        all.push(field(id, record([field("vars", JSON.stringify(vars)), field("secrets", JSON.stringify(secrets)),
+            field("sendEmail", mailBinding(mail).toString())])));
+    }
+    all.push(field("vibe-heartbeat", heartbeatWorker(input)));
+    return record(all);
+}
+
+/// Each app names its encryption settings differently.
+export function databaseOptions(id: string, mysql: Server): string {
+    if (mysql.encryption === "verified") {
+        if (id === "admin" || id === "vibe") { return "ssl=" + percent("{\"verifyIdentity\":true}"); }
+        if (id === "bots") { return "ssl=true"; }
+        if (id === "core") { return "ssl_ca=" + (mysql.ca ? mysqlCa() : "/etc/ssl/certs/ca-certificates.crt"); }
+        return "sslmode=verify-full";
+    }
+    if (id === "admin" || id === "vibe") { return "allowPublicKeyRetrieval=true"; }
+    if (id === "bots") { return "ssl=false"; }
+    return id === "core" ? "" : "sslmode=disable";
+}
+
+/// The database address of an app for its container.
+export function mysqlUrl(id: string, mysql: Server, password: string): string {
+    const own = mysql.address !== "";
+    const login = own ? percent(mysql.user) + ":" + percent(mysql.password) : "blasto:" + percent(password);
+    const place = own ? `${mysql.address}:${mysql.port}/${mysql.database}` : "mysql:3306/" + underscored(id);
+    const options = databaseOptions(id, mysql);
+    return `mysql://${login}@${place}` + (options === "" ? "" : "?" + options);
+}
+
+/// Only Core receives the AI keys, and only Vibe the tokens of the heartbeats.
+export function extraEnvironment(id: string, input: SettingsIn): Map<string, string> {
+    if (id === "vibe") { return heartbeatTokens(input.secrets); }
+    if (id === "core") { return over(input.aiKeys, new Map<string, string>()); }
+    return new Map<string, string>();
+}
+
+/// The settings of one container. The Node servers use other names than the Workers.
+export function nodeEnvironment(id: string, input: SettingsIn): Map<string, string> {
+    const urls = input.urls;
+    const license = input.license.get("key") ?? "";
+    const address = mysqlUrl(id, input.mysql, secret(input, "mysql"));
+    let env = id === "admin" ? new Map<string, string>() : licensed(input);
+    env.set("BLASTO_LOCAL_MODE", input.local.toString());
+    if (id !== "admin") { env.set("BLASTO_LICENSE_KEY", license); }
+    if (id !== "command-center") { env.set("CORE_API_TOKEN", secret(input, "coreToken")); }
+    if (id === "admin") { env.set("ADMIN_PUBLIC_URL", urls.get("admin") ?? ""); }
+    if (id === "core" || id === "bots" || id === "pulse") { env.set("ADMIN_API_URL", urls.get("admin") ?? ""); }
+    if (id !== "vibe" && id !== "command-center") { env.set("BLASTO_INVITE_SERVICE_SECRET", secret(input, "inviteService")); }
+    if (id !== "core" && input.mysql.ca) { env.set("NODE_EXTRA_CA_CERTS", mysqlCa()); }
+    if (id !== "core" && id !== "vibe") {
+        env.set("PORT", appPort(id));
+        env.set("STORAGE_BACKEND", "mysql");
+        env.set("DATABASE_URL", address);
+    }
+    if (id === "core") {
+        env.set("BLASTO_PUBLIC_URL", urls.get("core") ?? "");
+        env.set("CORE_SECRET_KEY", secret(input, "coreKey"));
+        env.set("BLASTO_ENABLE_LOCAL_WORKER", "false");
+        env.set("BLASTO_INVITE_CODES", secret(input, "coreInvite"));
+        env.set("BLASTO_DATABASE", input.d1.size === 0 ? "hyperdrive_mysql" : "d1");
+        if (input.d1.size === 0) { env.set("MYSQL_URL", address); } else {
+            env.set("CF_ACCOUNT_ID", input.d1.get("accountId") ?? "");
+            env.set("D1_DATABASE_ID", input.d1.get("id") ?? "");
+            env.set("CF_API_TOKEN", input.d1.get("token") ?? "");
+        }
+    }
+    if (id === "vibe") {
+        // Vibe listens on loopback behind the gateway, which asks for the password.
+        env.set("VIBE_HOST", "127.0.0.1");
+        env.set("PORT", "3000");
+        env.set("BLASTO_ADMIN_URL", input.license.get("server") ?? "");
+        env.set("VIBE_DATABASE", "mysql");
+        env.set("VIBE_DATABASE_URL", address);
+    }
+    const signIn = over(ssoVars(id, input), ssoSecrets(id, input));
+    const objects = over(objectVars(input.storage, "on-premise"),
+        objectSecrets(input.storage, input.cloud, secret(input, "fileServerToken")));
+    const mail = mailFor(id, input);
+    const linked = over(over(env, extraEnvironment(id, input)), linksFor(id, urls));
+    return over(over(over(linked, signIn), objects), over(mailVars(mail), mailSecrets(mail)));
+}
+
+export function nodeSettings(input: SettingsIn): string {
+    let all: string[] = [];
+    for (const id of appIds().items) { all.push(field(id, JSON.stringify(nodeEnvironment(id, input)))); }
+    return record(all);
+}

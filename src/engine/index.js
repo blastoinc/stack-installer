@@ -1,6 +1,6 @@
 const fs = require('node:fs')
-const net = require('node:net')
 const path = require('node:path')
+const { ask, strings, constants } = require('../blasto-runtime')
 const { safetyMode, safetySettings } = require('./core-safety')
 const { Stop } = require('./stop')
 const { Store, readablePassword, writePrivate } = require('./store')
@@ -13,25 +13,23 @@ const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
-const { storages, normalizeStorage, sameStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
+const { storages, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
-const targets = ['cloudflare', 'on-premise']
-const databases = ['mysql', 'd1', 'own-mysql']
+const { targets, databases, artifacts: workers } = constants()
 const emailProviders = providers
 const ids = services.map(({ id }) => id)
-const workers = [...ids, 'core-safety']
+
+/** What may not change once something was created. Installs from before the storage choice use the local disk. */
+const comparable = ({ target, accountId, domain, database, ...files }) =>
+  strings({ target, accountId, domain, database, ...normalizeStorage(files) })
 
 /** Accepts whatever people type or copy: capitals, https://, www. and a trailing path. */
 function normalizeDomain(input) {
   let host = ''
   try { host = new URL('https://' + String(input).trim().replace(/^[a-z]+:\/\//i, '')).hostname } catch { /* reported below */ }
-  host = host.replace(/^www\./, '').replace(/\.$/, '')
-  const label = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/
-  const labels = host.split('.')
-  if (labels.length < 2 || net.isIP(host) || host.length > 220 || !labels.every(part => label.test(part))) throw new Stop('domainInvalid')
-  return host
+  return ask('text.domain', host).domain
 }
 
 /**
@@ -140,7 +138,7 @@ class Installer {
   }
 
   steps(target) {
-    return target === 'cloudflare' ? ['download', 'database', ...ids, 'verify'] : ['database', 'start', ...ids, 'verify']
+    return ask('text.steps', target)
   }
 
   async step(id, work) {
@@ -158,7 +156,7 @@ class Installer {
     if (emailChoice) this.connectEmail({ ...emailChoice, target, domain: plan.domain })
     else if (!this.email.current) this.connectEmail({ provider: 'later', target, domain: plan.domain })
     const choice = { target, accountId: accountId ?? null, domain: plan.domain, database, ...files }
-    if (this.saved && (['target', 'accountId', 'domain', 'database'].some(key => this.saved[key] !== choice[key]) || !sameStorage(this.saved, choice)))
+    if (this.saved && !ask('judge.sameInstall', { saved: comparable(this.saved), chosen: comparable(choice) }))
       throw new Stop('installDifferent')
     if (files.storage === 'local') prepareLocalDir(files.storageDir)
     // Safety is installer policy, so an older saved mode never locks out an upgrade.

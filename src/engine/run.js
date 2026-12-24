@@ -1,13 +1,10 @@
 const { spawn } = require('node:child_process')
 const os = require('node:os')
 const path = require('node:path')
+const { constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 
-// Only Core receives these optional defaults. Child tools must not inherit them.
-const aiKeyNames = ['XAI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY']
-// Other credentials already in the environment could silently redirect an install to another account.
-const ignored = [...aiKeyNames, 'CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_EMAIL', 'CLOUDFLARE_ACCOUNT_ID',
-  'CF_API_TOKEN', 'CF_API_KEY', 'CF_ACCOUNT_ID', 'PLANETSCALE_SERVICE_TOKEN', 'PLANETSCALE_SERVICE_TOKEN_ID']
+const { aiKeyNames, ignoredCredentials } = constants()
 
 const unpacked = file => file.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1')
 const packageFile = (name, file) => unpacked(path.join(path.dirname(require.resolve(name + '/package.json')), file))
@@ -18,7 +15,7 @@ const nodeTools = {
 
 function toolEnv() {
   const env = { ...process.env }
-  for (const name of ignored) delete env[name]
+  for (const name of ignoredCredentials) delete env[name]
   // Apps opened from the desktop get a short PATH that misses Docker.
   if (process.platform !== 'win32')
     env.PATH = [env.PATH, '/usr/local/bin', '/opt/homebrew/bin', path.join(os.homedir(), '.docker/bin')].join(':')

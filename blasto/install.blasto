@@ -1,0 +1,77 @@
+import { field, textField, record, stop } from "./json.blasto";
+import { Names, digits, only, sized, hostLike } from "./text.blasto";
+import { apps, appIds } from "./catalog.blasto";
+
+/// Checks a hostname that a person typed or copied. The bridge has already taken it out of the address.
+export function domainChoice(typed: string): string {
+    const host = typed.stripPrefix("www.").stripSuffix(".");
+    if (host.length > 220) { return stop("domainInvalid"); }
+    const labels: string[] = host.split(".");
+    // Four numbers are an address and not a name.
+    const numeric = labels.length === 4 && labels.every(label => only(label, digits()));
+    if (labels.length < 2 || numeric) { return stop("domainInvalid"); }
+    if (!labels.every(label => sized(label, 1, 63) && hostLike(label, "-"))) { return stop("domainInvalid"); }
+    return record([textField("domain", host)]);
+}
+
+/// The steps that the front ends show, in order.
+export function installSteps(target: string): Names {
+    const cloud = target === "cloudflare";
+    let steps: string[] = [];
+    steps.push(cloud ? "download" : "database");
+    steps.push(cloud ? "database" : "start");
+    for (const id of appIds().items) { steps.push(id); }
+    steps.push("verify");
+    return { items: steps };
+}
+
+/// Every app and the gate in front of Core.
+export function requiredArtifacts(): Names {
+    let ids: string[] = [];
+    for (const id of appIds().items) { ids.push(id); }
+    ids.push("core-safety");
+    return { items: ids };
+}
+
+/// An install that already created something keeps its place, its database and its files.
+export function sameInstall(saved: Map<string, string>, choice: Map<string, string>): boolean {
+    return ["target", "accountId", "domain", "database", "storage", "storageDir", "fileServers"].every(name => (saved.get(name) ?? "") === (choice.get(name) ?? ""));
+}
+
+/// The ports that must be free. A domain needs the two public ones.
+export function gatewayPorts(hosted: boolean): string {
+    if (hosted) { return "[80,443]"; }
+    return JSON.stringify(apps().items.map(app => app.port));
+}
+
+/// Whether every address of the domain leads to this server. Each answer holds the addresses of one name, separated by spaces.
+export function domainPointed(address: string, answers: string[]): string {
+    let pointed = true;
+    for (const answer of answers) {
+        const found: string[] = answer.split(" ");
+        if (!found.includes(address)) { pointed = false; }
+    }
+    return record([field("pointed", pointed.toString()), textField("type", address.includes(":") ? "AAAA" : "A")]);
+}
+
+/// A download is only used for the app it was made for.
+export function packageValid(schema: string, id: string, wanted: string): boolean {
+    return schema === "blasto.stack.package.v1" && id === wanted;
+}
+
+/// Core never runs without core-safety, and core-safety never lets content through when it cannot decide.
+export function safetyMode(env: Map<string, string>): string {
+    const on = (env.get("BLASTO_CORE_SAFETY") ?? "1") === "1";
+    const enforced = (env.get("CORE_SAFETY_MODE") ?? "enforce") === "enforce";
+    const closed = (env.get("CORE_SAFETY_FAIL_MODE") ?? "closed") === "closed";
+    return on && enforced && closed ? record([textField("mode", "enforce")]) : stop("safetyConfig");
+}
+
+/// Core trusts only what core-safety has signed. The private key stays with core-safety.
+export function safetySettings(key: string, publicKey: string): string {
+    return record([
+        field("core", record([textField("BLASTO_CORE_SAFETY_PUBLIC_KEY", publicKey), textField("BLASTO_CORE_SAFETY_REQUIRED", "true")])),
+        field("vars", record([textField("CORE_SAFETY_MODE", "enforce"), textField("CORE_SAFETY_FAIL_MODE", "closed")])),
+        field("secrets", record([textField("SIGNING_JWK", key)]))
+    ]);
+}
