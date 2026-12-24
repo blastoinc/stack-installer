@@ -74,6 +74,10 @@ Newer versions of Core have these clients built in and list them from the start.
 
 Bots and Pulse get `CORE_URL`, `VIBE_URL` and `CORE_API_TOKEN` in their environment. After both run, the installer also creates a Core token for that owner and saves `core_url`, `core_token` and `vibe_url` with `PUT /api/settings` in Bots and `PATCH /api/settings` in Pulse. It does this once per app, so later changes by the customer stay.
 
+Vibe gets `CORE_URL`, so it can reach Core for trust guardrails, schedules and walkthrough acknowledgements. It does not get `CORE_API_TOKEN`, because Vibe would then expect that token for the Core heartbeat instead of `VIBE_CORE_TOKEN`.
+
+Admin, Bots, Pulse and Command Center get the public addresses `COMMAND_CENTER_URL`, `CORE_URL`, `VIBE_URL`, `PULSE_URL` and `BOTS_URL`, so their app switchers link to every app. On Cloudflare these are Worker variables. On-premise they are container environment values.
+
 ## The final check
 
 The `verify` step runs on both targets. The result is saved only after it.

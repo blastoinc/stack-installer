@@ -67,6 +67,11 @@ const heartbeatTokens = secret => ({
   VIBE_WORKER_TOKEN: secret('vibeWorkerToken'), VIBE_CORE_TOKEN: secret('vibeCoreToken'), VIBE_BOTS_TOKEN: secret('vibeBotsToken'),
 })
 
+/** Public addresses of the other apps, so every app switcher can link to them. */
+const appLinks = urls => ({
+  COMMAND_CENTER_URL: urls['command-center'], CORE_URL: urls.core, VIBE_URL: urls.vibe, PULSE_URL: urls.pulse, BOTS_URL: urls.bots,
+})
+
 /** Worker variables and secrets per app and companion. `database` is "hyperdrive" or "d1". */
 function workerSettings({ grant, database, urls, secret, storage, email, target = 'cloudflare', accountId }) {
   const licensed = license(grant)
@@ -89,12 +94,14 @@ function workerSettings({ grant, database, urls, secret, storage, email, target 
       vars: { ...licensed, ...invites, STORAGE_BACKEND: database, CORE_URL: urls.core, VIBE_URL: urls.vibe }, secrets: protectedValues,
     },
     vibe: {
-      vars: { ...licensed, ...invites, VIBE_DATABASE: database, BLASTO_ADMIN_URL: licensed.ADMIN_PUBLIC_URL },
+      vars: { ...licensed, ...invites, VIBE_DATABASE: database, BLASTO_ADMIN_URL: licensed.ADMIN_PUBLIC_URL, CORE_URL: urls.core },
       secrets: { ...vibeSecrets, ...heartbeatTokens(secret), VIBE_OWNER_KEY: secret('vibeOwner') },
     },
     'vibe-heartbeat': { vars: { VIBE_URL: urls.vibe }, secrets: heartbeatTokens(secret) },
     'command-center': { vars: { ...licensed, STORAGE_BACKEND: database }, secrets: { BLASTO_LICENSE_KEY } },
   }
+  // Switcher links. Admin and Command Center do not call Core with CORE_API_TOKEN, so they only get the addresses.
+  for (const id of ['admin', 'bots', 'pulse', 'command-center']) Object.assign(settings[id].vars, appLinks(urls))
   if (storage) {
     const { objectVars, objectSecrets } = require('./storage')
     const vars = objectVars(storage, { target: 'cloudflare' })
@@ -169,10 +176,11 @@ function nodeSettings({ grant, urls, secret, local, d1, mysql, storage, email, a
     vibe: {
       ...licensed, ...trust, BLASTO_LOCAL_MODE: 'false', VIBE_HOST: '127.0.0.1', PORT: '3000',
       BLASTO_ADMIN_URL: license(grant).ADMIN_PUBLIC_URL, VIBE_DATABASE: 'mysql', VIBE_DATABASE_URL: database.vibe,
-      ...heartbeatTokens(secret),
+      CORE_URL: urls.core, ...heartbeatTokens(secret),
     },
     'command-center': { ...node('command-center'), ...licensed },
   }
+  for (const id of ['admin', 'bots', 'pulse', 'command-center']) Object.assign(settings[id], appLinks(urls))
   for (const id of ssoApps('on-premise', urls))
     Object.assign(settings[id], { CORE_SSO_URL: urls.core, CORE_SSO_CLIENT_ID: id, CORE_SSO_CLIENT_SECRET: ssoSecret(id, secret) })
   if (storage) {
@@ -185,6 +193,6 @@ function nodeSettings({ grant, urls, secret, local, d1, mysql, storage, email, a
 }
 
 module.exports = {
-  services, companions, workerName, hostnames, publicUrls, workerSettings, nodeSettings, heartbeatTokens, d1Tables, databases, mysqlCa,
+  services, companions, workerName, hostnames, publicUrls, workerSettings, nodeSettings, heartbeatTokens, appLinks, d1Tables, databases, mysqlCa,
   dockerHost, ssoApps, ssoPath, ssoSecret, ssoClient, nativeClients,
 }
