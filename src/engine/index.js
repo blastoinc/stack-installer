@@ -13,6 +13,7 @@ const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
+const { storages, normalizeStorage, sameStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
@@ -114,14 +115,16 @@ class Installer {
   }
 
   /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
-  async check({ target, accountId, domain }) {
+  async check({ target, accountId, domain, storage, fileServers }) {
     if (!targets.includes(target)) throw new Stop('choiceInvalid')
     const options = { safetyMode: safetyMode(this.env) }
     if (domain) domain = normalizeDomain(domain)
+    const files = normalizeStorage({ storage, fileServers })
     if (target === 'cloudflare') {
       if (!domain) throw new Stop('domainInvalid')
       const { hosts, zoneId } = await this.cloudflare.plan(accountId, domain)
-      await this.cloudflare.checkWorkers(accountId, workers)
+      const extra = files.storage === 'node' ? ['file-server', ...fileServerIds(files.fileServers)] : []
+      await this.cloudflare.checkWorkers(accountId, [...workers, ...extra])
       return { ...options, domain, hosts, zoneId, urls: publicUrls(hosts) }
     }
     await this.onpremise.checkDocker()
@@ -140,14 +143,17 @@ class Installer {
     return value
   }
 
-  async install({ target, accountId, domain, database, email: emailChoice }) {
+  async install({ target, accountId, domain, database, storage, storageDir, fileServers, email: emailChoice }) {
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
+    const files = normalizeStorage({ storage, storageDir, fileServers })
     if (database === 'own-mysql' && this.ownMysql.current?.target !== target) await this.connectMysql({ target })
-    const plan = await this.check({ target, accountId, domain })
+    const plan = await this.check({ target, accountId, domain, ...files })
     if (emailChoice) this.connectEmail({ ...emailChoice, target, domain: plan.domain })
     else if (!this.email.current) this.connectEmail({ provider: 'later', target, domain: plan.domain })
-    const choice = { target, accountId: accountId ?? null, domain: plan.domain, database }
-    if (this.saved && Object.keys(choice).some(key => this.saved[key] !== choice[key])) throw new Stop('installDifferent')
+    const choice = { target, accountId: accountId ?? null, domain: plan.domain, database, ...files }
+    if (this.saved && (['target', 'accountId', 'domain', 'database'].some(key => this.saved[key] !== choice[key]) || !sameStorage(this.saved, choice)))
+      throw new Stop('installDifferent')
+    if (files.storage === 'local') prepareLocalDir(files.storageDir)
     // Safety is installer policy, so an older saved mode never locks out an upgrade.
     choice.safetyMode = plan.safetyMode
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
@@ -171,7 +177,7 @@ class Installer {
       await this.owners.verify(target, plan.urls, owner, apps)
     })
     // Reusing Hyperdrive can skip begin() on upgrades.
-    this.store.update({ install: choice, result: { target, database, email, version: grant.release.version, urls: plan.urls } })
+    this.store.update({ install: choice, result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls } })
     return this.result
   }
 
@@ -181,7 +187,7 @@ class Installer {
     await this.owners.register(urls, apps, grant.license.tenant_id)
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps }) {
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers }) {
     const { cloudflare } = this
     // Capture ownership before begin() or deploy() records anything from this attempt.
     const { deployed, hosts: previousHosts } = this.store.state
@@ -213,12 +219,24 @@ class Installer {
       await cloudflare.verifyD1(accountId, 'website', website)
       return id => created[id]
     })
-    const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name),
+    const files = { storage, storageDir, fileServers, env: this.env }
+    const needsR2 = storage === 'r2' || storage === 'node'
+    const bucket = needsR2 ? await cloudflare.createR2(accountId, r2Bucket) : undefined
+    if (storage === 'node') {
+      const nodes = fileServerIds(fileServers)
+      for (const id of nodes)
+        await cloudflare.deployCompanion({ id, accountId, module: 'file-server', r2: bucket,
+          settings: { vars: { OBJECT_STORAGE_BACKEND: 'node' }, secrets: { FILE_SERVER_TOKEN: this.store.secret('fileServerToken') } } })
+      await cloudflare.deployCompanion({ id: 'file-server', accountId, module: 'file-server', nodes,
+        settings: { vars: { OBJECT_STORAGE_BACKEND: 'node' }, secrets: { FILE_SERVER_TOKEN: this.store.secret('fileServerToken') } } })
+    }
+    const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name), storage: files,
       email: this.email.current, target: 'cloudflare', accountId })
     writePrivate(this.store.path('deploy', 'email.env.example'), template(this.email.current ?? { provider: 'later' }))
     Object.assign(settings.core.vars, safety.core)
     for (const id of ids) await this.step(id, async () => {
-      await cloudflare.deploy({ id, accountId, pack: packs[id], database: binding, databaseId: databaseId(id), settings: settings[id] })
+      await cloudflare.deploy({ id, accountId, pack: packs[id], database: binding, databaseId: databaseId(id), settings: settings[id],
+        r2: storage === 'r2' ? bucket : undefined, fileServers: storage === 'node' })
       if (id === 'core') {
         // Core has no address of its own. Everything, including the setup below, reaches it through core-safety.
         await cloudflare.deploy({ id: 'core-safety', accountId, pack: packs['core-safety'], database: binding, settings: safety })
@@ -253,7 +271,7 @@ class Installer {
     return id
   }
 
-  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps }) {
+  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers }) {
     const d1 = await this.step('database', async () => {
       if (database === 'mysql') return
       if (database === 'own-mysql') {
@@ -266,7 +284,8 @@ class Installer {
     })
     begin()
     await this.step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
-      mysql: database === 'own-mysql' ? this.ownMysql.current : undefined, delivery: this.email.current,
+      mysql: database === 'own-mysql' ? this.ownMysql.current : undefined,
+      storage: { storage, storageDir, fileServers, env: this.env }, delivery: this.email.current,
       accountId: d1?.accountId }))
     for (const id of ids) await this.step(id, async () => {
       if (id === 'core') return this.prepareCore({ urls, grant, owner, apps })
@@ -278,4 +297,4 @@ class Installer {
   }
 }
 
-module.exports = { Installer, Stop, normalizeDomain, targets, databases, emailProviders, services }
+module.exports = { Installer, Stop, normalizeDomain, targets, databases, storages, emailProviders, services }

@@ -10,7 +10,7 @@ const services = [
   { id: 'command-center', name: 'Blasto Command Center', host: 'command', port: 8084 },
 ]
 // Small Workers that the installer brings itself. Each one supports an app.
-const companions = [{ id: 'vibe-heartbeat', app: 'vibe' }]
+const companions = [{ id: 'vibe-heartbeat', app: 'vibe' }, { id: 'file-server', app: 'core' }]
 const workerName = id => id === 'command-center' ? 'blasto-command-center' : 'blasto-' + id
 const byId = make => Object.fromEntries(services.map(service => [service.id, make(service)]))
 
@@ -68,7 +68,7 @@ const heartbeatTokens = secret => ({
 })
 
 /** Worker variables and secrets per app and companion. `database` is "hyperdrive" or "d1". */
-function workerSettings({ grant, database, urls, secret, email, target = 'cloudflare', accountId }) {
+function workerSettings({ grant, database, urls, secret, storage, email, target = 'cloudflare', accountId }) {
   const licensed = license(grant)
   const invites = { ADMIN_API_URL: urls.admin }
   const protectedValues = {
@@ -94,6 +94,15 @@ function workerSettings({ grant, database, urls, secret, email, target = 'cloudf
     },
     'vibe-heartbeat': { vars: { VIBE_URL: urls.vibe }, secrets: heartbeatTokens(secret) },
     'command-center': { vars: { ...licensed, STORAGE_BACKEND: database }, secrets: { BLASTO_LICENSE_KEY } },
+  }
+  if (storage) {
+    const { objectVars, objectSecrets } = require('./storage')
+    const vars = objectVars(storage, { target: 'cloudflare' })
+    const extra = objectSecrets(storage, { env: storage.env, secret })
+    for (const id of [...services.map(({ id }) => id)]) {
+      Object.assign(settings[id].vars, vars)
+      Object.assign(settings[id].secrets, extra)
+    }
   }
   for (const id of ssoApps('cloudflare', urls)) {
     Object.assign(settings[id].vars, { CORE_SSO_URL: urls.core, CORE_SSO_CLIENT_ID: id })
@@ -135,7 +144,7 @@ function mysqlUrls({ secret, mysql }) {
 }
 
 /** Container settings per app. The Node servers use other names than the Workers. */
-function nodeSettings({ grant, urls, secret, local, d1, mysql, email, accountId }) {
+function nodeSettings({ grant, urls, secret, local, d1, mysql, storage, email, accountId }) {
   const licensed = { ...license(grant), BLASTO_LICENSE_KEY: grant.license.key }
   const mode = { BLASTO_LOCAL_MODE: String(local) }
   const invites = { ADMIN_API_URL: urls.admin, BLASTO_INVITE_SERVICE_SECRET: secret('inviteService') }
@@ -166,6 +175,11 @@ function nodeSettings({ grant, urls, secret, local, d1, mysql, email, accountId 
   }
   for (const id of ssoApps('on-premise', urls))
     Object.assign(settings[id], { CORE_SSO_URL: urls.core, CORE_SSO_CLIENT_ID: id, CORE_SSO_CLIENT_SECRET: ssoSecret(id, secret) })
+  if (storage) {
+    const { objectVars, objectSecrets } = require('./storage')
+    const extra = { ...objectVars(storage, { target: 'on-premise', secret }), ...objectSecrets(storage, { env: storage.env, secret }) }
+    for (const id of Object.keys(settings)) Object.assign(settings[id], extra)
+  }
   applyEmail(settings, email, { target: 'on-premise', accountId, secret: email?.emailSecret })
   return settings
 }

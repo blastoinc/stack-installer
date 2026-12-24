@@ -9,7 +9,7 @@ const { verifyAsar, verifyFolder, verifyTarball } = require('../scripts/verify-c
 
 const root = path.join(__dirname, '..')
 const app = { 'dist-app/main.js': '1', 'dist-app/preload.js': '1', 'dist-app/cli.js': '1', 'dist-app/renderer/index.html': '1',
-  'dist-app/workers/vibe-heartbeat.mjs': '1' }
+  'dist-app/workers/vibe-heartbeat.mjs': '1', 'dist-app/workers/file-server.mjs': '1' }
 
 function asar(files) {
   const header = { files: {} }
@@ -76,6 +76,8 @@ test('raw source, maps and tests in the app are found', () => {
   assert.throws(() => verifyAsar(asar({ 'package.json': '{}' })), /main\.js is missing/)
   const worker = 'dist-app/workers/vibe-heartbeat.mjs', { [worker]: removed, ...without } = app
   assert.throws(() => verifyAsar(asar(without)), /vibe-heartbeat\.mjs is missing/)
+  const files = 'dist-app/workers/file-server.mjs', { [files]: gone, ...missing } = app
+  assert.throws(() => verifyAsar(asar(missing)), /file-server\.mjs is missing/)
   assert.throws(() => verifyAsar(asar({ ...app, [worker]: '1\n//# sourceMappingURL=a.mjs.map' })), /vibe-heartbeat\.mjs refers/)
 })
 

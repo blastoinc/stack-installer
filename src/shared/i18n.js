@@ -26,10 +26,11 @@ const databaseKeys = {
   'on-premise': { mysql: 'database.localMysql', d1: 'database.localD1', 'own-mysql': 'database.localOwn' },
 }
 const databaseKey = (target, database) => databaseKeys[target][database]
+const storageKey = storage => 'storage.' + storage
 
 const nodeCommand = urls => `blasto-node worker --control-plane ${urls.core} --execute`
 
 /** Command Center needs a Core with an HTTPS address, so nobody can sign in to it on a single computer. */
 const commandCenterClosed = ({ urls }) => !urls.core.startsWith('https:')
 
-module.exports = { catalogs, language, translator, explain, taskName, databaseKey, nodeCommand, commandCenterClosed }
+module.exports = { catalogs, language, translator, explain, taskName, databaseKey, storageKey, nodeCommand, commandCenterClosed }
