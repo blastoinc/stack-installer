@@ -1,4 +1,5 @@
 const { app, BrowserWindow, clipboard, ipcMain, nativeTheme, session, shell } = require('electron')
+const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { Installer, services } = require('../engine')
@@ -12,8 +13,35 @@ const pages = {
   docker: 'https://www.docker.com/products/docker-desktop/',
   node: 'https://blasto.dev/node/',
 }
-let window, installer, lang, lastPage
+let window, installer, lang, lastPage, themePreference = 'system'
 const waiting = new Map()
+const themeFile = () => path.join(app.getPath('userData'), 'theme_preference.json')
+const themes = new Set(['system', 'light', 'dark'])
+const canvas = { light: '#F8F7FC', dark: '#141318' }
+
+function readTheme() {
+  try {
+    const value = JSON.parse(fs.readFileSync(themeFile(), 'utf8')).theme_preference
+    return themes.has(value) ? value : 'system'
+  } catch { return 'system' }
+}
+
+function resolvedTheme(preference = themePreference) {
+  return preference === 'dark' || (preference === 'system' && nativeTheme.shouldUseDarkColors) ? 'dark' : 'light'
+}
+
+function applyNativeTheme(preference) {
+  themePreference = themes.has(preference) ? preference : 'system'
+  nativeTheme.themeSource = themePreference
+  if (window && !window.isDestroyed()) window.setBackgroundColor(canvas[resolvedTheme()])
+}
+
+function saveTheme(preference) {
+  applyNativeTheme(preference)
+  fs.mkdirSync(path.dirname(themeFile()), { recursive: true })
+  fs.writeFileSync(themeFile(), JSON.stringify({ theme_preference: themePreference }) + '\n')
+  return themePreference
+}
 
 const send = (name, value) => { if (window && !window.isDestroyed()) window.webContents.send('event', name, value) }
 
@@ -44,8 +72,10 @@ const present = result => result && {
 const handlers = {
   info: () => ({
     demo, language: lang, catalogs, version: app.getVersion(), saved: installer.saved, finished: Boolean(installer.result),
+    themePreference,
   }),
   language(value) { lang = language(value) },
+  theme: value => saveTheme(value),
   signIn: () => installer.signIn(lang),
   connectCloudflare: change => installer.connectCloudflare({ change: change === true }),
   domains: accountId => installer.domains(String(accountId)),
@@ -80,7 +110,7 @@ const handlers = {
 function createWindow() {
   window = new BrowserWindow({
     width: 980, height: 760, minWidth: 720, minHeight: 600, show: false, title: 'Blasto Stack',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#1f1e1d' : '#f7f6f2',
+    backgroundColor: canvas[resolvedTheme()],
     icon: path.join(app.getAppPath(), 'build/icon.png'), autoHideMenuBar: true,
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false },
   })
@@ -93,8 +123,11 @@ function createWindow() {
 if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(() => {
   lang = language(app.getLocale())
+  applyNativeTheme(readTheme())
+  nativeTheme.on('updated', () => { if (themePreference === 'system') applyNativeTheme('system') })
   installer = demo ? new DemoInstaller({ ui }) : new Installer({ ui })
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(false))
+  ipcMain.on('theme', event => { event.returnValue = themePreference })
   ipcMain.handle('call', async (event, name, ...args) => {
     if (event.senderFrame?.url.split('#')[0] !== pathToFileURL(page).href || !Object.hasOwn(handlers, name)) return { ok: false }
     try {

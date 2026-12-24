@@ -13,7 +13,7 @@ You sign in with your browser and choose where Blasto runs, where it keeps data,
    - Mac: open the `.dmg` and drag the app to Applications.
    - Windows: run the `.exe`, then use the Start menu.
    - Linux: open the `.AppImage`, or install the `.deb` and use the app menu.
-3. Choose **Sign in and start** and follow the steps.
+3. Choose **Sign in and start** and follow the steps. The header **Theme** control keeps System, Light or Dark.
 
 ## Open the command line
 

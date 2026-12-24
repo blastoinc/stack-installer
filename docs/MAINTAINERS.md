@@ -7,13 +7,13 @@
 | `src/engine` | The install. No user interface and no wording. Problems are `Stop` errors with a code. |
 | `src/engine/workers` | Small Workers that the installer uploads itself. Each file is one module without imports. |
 | `src/engine/storage.js` | The file storage choice: local disk, `file_server` nodes, or cloud backends. |
-| `src/cli`, `src/gui` | Two front ends for the same engine. |
+| `src/cli`, `src/gui` | Two front ends for the same engine. The window uses the locked 06 light and 03 dark themes. `theme_preference` is `system`, `light` or `dark`. |
 | `src/shared` | English and Spanish text. |
 | `release.json`, `scripts/build-release.js` | Builds the app packages that customers download. |
 | `scripts/bundle-app.js` | Bundles and minifies `src` into `dist-app`, the only Blasto code in the installers. |
 | `scripts/verify-compiled.js` | Fails CI when a customer package contains raw source, source maps, tests or specs, or a companion Worker that is not minified. |
 
-State lives in `~/.blasto/stack`. `state.json` records what was created, `secrets.json` holds generated values and the password of a customer's own MySQL server, and is readable only by the user, and `install.log` is redacted. Deleting this folder makes the installer forget an existing install, so move it rather than delete it.
+State lives in `~/.blasto/stack`. `state.json` records what was created, `secrets.json` holds generated values and the password of a customer's own MySQL server, and is readable only by the user, and `install.log` is redacted. Deleting this folder makes the installer forget an existing install, so move it rather than delete it. The window theme lives in the Electron user data folder as `theme_preference.json` and in `localStorage` as `blasto.theme_preference`. A blocking `theme.js` script applies it before first paint.
 
 ## What happens on Cloudflare
 

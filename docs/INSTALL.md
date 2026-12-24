@@ -6,7 +6,7 @@ Go to [blasto.dev](https://blasto.dev). Request early access, or sign up with yo
 
 ## 2. Open the installer
 
-Start the **Blasto Stack** app or its command line. The [README](../README.md) shows how for each system. Choose **Sign in and start**. Your browser opens. Check that the page shows the same code as the installer and enter the email of your Blasto account. You receive an email with a second code. Enter it on the page and choose **Connect**. The installer continues by itself and fetches your license.
+Start the **Blasto Stack** app or its command line. The [README](../README.md) shows how for each system. The window follows your computer appearance. Use **Theme** in the header to keep **System**, **Light** or **Dark**. The installer remembers that choice. Choose **Sign in and start**. Your browser opens. Check that the page shows the same code as the installer and enter the email of your Blasto account. You receive an email with a second code. Enter it on the page and choose **Connect**. The installer continues by itself and fetches your license.
 
 ## 3. Choose where Blasto runs
 

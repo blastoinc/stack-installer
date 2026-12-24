@@ -3,9 +3,31 @@ const stepper = document.getElementById('steps')
 const languages = document.getElementById('language')
 const theme = document.getElementById('theme')
 const state = { choice: {}, tasks: {} }
+const THEME_KEY = 'blasto.theme_preference'
+const darkQuery = matchMedia('(prefers-color-scheme: dark)')
 let info, render
 
 const t = (key, vars = {}) => info.catalogs[info.language][key].replace(/\{(\w+)\}/g, (_, name) => vars[name] ?? '')
+const normalizeTheme = value => value === 'light' || value === 'dark' ? value : 'system'
+const currentTheme = () => normalizeTheme(document.documentElement.getAttribute('data-theme'))
+
+function applyTheme(preference = currentTheme()) {
+  preference = normalizeTheme(preference)
+  document.documentElement.setAttribute('data-theme', preference)
+  if (!info) return
+  theme.setAttribute('aria-label', t('app.theme'))
+  for (const button of theme.querySelectorAll('[data-theme-value]')) {
+    button.textContent = t('theme.' + button.dataset.themeValue)
+    button.setAttribute('aria-pressed', String(button.dataset.themeValue === preference))
+  }
+}
+
+async function setTheme(preference) {
+  preference = normalizeTheme(preference)
+  try { localStorage.setItem(THEME_KEY, preference) } catch {}
+  applyTheme(preference)
+  await call('theme', preference)
+}
 
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props)
@@ -28,8 +50,7 @@ function show(draw, step) {
     document.documentElement.lang = info.language
     document.getElementById('demo').textContent = t('app.demo')
     languages.setAttribute('aria-label', t('app.language'))
-    theme.setAttribute('aria-label', t('app.theme'))
-    theme.title = t('app.theme')
+    applyTheme()
     stepper.hidden = step === undefined
     stepper.replaceChildren(...['account', 'place', 'database', 'storage', 'email', 'install'].map((name, index) => {
       const item = el('li', { className: index < step ? 'past' : '' }, t('step.' + name))
@@ -46,7 +67,10 @@ const heading = (key, vars) => el('h1', {}, t(key, vars))
 
 /** Runs a slow step behind a waiting screen and offers a retry when it fails. */
 async function attempt(work, { step, back, waiting = 'domain.checking' }) {
-  show(() => [heading(waiting)], step)
+  show(() => [
+    heading(waiting),
+    el('div', { className: 'card wait', role: 'status' }, el('span', { className: 'spinner', ariaHidden: 'true' }), text('status.working')),
+  ], step)
   try { return await work() } catch (error) {
     failure(error, { step, back, retry: () => attempt(work, { step, back, waiting }) })
   }
@@ -55,7 +79,9 @@ async function attempt(work, { step, back, waiting = 'domain.checking' }) {
 function failure(error, { step, back, retry }) {
   show(() => [
     heading('error.title'),
-    el('div', { className: 'card error', role: 'alert' }, el('p', {}, error.message)),
+    el('div', { className: 'card error', role: 'alert' },
+      el('span', { className: 'pill pill-danger' }, t('status.error')),
+      el('p', {}, error.message)),
     actions(button('action.retry', error.code === 'signInFirst' ? signIn : retry, 'primary'), back && button('action.back', back),
       error.code === 'dockerMissing' && button('action.getDocker', () => call('open', 'docker')),
       error.code === 'noLicense' && button('action.signUp', () => call('open', 'signUp')),
@@ -321,8 +347,12 @@ const review = () => attempt(async () => {
 function progress() {
   show(() => [
     heading('progress.title'), text('progress.body'),
-    el('div', { className: 'card' }, el('ul', { className: 'list', ariaLive: 'polite' }, state.plan.steps.map(({ id }) =>
-      el('li', { className: state.tasks[id] ?? '' }, el('span', { className: 'mark', ariaHidden: 'true' }), taskName(id))))),
+    el('div', { className: 'card' }, el('ul', { className: 'list', ariaLive: 'polite' }, state.plan.steps.map(({ id }) => {
+      const status = state.tasks[id] ?? 'queued'
+      const pill = status === 'done' ? 'pill-success' : status === 'active' ? 'pill-info' : 'pill-queued'
+      return el('li', { className: status }, el('span', { className: 'mark', ariaHidden: 'true' }),
+        el('span', { className: 'grow' }, taskName(id)), el('span', { className: 'pill ' + pill }, t('status.' + status)))
+    }))),
   ], 5)
 }
 function taskName(id) {
@@ -350,7 +380,8 @@ function finish(result) {
     return node
   }
   show(() => [
-    heading('finish.title'), text('finish.body'),
+    heading('finish.title'),
+    el('div', { className: 'card success', role: 'status' }, el('span', { className: 'pill pill-success' }, t('status.success')), text('finish.body')),
     el('div', { className: 'card' },
       el('ul', { className: 'list' },
         el('li', {}, el('span', { className: 'grow' }, el('small', {}, t('finish.user')), result.email), copy(result.email)),
@@ -388,7 +419,11 @@ blasto.onEvent((name, value) => {
   }
 })
 
-theme.onclick = () => document.documentElement.classList.toggle('dark')
+theme.onclick = event => {
+  const button = event.target.closest('[data-theme-value]')
+  if (button) setTheme(button.dataset.themeValue)
+}
+darkQuery.addEventListener('change', () => applyTheme())
 languages.onchange = async () => {
   info.language = languages.value
   await call('language', info.language)
@@ -398,6 +433,7 @@ blasto.call('info').then(({ value }) => {
   info = value
   languages.value = info.language
   document.getElementById('demo').hidden = !info.demo
-  document.documentElement.classList.toggle('dark', matchMedia('(prefers-color-scheme: dark)').matches)
+  applyTheme(info.themePreference)
+  try { localStorage.setItem(THEME_KEY, currentTheme()) } catch {}
   welcome()
 })

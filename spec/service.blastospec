@@ -58,5 +58,6 @@
   },
   "packageSchema": "blasto.stack.package.v1",
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
-  "i18n": "spec/i18n.blastospec"
+  "i18n": "spec/i18n.blastospec",
+  "theme": "spec/theme.blastospec"
 }
