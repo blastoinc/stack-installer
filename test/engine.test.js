@@ -71,6 +71,26 @@ test('Bots and Pulse are linked to Core and Vibe', async () => {
   assert.equal(requests.filter(({ url }) => url.endsWith('/api/auth/token')).length, 1)
 })
 
+test('every app gets the addresses of the other apps, and Vibe gets the Core address', async () => {
+  const { create, commands } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install({ ...cloud, database: 'd1' })
+  const deploys = appDeploys(commands)
+  const links = {
+    COMMAND_CENTER_URL: 'https://command.example.com', CORE_URL: 'https://core.example.com', VIBE_URL: 'https://vibe.example.com',
+    PULSE_URL: 'https://pulse.example.com', BOTS_URL: 'https://bots.example.com',
+  }
+  for (const name of ['blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-command-center']) {
+    const { config } = deploys.find(({ config }) => config.name === name)
+    for (const [key, value] of Object.entries(links)) assert.equal(config.vars[key], value, name + ' ' + key)
+  }
+  const vibe = deploys.find(({ config }) => config.name === 'blasto-vibe')
+  assert.equal(vibe.config.vars.CORE_URL, 'https://core.example.com')
+  // Vibe checks the Core heartbeat against CORE_API_TOKEN when it has one, so it must keep using VIBE_CORE_TOKEN.
+  assert.equal(vibe.secrets.CORE_API_TOKEN, undefined)
+})
+
 test('Vibe gets heartbeats from a scheduled Worker and the first ones from the installer', async () => {
   const { create, commands, requests } = await world()
   const installer = create()
@@ -455,6 +475,13 @@ test('on-premise for one computer keeps everything on loopback', async () => {
     assert.ok(!sidecar.entrypoint.join().includes(token))
   }
   for (const id of ['bots', 'pulse']) assert.equal(services[id].environment.VIBE_URL, 'http://localhost:8085')
+  assert.equal(services.vibe.environment.CORE_URL, 'http://localhost:8765')
+  assert.equal(services.vibe.environment.CORE_API_TOKEN, undefined)
+  for (const id of ['admin', 'bots', 'pulse', 'command-center']) {
+    assert.equal(services[id].environment.CORE_URL, 'http://localhost:8765', id)
+    assert.equal(services[id].environment.BOTS_URL, 'http://localhost:8082', id)
+    assert.equal(services[id].environment.COMMAND_CENTER_URL, 'http://localhost:8084', id)
+  }
   assert.equal(requests.filter(({ url }) => url.endsWith('/api/settings')).length, 2)
   assert.equal(steps.at(-1), 'verify:done')
   // Vibe and Command Center cannot use the shared sign-in here.
