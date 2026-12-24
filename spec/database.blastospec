@@ -1,0 +1,52 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-database",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Offer MySQL first, then D1, then a MySQL server the customer already has. Create or test the database and keep billing tables for the website.",
+  "runtime": ["node", "mysql", "cloudflare-d1"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep mysql as the recommended choice on both targets."]
+  },
+  "invariants": [
+    { "id": "mysql-first", "rule": "Offer MySQL first and mark it recommended.", "severity": "must" },
+    { "id": "planetscale-browser", "rule": "For managed MySQL the customer only signs in to PlanetScale in the browser and accepts the monthly price.", "severity": "must" },
+    { "id": "pinned-pscale", "rule": "Download the pinned pscale release and refuse a file whose SHA-256 does not match.", "severity": "must" },
+    { "id": "no-foreign-db", "rule": "If PlanetScale already has a database named blasto that this installer did not create, stop with databaseExists.", "severity": "must" },
+    { "id": "ps10", "rule": "Create a PS_10 MySQL database billed to the Cloudflare account, then connect Hyperdrive to it.", "severity": "must" },
+    { "id": "own-mysql-fields", "rule": "Use my own MySQL asks only for host, port, database, username and password, and only after that choice.", "severity": "must" },
+    { "id": "own-mysql-test", "rule": "Before review, sign in to the customer's server, require MySQL 8 or newer, refuse MariaDB, and create, change and drop one check table.", "severity": "must" },
+    { "id": "own-mysql-scope", "rule": "On the customer's server, touch nothing outside the given database.", "severity": "must" },
+    { "id": "cloudflare-public", "rule": "On Cloudflare the customer's MySQL server must be reachable from the public internet. A private address stops with mysqlPrivate. TLS is required.", "severity": "must" },
+    { "id": "plain-private", "rule": "On-premise, an unencrypted connection is offered only for a server on a private network.", "severity": "must" },
+    { "id": "fixed-location", "rule": "Once an install has started, host, port and database stay fixed. A changed user or password updates Hyperdrive or Compose.", "severity": "must" },
+    { "id": "password-hidden", "rule": "The MySQL password is stored in secrets.json and is never returned to the front end.", "severity": "must" },
+    { "id": "billing-table", "rule": "Create the website billing table with the stack. It stays empty until used.", "severity": "must" },
+    { "id": "d1-per-app", "rule": "On Cloudflare, D1 creates one database per app plus blasto-website.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [
+    {
+      "service": "planetscale",
+      "interface": "planetscale.cli",
+      "api_version": "1",
+      "required_capabilities": ["auth.login", "database.create"],
+      "required_endpoints": [],
+      "fallback_behavior": "Stop with a database Sign-in, organization, decline, exists or provider problem."
+    }
+  ],
+  "architecture": {
+    "storage": {
+      "durable_backends": ["PlanetScale MySQL", "customer MySQL", "Cloudflare D1"],
+      "blob_backends": [],
+      "worker_local_rules": [
+        "On Cloudflare, MySQL uses Hyperdrive without caching.",
+        "On-premise, Hyperdrive is not used. The apps connect to MySQL directly."
+      ]
+    }
+  }
+}

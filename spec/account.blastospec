@@ -1,0 +1,68 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-account",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Sign the customer in with the browser and fetch the license and release. Never ask the customer to type a key or token.",
+  "runtime": ["node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep the three installer routes and the Admin envelope.",
+      "BLASTO_ACCOUNT_URL may point at another account service. BLASTO_STACK_GRANT is for Blasto staff only."
+    ]
+  },
+  "invariants": [
+    { "id": "device-flow", "rule": "Start with POST /api/v1/installer/device using client stack-installer and the current language.", "severity": "must" },
+    { "id": "https-page", "rule": "The verification page must be HTTPS on the account host or on blasto.dev or one of its subdomains.", "severity": "must" },
+    { "id": "poll-token", "rule": "Poll POST /api/v1/installer/device/token. Honor authorization_pending, slow_down, access_denied and expired_token.", "severity": "must" },
+    { "id": "token-memory", "rule": "Keep the access token in memory only. Never write it to secrets.json, logs or arguments.", "severity": "must" },
+    { "id": "grant-target", "rule": "GET /api/v1/installer/grant?target=cloudflare or on-premise returns the account, license and release.", "severity": "must" },
+    { "id": "grant-complete", "rule": "A grant needs the account email, license key, Ed25519 public key, HTTPS license server and release version. Each package needs an HTTPS URL or, for a staff file, a local path, plus a 64-character SHA-256.", "severity": "must" },
+    { "id": "core-safety-artifact", "rule": "The grant carries no signing keys. The installer generates the core-safety keys locally.", "severity": "must" },
+    { "id": "mapped-errors", "rule": "Map 401 to signInFirst, access_pending to accessPending, no_license to noLicense, plan_incomplete to planIncomplete and INSTALLER_RELEASE_UNAVAILABLE to releaseUnavailable.", "severity": "must" },
+    { "id": "unavailable", "rule": "A 404 on device start stops with accountUnavailable and changes nothing.", "severity": "must" },
+    { "id": "offline", "rule": "A network failure stops with accountOffline.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [
+    {
+      "service": "admin",
+      "interface": "admin.installer",
+      "api_version": "1",
+      "required_capabilities": ["installer.device", "installer.grant"],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device",
+          "required_request_fields": ["client", "language"],
+          "required_response_fields": ["device_code", "user_code", "verification_uri_complete", "expires_in"]
+        },
+        {
+          "method": "POST",
+          "path": "/api/v1/installer/device/token",
+          "required_request_fields": ["device_code"],
+          "required_response_fields": ["access_token", "account"]
+        },
+        {
+          "method": "GET",
+          "path": "/api/v1/installer/grant",
+          "required_response_fields": ["account", "license", "release"]
+        }
+      ],
+      "fallback_behavior": "Stop with a coded account problem and change nothing."
+    }
+  ],
+  "architecture": {
+    "boundaries": ["docs/ACCOUNT_API.md and spec/service.blastospec stay in step with this wire contract."],
+    "auth": {
+      "mechanisms": ["OAuth device flow in the browser"],
+      "rbac_scopes": [],
+      "mfa_methods": [],
+      "invariants": ["The customer never types a license key."]
+    }
+  }
+}

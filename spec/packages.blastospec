@@ -1,0 +1,34 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-packages",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Download each app package, check its SHA-256, unpack it, and refuse a damaged or missing package before anything is deployed.",
+  "runtime": ["node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep package schema blasto.stack.package.v1."]
+  },
+  "invariants": [
+    { "id": "hash-check", "rule": "Refuse a download whose SHA-256 does not match the grant. Stop with downloadDamaged.", "severity": "must" },
+    { "id": "missing", "rule": "A missing package or image stops with packageMissing and names the app.", "severity": "must" },
+    { "id": "download-fail", "rule": "A failed download stops with downloadFailed.", "severity": "must" },
+    { "id": "manifest", "rule": "The unpacked folder must contain blasto-package.json with schema blasto.stack.package.v1 and the expected id.", "severity": "must" },
+    { "id": "variant", "rule": "On Cloudflare the package must include the d1 or hyperdrive variant that matches the database choice.", "severity": "must" },
+    { "id": "reuse-unpack", "rule": "Reuse an already unpacked package when the hash prefix matches.", "severity": "must" },
+    { "id": "staff-file", "rule": "A staff grant may use a local file path in place of a URL. Customers never receive that path.", "severity": "must" },
+    { "id": "seven-apps", "rule": "A complete release includes admin, core, core-safety, bots, pulse, vibe and command-center.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "storage": {
+      "durable_backends": ["~/.blasto/stack/packages"],
+      "blob_backends": [],
+      "worker_local_rules": ["Package folders are private to the user."]
+    }
+  }
+}

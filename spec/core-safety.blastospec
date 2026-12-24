@@ -1,0 +1,52 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-core-safety",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Always put core-safety in front of Blasto Core, generate Ed25519 keys, and refuse any setting that weakens enforce mode or fail-closed screening.",
+  "runtime": ["node", "cloudflare-workers", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep core-safety required. An older saved mode never locks out an upgrade."]
+  },
+  "invariants": [
+    { "id": "always-on", "rule": "core-safety is always on in front of every Blasto Core install, including retries and upgrades.", "severity": "must" },
+    { "id": "enforce-closed", "rule": "Use CORE_SAFETY_MODE=enforce and CORE_SAFETY_FAIL_MODE=closed. Fail closed on content requests.", "severity": "must" },
+    { "id": "reject-weak", "rule": "BLASTO_CORE_SAFETY=0 or any weaker mode or fail mode stops with safetyConfig.", "severity": "must" },
+    { "id": "generate-keys", "rule": "Generate an Ed25519 key pair. Save the private JWK in secrets.json as safetyKey. Never ask the customer for a signing key.", "severity": "must" },
+    { "id": "signing-jwk", "rule": "Give the proxy SIGNING_JWK through a temporary Wrangler secrets file or private Compose configuration.", "severity": "must" },
+    { "id": "core-public-key", "rule": "Give Core the raw base64url public key in BLASTO_CORE_SAFETY_PUBLIC_KEY and set BLASTO_CORE_SAFETY_REQUIRED=true.", "severity": "must" },
+    { "id": "reuse-key", "rule": "A retry or upgrade reuses the signing key if it is already present.", "severity": "must" },
+    { "id": "no-client-headers", "rule": "Never trust client-supplied X-Core-Safety headers. The proxy strips them and signs every upstream request, including health checks.", "severity": "must" },
+    { "id": "cloudflare-place", "rule": "On Cloudflare only blasto-core-safety owns the Core hostname. blasto-core has no public route, preview or workers.dev address.", "severity": "must" },
+    { "id": "command-center-route", "rule": "Every caller, including Command Center, binds CORE to blasto-core-safety. Never bind an app to blasto-core.", "severity": "must" },
+    { "id": "docker-place", "rule": "On Docker the proxy listens on port 8765 and uses UPSTREAM_CORE_URL=http://127.0.0.1:8766. Do not publish the Core port.", "severity": "must" },
+    { "id": "classifier", "rule": "The compiled Worker needs the Workers AI binding. The Docker image must provide a working classifier. A missing classifier blocks content requests.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [
+    {
+      "service": "core-safety",
+      "interface": "core-safety.proxy",
+      "api_version": "1",
+      "required_capabilities": ["enforce", "fail-closed", "ed25519-attest"],
+      "required_endpoints": [],
+      "fallback_behavior": "Refuse the install. Do not expose Core."
+    }
+  ],
+  "architecture": {
+    "boundaries": [
+      "Keep Core private and route every caller through core-safety.",
+      "Public URLs stay the same for owner setup and all callers."
+    ],
+    "auth": {
+      "mechanisms": ["Ed25519 signed attestations"],
+      "rbac_scopes": [],
+      "mfa_methods": [],
+      "invariants": ["Never ask for signing keys."]
+    }
+  }
+}

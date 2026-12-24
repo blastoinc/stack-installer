@@ -1,0 +1,36 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-gui",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Walk the customer through the same install in windows: account, place, database and install, then show addresses and the owner sign-in.",
+  "runtime": ["electron", "node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep the four steps account, place, database and install."]
+  },
+  "invariants": [
+    { "id": "screens", "rule": "Screens are welcome, browser sign-in, place, domain, database, own MySQL, review, progress, finish and error.", "severity": "must" },
+    { "id": "same-engine", "rule": "The app calls the same engine as the command line. It does not install on its own.", "severity": "must" },
+    { "id": "sandbox", "rule": "The window uses context isolation and a sandbox. Node integration stays off. New windows and in-app navigation are denied.", "severity": "must" },
+    { "id": "ipc-allow", "rule": "IPC accepts only the known calls from the installer page.", "severity": "must" },
+    { "id": "mysql-after-choice", "rule": "Ask for the customer's MySQL details only after Use my own MySQL.", "severity": "must" },
+    { "id": "saved-mysql", "rule": "After an install has started, host, port and database are read-only. Only the MySQL sign-in can change.", "severity": "must" },
+    { "id": "cost-confirm", "rule": "Creating managed MySQL shows the price and needs a clear yes.", "severity": "must" },
+    { "id": "demo", "rule": "--demo plays the steps and never opens a real sign-in page or installs anything.", "severity": "must" },
+    { "id": "single-instance", "rule": "A second launch focuses the existing window.", "severity": "must" },
+    { "id": "plain-errors", "rule": "Show one plain sentence for a Stop code. Unexpected errors never show internals. Offer the technical log.", "severity": "must" },
+    { "id": "finish-node", "rule": "The finish screen shows the Blasto Node command and a link. It does not install Node.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "boundaries": ["src/gui/renderer only draws. src/gui/main.js talks to the engine."],
+    "client_parity": {
+      "rules": ["The app and the command line ask the same questions."]
+    }
+  }
+}

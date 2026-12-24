@@ -1,0 +1,36 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-cli",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Ask the same install questions on the command line, show progress, and print addresses and the owner sign-in when the install finishes.",
+  "runtime": ["node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep install and show as the only commands. Keep the same options as the app questions."]
+  },
+  "invariants": [
+    { "id": "commands", "rule": "The commands are install, the default, and show. show repeats addresses and sign-in, or stops if nothing is finished.", "severity": "must" },
+    { "id": "options", "rule": "Options are --target, --domain, --local, --database, --language, --yes, --demo, --help and --version.", "severity": "must" },
+    { "id": "invalid", "rule": "An unknown command, extra word, unknown language, target or database, or --local with --domain or Cloudflare, exits 2.", "severity": "must" },
+    { "id": "interactive", "rule": "A question on a non-interactive terminal stops with interactive and exits 2.", "severity": "must" },
+    { "id": "same-questions", "rule": "Ask only what is still open. A saved install resumes those choices. Offer Cloudflare first and mark it recommended.", "severity": "must" },
+    { "id": "mysql-secret", "rule": "Ask for the MySQL password without showing what is typed.", "severity": "must" },
+    { "id": "confirm", "rule": "Show the review and wait for a yes unless --yes is set. A no stops without installing.", "severity": "must" },
+    { "id": "demo", "rule": "--demo plays the steps without installing anything.", "severity": "must" },
+    { "id": "help-version", "rule": "--help prints usage. --version prints the package version.", "severity": "must" },
+    { "id": "language", "rule": "Choose language from --language, then the system language, then English.", "severity": "must" },
+    { "id": "node-command", "rule": "The finish text shows blasto-node worker --control-plane with the Core address. This command line does not install Node.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "boundaries": ["The command line only asks, shows and translates. The engine does the install."],
+    "client_parity": {
+      "rules": ["The command line and the app share the engine, the catalogs and the Stop codes."]
+    }
+  }
+}

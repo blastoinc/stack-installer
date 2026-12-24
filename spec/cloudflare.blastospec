@@ -1,0 +1,57 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-cloudflare",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Install the stack on Cloudflare: sign in with Wrangler, place six free addresses, upload each Worker, and attach hostnames without replacing DNS.",
+  "runtime": ["node", "cloudflare-workers"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep workers_dev and preview_urls off. Keep source maps unpublished."]
+  },
+  "invariants": [
+    { "id": "ignore-env", "rule": "Ignore Cloudflare and PlanetScale credentials already in the environment. Sign in through the browser.", "severity": "must" },
+    { "id": "active-domain", "rule": "The domain must already be active in the Cloudflare account. Otherwise stop with domainNotInCloudflare.", "severity": "must" },
+    { "id": "free-hosts", "rule": "Use core, admin, bots, pulse, vibe and command under the domain, or the same names with a blasto- prefix. If both sets are taken, stop with addressesTaken.", "severity": "must" },
+    { "id": "authoritative-dns", "rule": "Ask the domain's own name servers whether an address is taken. A wildcard answer is not a conflict.", "severity": "must" },
+    { "id": "no-dns-replace", "rule": "Attach addresses through the API with DNS replacement disabled. Never run wrangler deploy --domain.", "severity": "must" },
+    { "id": "foreign-worker", "rule": "If a Worker name already exists and this installer did not create it, stop with appExists.", "severity": "must" },
+    { "id": "core-private", "rule": "Core has no public route. Only blasto-core-safety owns the Core hostname. Every other app binds CORE to blasto-core-safety.", "severity": "must" },
+    { "id": "core-safety-binding", "rule": "core-safety binds CORE_SERVICE to blasto-core and keeps the Workers AI binding.", "severity": "must" },
+    { "id": "secrets-file", "rule": "Worker secrets travel in a private temporary file, never in arguments. Delete that file after the upload.", "severity": "must" },
+    { "id": "migrate-core-host", "rule": "An upgrade may move the saved Core hostname from blasto-core to blasto-core-safety only after verifying the previous Worker, hostname and zone.", "severity": "must" },
+    { "id": "retire-identity", "rule": "A repair deletes the old command-center-identity Worker and its routes only if state.json shows this installer created it.", "severity": "must" },
+    { "id": "d1-tables", "rule": "With D1, stop with databaseIncomplete if an app has not created the tables listed for it.", "severity": "must" },
+    { "id": "hyperdrive-no-cache", "rule": "Hyperdrive caching stays off, because the apps must read their own writes.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [
+    {
+      "service": "cloudflare",
+      "interface": "cloudflare.api",
+      "api_version": "v4",
+      "required_capabilities": ["zones.read", "workers.deploy", "d1", "hyperdrive"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/zones" },
+        { "method": "GET", "path": "/accounts/{account}/workers/scripts" },
+        { "method": "POST", "path": "/accounts/{account}/d1/database" },
+        { "method": "POST", "path": "/accounts/{account}/hyperdrive/configs" }
+      ],
+      "fallback_behavior": "Stop with cloudflareOffline or cloudflareRefused."
+    }
+  ],
+  "architecture": {
+    "boundaries": [
+      "Core is private. Callers, including Command Center, reach it through core-safety.",
+      "The vibe-heartbeat companion is uploaded after Vibe."
+    ],
+    "storage": {
+      "durable_backends": ["D1", "Hyperdrive with MySQL"],
+      "blob_backends": [],
+      "worker_local_rules": ["All apps share one MySQL database and one Hyperdrive configuration when MySQL is chosen."]
+    }
+  }
+}

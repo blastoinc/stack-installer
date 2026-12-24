@@ -34,5 +34,24 @@
   },
   "packageSchema": "blasto.stack.package.v1",
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
-  "i18n": "spec/i18n.blastospec"
+  "i18n": "spec/i18n.blastospec",
+  "modules": [
+    "spec/engine.blastospec",
+    "spec/account.blastospec",
+    "spec/cloudflare.blastospec",
+    "spec/on-premise.blastospec",
+    "spec/database.blastospec",
+    "spec/owners.blastospec",
+    "spec/core-safety.blastospec",
+    "spec/packages.blastospec",
+    "spec/store.blastospec",
+    "spec/cli.blastospec",
+    "spec/gui.blastospec",
+    "spec/services.blastospec",
+    "spec/heartbeat.blastospec",
+    "spec/distribution.blastospec",
+    "spec/domain.blastospec",
+    "spec/language-choice.blastospec",
+    "spec/database-choice.blastospec"
+  ]
 }

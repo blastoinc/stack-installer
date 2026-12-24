@@ -1,0 +1,57 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-engine",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Run the shared install used by the app and the command line: sign in, choose a place and database, create the stack, and stop with a coded problem.",
+  "runtime": ["node", "electron"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": [
+      "Keep the same questions, Stop codes and saved choices on both front ends.",
+      "A rerun continues an unfinished install with the choices already saved."
+    ]
+  },
+  "invariants": [
+    { "id": "shared-engine", "rule": "New behavior belongs in the engine. The app and the command line only ask, show and translate.", "severity": "must" },
+    { "id": "targets", "rule": "The only places are cloudflare and on-premise. Any other target stops with choiceInvalid.", "severity": "must" },
+    { "id": "databases", "rule": "The only databases are mysql, d1 and own-mysql. MySQL is offered first and marked recommended.", "severity": "must" },
+    { "id": "no-secret-questions", "rule": "Never ask for a key, token, connection string, ID or invite. The one exception is Use my own MySQL, and only after that choice.", "severity": "must" },
+    { "id": "billed-yes", "rule": "Show the cost and get a clear yes before creating anything that is billed.", "severity": "must" },
+    { "id": "never-replace", "rule": "Never replace a DNS record, app or database that this installer did not create.", "severity": "must" },
+    { "id": "core-safety-required", "rule": "Every Core install, retry and upgrade puts core-safety in front of Core in enforce mode and fails closed.", "severity": "must" },
+    { "id": "grant-before-create", "rule": "Fetch and check the license and release before creating anything. A missing core-safety artifact stops with packageMissing.", "severity": "must" },
+    { "id": "saved-choice", "rule": "Once something has been created, a later run with a different target, account, domain or database stops with installDifferent.", "severity": "must" },
+    { "id": "cloudflare-steps", "rule": "On Cloudflare the steps are download, database, each app in order, then verify.", "severity": "must" },
+    { "id": "on-premise-steps", "rule": "On-premise the steps are database, start, each app in order, then verify.", "severity": "must" },
+    { "id": "core-first", "rule": "Core starts first. The owner is created there, then the other apps sign in through Core.", "severity": "must" },
+    { "id": "verify-before-save", "rule": "Save the finished result only after the verify step succeeds.", "severity": "must" },
+    { "id": "no-node-install", "rule": "Do not install Blasto Node. The finish screen shows the blasto-node worker command with the Core address filled in.", "severity": "must" },
+    { "id": "domain-normalize", "rule": "Accept a domain with or without https://, www. or a path. Reject an IP address, a single label, or a name longer than 220 characters with domainInvalid.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "boundaries": [
+      "src/engine owns the install. src/cli and src/gui are front ends.",
+      "Expected problems are Stop errors with a code. Front ends turn each code into one plain sentence."
+    ],
+    "storage": {
+      "durable_backends": ["~/.blasto/stack/state.json", "~/.blasto/stack/secrets.json"],
+      "blob_backends": [],
+      "worker_local_rules": ["Deleting ~/.blasto/stack makes the installer forget an existing install."]
+    },
+    "auth": {
+      "mechanisms": ["Blasto account device sign-in", "Cloudflare browser sign-in", "PlanetScale browser sign-in"],
+      "rbac_scopes": [],
+      "mfa_methods": [],
+      "invariants": ["The installer never creates an owner in an app other than Core."]
+    },
+    "client_parity": {
+      "rules": ["The app and the command line ask the same questions and run the same engine."]
+    }
+  }
+}

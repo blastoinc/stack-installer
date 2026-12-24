@@ -1,0 +1,15 @@
+{
+  "version": 2,
+  "operation": "stack.database.recommended.v1",
+  "revision": 1,
+  "purpose": "Report which database is recommended. MySQL is recommended. D1 and a customer's own MySQL server are not.",
+  "inputs": {
+    "choice": { "min": 1, "max": 3, "unit": "database_choice" }
+  },
+  "output": { "min": 0, "max": 1, "unit": "recommended" },
+  "examples": [
+    { "id": "mysql", "rule": "Choice 1 is MySQL and is recommended.", "inputs": { "choice": 1 }, "expected": 1 },
+    { "id": "d1", "rule": "Choice 2 is D1 and is not recommended.", "inputs": { "choice": 2 }, "expected": 0 },
+    { "id": "own", "rule": "Choice 3 is the customer's own MySQL server and is not recommended.", "inputs": { "choice": 3 }, "expected": 0 }
+  ]
+}

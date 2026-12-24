@@ -1,0 +1,120 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-owners",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Create the only owner in Core, register app clients, open each app as that owner, link Bots and Pulse, and run the final check.",
+  "runtime": ["node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep client secrets and customer changes in Core across repeated installs."]
+  },
+  "invariants": [
+    { "id": "owner-in-core", "rule": "Create the owner only in Core with POST /auth/setup. Never create an owner in another app.", "severity": "must" },
+    { "id": "setup-needs-token", "rule": "Owner setup needs CORE_API_TOKEN and a generated invite code given to Core as BLASTO_INVITE_CODES.", "severity": "must" },
+    { "id": "no-repeat-password", "rule": "A refused Core password is not retried, because that would lock the account.", "severity": "must" },
+    { "id": "register-clients", "rule": "Register confidential web clients and the eight public native clients with POST /api/admin/sso/clients.", "severity": "must" },
+    { "id": "keep-customer-uris", "rule": "A repeat run updates a client and keeps names and addresses the customer added in Core.", "severity": "must" },
+    { "id": "native-public", "rule": "Native clients are public. Never generate or send a secret for them.", "severity": "must" },
+    { "id": "command-center-tenant", "rule": "When Command Center takes part, save the license tenant as scopes.tenant_id on the owner's command_center access.", "severity": "must" },
+    { "id": "open-as-owner", "rule": "Open each shared-sign-in app like a browser that knows only Core, so the app creates its tables.", "severity": "must" },
+    { "id": "link-once", "rule": "Save core_url, core_token and vibe_url in Bots and Pulse once. Later customer changes stay.", "severity": "must" },
+    { "id": "one-core-token", "rule": "Create one Core user token and reuse it. A new token would replace the one the other app already uses.", "severity": "must" },
+    { "id": "first-heartbeats", "rule": "On Cloudflare, send the first Vibe heartbeats for worker, core and bots, because a new Cron Trigger can take several minutes.", "severity": "must" },
+    { "id": "verify-issuer", "rule": "Discovery must name the public Core address as the issuer and Core /authorize as the authorization endpoint.", "severity": "must" },
+    { "id": "verify-native", "rule": "GET /api/admin/sso/clients must list every native client with public true.", "severity": "must" },
+    { "id": "verify-apps", "rule": "Each app must be healthy and finished. Shared sign-in problems stop with ssoFailed. Other check problems stop with verifyFailed.", "severity": "must" },
+    { "id": "sign-out", "rule": "At the end, sign out of Core so the installer's sessions in the apps also end.", "severity": "must" },
+    { "id": "license-402", "rule": "HTTP 402 from an app stops with licenseRefused.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [
+    {
+      "service": "core",
+      "interface": "core.identity",
+      "api_version": "1",
+      "required_capabilities": ["owner.setup", "sso.clients", "oidc.discovery"],
+      "required_endpoints": [
+        { "method": "POST", "path": "/auth/setup", "required_request_fields": ["email", "password", "invite_code", "setup_token"] },
+        { "method": "POST", "path": "/auth/login" },
+        { "method": "POST", "path": "/auth/logout" },
+        { "method": "GET", "path": "/.well-known/openid-configuration", "required_response_fields": ["issuer", "authorization_endpoint"] },
+        { "method": "GET", "path": "/api/admin/sso/clients" },
+        { "method": "POST", "path": "/api/admin/sso/clients" },
+        { "method": "GET", "path": "/api/users/owner" },
+        { "method": "PATCH", "path": "/api/users/owner" },
+        { "method": "POST", "path": "/api/auth/token" },
+        { "method": "GET", "path": "/authorize" }
+      ],
+      "fallback_behavior": "Stop with ownerFailed, ssoFailed or verifyFailed."
+    },
+    {
+      "service": "admin",
+      "interface": "admin.session",
+      "api_version": "1",
+      "required_capabilities": ["sso.login"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/health" },
+        { "method": "GET", "path": "/api/auth/session" },
+        { "method": "GET", "path": "/api/auth/sso/login" }
+      ],
+      "fallback_behavior": "Stop with ssoFailed or verifyFailed for Admin."
+    },
+    {
+      "service": "bots",
+      "interface": "bots.session",
+      "api_version": "1",
+      "required_capabilities": ["sso.login", "settings.write"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/health" },
+        { "method": "GET", "path": "/api/setup/walkthrough" },
+        { "method": "GET", "path": "/api/auth/session" },
+        { "method": "PUT", "path": "/api/settings" },
+        { "method": "POST", "path": "/api/login" }
+      ],
+      "fallback_behavior": "Stop with linkFailed, ssoFailed or verifyFailed for Bots."
+    },
+    {
+      "service": "pulse",
+      "interface": "pulse.session",
+      "api_version": "1",
+      "required_capabilities": ["sso.login", "settings.write"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/health" },
+        { "method": "GET", "path": "/api/setup/walkthrough" },
+        { "method": "GET", "path": "/api/auth/session" },
+        { "method": "PATCH", "path": "/api/settings" },
+        { "method": "POST", "path": "/api/auth/login" }
+      ],
+      "fallback_behavior": "Stop with linkFailed, ssoFailed or verifyFailed for Pulse."
+    },
+    {
+      "service": "vibe",
+      "interface": "vibe.session",
+      "api_version": "1",
+      "required_capabilities": ["sso.login", "setup.heartbeat"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/capabilities" },
+        { "method": "GET", "path": "/api/setup/walkthrough" },
+        { "method": "GET", "path": "/api/auth/session" },
+        { "method": "POST", "path": "/api/setup/heartbeat" }
+      ],
+      "fallback_behavior": "Stop with heartbeatFailed, ssoFailed or verifyFailed for Vibe."
+    },
+    {
+      "service": "command-center",
+      "interface": "command-center.session",
+      "api_version": "1",
+      "required_capabilities": ["sso.login"],
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/health" },
+        { "method": "GET", "path": "/api/home" },
+        { "method": "GET", "path": "/api/auth/session" }
+      ],
+      "fallback_behavior": "Stop with ssoFailed or verifyFailed for Command Center. On one computer without HTTPS, check health only."
+    }
+  ]
+}

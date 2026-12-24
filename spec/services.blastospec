@@ -1,0 +1,31 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-services",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Name the apps, their addresses, Worker and container settings, shared sign-in clients, D1 tables and heartbeat tokens.",
+  "runtime": ["node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["A new app is added to services, ssoApps, owners checks and spec/shared-sign-in.blastospec together."]
+  },
+  "invariants": [
+    { "id": "install-order", "rule": "Install Core, Admin, Bots, Pulse, Vibe and Command Center, in that order.", "severity": "must" },
+    { "id": "hosts", "rule": "Public hosts are core, admin, bots, pulse, vibe and command under the domain. Local ports are 8765, 8081, 8082, 8083, 8085 and 8084.", "severity": "must" },
+    { "id": "worker-names", "rule": "Cloudflare Worker names are blasto- plus the app id, except Command Center which is blasto-command-center.", "severity": "must" },
+    { "id": "sso-apps", "rule": "Apps other than Core sign in through Core, except Vibe on-premise and Command Center without an HTTPS Core address.", "severity": "must" },
+    { "id": "native-eight", "rule": "Register vibe, bots, pulse and command-center, each as desktop and mobile public clients, on both targets in every run.", "severity": "must" },
+    { "id": "vibe-tokens", "rule": "Vibe gets VIBE_WORKER_TOKEN, VIBE_CORE_TOKEN and VIBE_BOTS_TOKEN. Do not give Vibe CORE_API_TOKEN.", "severity": "must" },
+    { "id": "core-binding-settings", "rule": "On Cloudflare, apps that call Core receive CORE_SSO_URL, CORE_SSO_CLIENT_ID and CORE_SSO_CLIENT_SECRET. The CORE binding is core-safety.", "severity": "must" },
+    { "id": "d1-tables", "rule": "Each app has a list of tables that show its D1 setup is complete. A name that starts with _ is an ending.", "severity": "must" },
+    { "id": "license-vars", "rule": "Licensed apps receive the license server, Ed25519 public key and, when present, the tenant id. The license key is a secret.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "boundaries": ["src/engine/services.js is the catalog both targets read."]
+  }
+}

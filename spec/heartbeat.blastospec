@@ -1,0 +1,42 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-heartbeat",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Tell Vibe every minute that the worker, Core and Bots connections are set up, using one secret per service.",
+  "runtime": ["cloudflare-workers", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep one module with no imports. Keep the companion minified without a source map."]
+  },
+  "invariants": [
+    { "id": "every-minute", "rule": "On Cloudflare a Cron Trigger runs every minute. On-premise a container does the same work.", "severity": "must" },
+    { "id": "three-services", "rule": "Send worker, core and bots, each with its own Vibe token.", "severity": "must" },
+    { "id": "service-binding", "rule": "On Cloudflare reach Vibe through the VIBE service binding, not over the public address.", "severity": "must" },
+    { "id": "not-health", "rule": "The heartbeat shows that the installer linked the service. It does not test whether Core or Bots is running.", "severity": "must" },
+    { "id": "forget-five", "rule": "Vibe forgets a service after five minutes without a heartbeat.", "severity": "must" },
+    { "id": "first-beats", "rule": "The installer sends the first heartbeats itself on Cloudflare. On-premise the container sends them when it starts.", "severity": "must" },
+    { "id": "log-changes", "rule": "The on-premise sender logs only changes, because older Vibe images answer 404.", "severity": "must" },
+    { "id": "no-core-token", "rule": "Do not give Vibe CORE_API_TOKEN.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [
+    {
+      "service": "vibe",
+      "interface": "vibe.heartbeat",
+      "api_version": "1",
+      "required_capabilities": ["setup.heartbeat"],
+      "required_endpoints": [
+        {
+          "method": "POST",
+          "path": "/api/setup/heartbeat",
+          "required_request_fields": ["service"]
+        }
+      ],
+      "fallback_behavior": "A failed Cloudflare run is visible in the dashboard. The next minute tries again."
+    }
+  ]
+}

@@ -16,5 +16,6 @@ The user knows at most their domain. Never add a question for a key, token, conn
 
 - Signing stays optional and off by default. A signed build must fail without its settings. Keep `scripts/signing.js`, `.github/workflows/package.yml` and `docs/SIGNING.md` in step.
 - Update `docs/ACCOUNT_API.md` and `spec/service.blastospec` together with the wire contract. Keep `spec/i18n.blastospec` in step with the locale catalogs.
+- Keep one `.blastospec` file per major module under `spec/`. Update the matching file when that module's behavior, routes, commands or screens change.
 
 Dependency installation, tests, screenshots and packaging run on GitHub Actions.

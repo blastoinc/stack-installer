@@ -1,0 +1,41 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-on-premise",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Install the stack on the customer's computer or server with Docker Compose, Caddy, MySQL and a private Core behind core-safety.",
+  "runtime": ["node", "docker"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Keep the Compose project name blasto-stack and the shared gateway network."]
+  },
+  "invariants": [
+    { "id": "docker-ready", "rule": "Docker Compose must be installed and Docker must be running. Otherwise stop with dockerMissing or dockerStopped.", "severity": "must" },
+    { "id": "local-or-domain", "rule": "Without a domain the apps listen on localhost ports. With a domain, every app hostname must already point at this server.", "severity": "must" },
+    { "id": "ports-free", "rule": "Before the first start, stop with portBusy if a needed port is already in use. A public domain needs ports 80 and 443.", "severity": "must" },
+    { "id": "shared-network", "rule": "All apps share the Caddy container network, so an address means the same thing to a browser and to the other apps.", "severity": "must" },
+    { "id": "mysql-unpublished", "rule": "The MySQL container is never published. The apps reach it on the shared network.", "severity": "must" },
+    { "id": "core-loopback", "rule": "Core listens on 127.0.0.1 port 8766. core-safety listens on the Core port 8765 and proxies to that loopback address.", "severity": "must" },
+    { "id": "vibe-gateway", "rule": "The Vibe image has no sign-in pages. Caddy asks for the owner password in front of Vibe and sets the user.", "severity": "must" },
+    { "id": "own-compose", "rule": "Write the installer's own Compose file. Do not use the Compose file from the Core repository.", "severity": "must" },
+    { "id": "registry-logout", "rule": "If the grant includes a registry login, sign in with the password on standard input and sign out after the pull.", "severity": "must" },
+    { "id": "d1-core-only", "rule": "On-premise D1 covers Core only. The other apps keep their data in MySQL. If D1 cannot be created, ask the customer to choose MySQL.", "severity": "must" },
+    { "id": "heartbeat-container", "rule": "The vibe-heartbeat container sends the first heartbeats when it starts and logs only changes.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "boundaries": [
+      "Files live in ~/.blasto/stack/server.",
+      "core-safety is always in front of Core on Docker."
+    ],
+    "storage": {
+      "durable_backends": ["MySQL 8.4 volume", "per-app data volumes", "Caddy data volume"],
+      "blob_backends": [],
+      "worker_local_rules": ["A customer's own MySQL server replaces the MySQL container."]
+    }
+  }
+}

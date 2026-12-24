@@ -1,0 +1,35 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-store",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Keep install state, generated secrets and a redacted log under ~/.blasto/stack, readable only by the user.",
+  "runtime": ["node"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Repeated installs keep client secrets and generated values."]
+  },
+  "invariants": [
+    { "id": "home-dir", "rule": "State lives in ~/.blasto/stack unless a test supplies another folder.", "severity": "must" },
+    { "id": "state-json", "rule": "state.json records what was created. It is not the place for passwords.", "severity": "must" },
+    { "id": "secrets-json", "rule": "secrets.json holds generated values and the password of a customer's own MySQL server. It is readable only by the user.", "severity": "must" },
+    { "id": "private-write", "rule": "Write state and secrets through a private temporary file, then rename. Directories use mode 0700 and files use mode 0600.", "severity": "must" },
+    { "id": "secret-once", "rule": "Generate each named secret once and reuse it on later runs.", "severity": "must" },
+    { "id": "readable-password", "rule": "The owner password is four groups of five characters without look-alikes.", "severity": "must" },
+    { "id": "redact-log", "rule": "install.log is redacted. Secrets never appear in arguments, logs or error text.", "severity": "must" },
+    { "id": "longest-first", "rule": "Redact longer secret values before shorter ones so a short value cannot leave the rest of a longer one readable.", "severity": "must" },
+    { "id": "stdin-or-file", "rule": "Secrets go to secrets.json, standard input or private temporary files.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "storage": {
+      "durable_backends": ["state.json", "secrets.json", "install.log"],
+      "blob_backends": [],
+      "worker_local_rules": ["Move ~/.blasto/stack rather than delete it if the install must be remembered."]
+    }
+  }
+}

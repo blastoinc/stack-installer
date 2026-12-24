@@ -1,0 +1,20 @@
+{
+  "version": 2,
+  "operation": "stack.domain.normalize.v1",
+  "revision": 1,
+  "purpose": "Accept a customer domain after stripping a scheme, www and a path. Return 1 when the name is usable and 0 when it is not.",
+  "inputs": {
+    "case": { "min": 1, "max": 8, "unit": "example_id" }
+  },
+  "output": { "min": 0, "max": 1, "unit": "accepted" },
+  "examples": [
+    { "id": "plain", "rule": "example.com is accepted.", "inputs": { "case": 1 }, "expected": 1 },
+    { "id": "https-www", "rule": "https://www.Example.com/path is accepted as example.com.", "inputs": { "case": 2 }, "expected": 1 },
+    { "id": "subdomain", "rule": "shop.example.com is accepted.", "inputs": { "case": 3 }, "expected": 1 },
+    { "id": "single-label", "rule": "localhost is rejected.", "inputs": { "case": 4 }, "expected": 0 },
+    { "id": "ipv4", "rule": "An IPv4 address is rejected.", "inputs": { "case": 5 }, "expected": 0 },
+    { "id": "empty", "rule": "An empty name is rejected.", "inputs": { "case": 6 }, "expected": 0 },
+    { "id": "trailing-dot", "rule": "example.com. is accepted as example.com.", "inputs": { "case": 7 }, "expected": 1 },
+    { "id": "bad-label", "rule": "A label that starts with a hyphen is rejected.", "inputs": { "case": 8 }, "expected": 0 }
+  ]
+}

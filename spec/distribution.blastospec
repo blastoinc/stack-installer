@@ -1,0 +1,33 @@
+{
+  "version": 5,
+  "kind": "service",
+  "service": "stack-distribution",
+  "repo": "blastoinc/stack-installer",
+  "revision": 1,
+  "purpose": "Ship compiled, minified installer and app packages, keep signing optional and off by default, and fail a signed build that lacks its settings.",
+  "runtime": ["node", "electron"],
+  "compatibility": {
+    "policy": "additive-only",
+    "min_client_api_version": "1",
+    "supports_unupdated_clients": true,
+    "rules": ["Never weaken scripts/verify-compiled.js to make a build pass."]
+  },
+  "invariants": [
+    { "id": "compiled-only", "rule": "Customer packages contain only compiled, minified output. No raw source, source maps, tests or specs.", "severity": "must" },
+    { "id": "bundle-app", "rule": "scripts/bundle-app.js bundles and minifies src into dist-app, the only Blasto code in the installers.", "severity": "must" },
+    { "id": "verify-compiled", "rule": "scripts/verify-compiled.js fails CI when a customer package contains raw source, source maps, tests or specs, or a companion Worker that is not minified.", "severity": "must" },
+    { "id": "heartbeat-minified", "rule": "The vibe-heartbeat Worker is minified without a source map, comments or indentation.", "severity": "must" },
+    { "id": "signing-off", "rule": "Signing stays optional and off by default. Unsigned pull request builds need no credentials.", "severity": "must" },
+    { "id": "signed-fails-closed", "rule": "A signed build fails without its settings and uploads nothing under a signed name.", "severity": "must" },
+    { "id": "signing-docs", "rule": "Keep scripts/signing.js, the package workflow and docs/SIGNING.md in step.", "severity": "must" },
+    { "id": "release-apps", "rule": "scripts/build-release.js builds one package per app from the repositories listed in release.json.", "severity": "must" }
+  ],
+  "provides": [],
+  "consumes": [],
+  "architecture": {
+    "boundaries": [
+      "Installers are built by scripts/bundle-app.js.",
+      "App packages customers download are built by scripts/build-release.js."
+    ]
+  }
+}

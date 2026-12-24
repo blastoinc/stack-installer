@@ -1,0 +1,18 @@
+{
+  "version": 2,
+  "operation": "stack.language.choice.v1",
+  "revision": 1,
+  "purpose": "Choose English or Spanish from a language tag. Spanish is used only when the tag starts with es. Everything else is English.",
+  "inputs": {
+    "case": { "min": 1, "max": 6, "unit": "example_id" }
+  },
+  "output": { "min": 0, "max": 1, "unit": "spanish" },
+  "examples": [
+    { "id": "en", "rule": "en is English.", "inputs": { "case": 1 }, "expected": 0 },
+    { "id": "en-us", "rule": "en-US is English.", "inputs": { "case": 2 }, "expected": 0 },
+    { "id": "es", "rule": "es is Spanish.", "inputs": { "case": 3 }, "expected": 1 },
+    { "id": "es-mx", "rule": "es-MX is Spanish.", "inputs": { "case": 4 }, "expected": 1 },
+    { "id": "missing", "rule": "A missing tag is English.", "inputs": { "case": 5 }, "expected": 0 },
+    { "id": "fr", "rule": "fr is English.", "inputs": { "case": 6 }, "expected": 0 }
+  ]
+}
