@@ -22,6 +22,7 @@
     "cloud": ["r2", "s3", "azure_blob", "gcs"],
     "asksForCloudSignIn": false
   },
+  "email": "spec/email.blastospec",
   "installs": ["core", "core-safety", "admin", "bots", "pulse", "vibe", "command-center"],
   "signIn": "spec/shared-sign-in.blastospec",
   "coreSafety": {

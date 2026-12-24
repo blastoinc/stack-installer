@@ -2,7 +2,7 @@
 
 Installs the whole Blasto stack: Core, Admin, Bots, Pulse, Vibe and Command Center, plus the billing table used by the website. It runs as an app with windows or on the command line. Both install on Cloudflare or on your own computer or server.
 
-You sign in with your browser and choose where Blasto runs, where it keeps data, and where it keeps files. The most you need to know is your domain name. The installer creates and stores every password and key itself. Only if you choose to use a MySQL server you already have does it ask for that server's sign-in. Local disk is the default for files, so localhost and self-hosted installs need no S3 or R2 account.
+You sign in with your browser and choose where Blasto runs, where it keeps data, where it keeps files, and how it delivers email. The most you need to know is your domain name. The installer creates and stores every password and key itself. Local disk is the default for files, so localhost and self-hosted installs need no S3 or R2 account. If you choose a MySQL server you already have, it asks for that server's sign-in. If you choose Gmail, Microsoft 365, Apple iCloud, custom SMTP, or Cloudflare Email Sending on your own computer or server, it asks for that mail sign-in and never shows it again.
 
 [core-safety](https://github.com/blastoinc/core-safety) is always on in front of Blasto Core on Cloudflare and Docker. It runs in `enforce` mode and blocks content requests if screening is unavailable. [Installing or upgrading](docs/INSTALL.md#core-safety-front-door) keeps your Core address unchanged.
 
@@ -46,6 +46,12 @@ The same download contains the command line. It asks the same questions.
 | **Cloud storage** | Cloudflare R2, Amazon S3, Azure Blob Storage or Google Cloud Storage. The installer never asks for cloud sign-in details. |
 
 [Local disk and file servers](docs/INSTALL.md#choose-where-files-are-kept)
+
+## Email delivery
+
+The installer asks how Blasto sends system mail. You can set this up later. **Cloudflare Email Sending** stays available on Cloudflare and on your own computer or server. On a self-hosted install you can also use Gmail, Microsoft 365 with Graph or SMTP, Apple iCloud SMTP at `smtp.mail.me.com` port 587, or another SMTP server.
+
+[How to choose email delivery](docs/INSTALL.md#choose-email-delivery)
 
 ## Computers and AI workers
 

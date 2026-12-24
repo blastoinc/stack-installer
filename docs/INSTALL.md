@@ -60,7 +60,24 @@ Local disk is recommended. On localhost and on your own server it needs no S3 or
 
 The file choice cannot be changed after the install has started, because your files are there.
 
-## 6. Install and sign in
+## 6. Choose email delivery
+
+Choose **Email delivery**. You can pick **Set up later** and add mail afterwards.
+
+**Cloudflare Email Sending** uses Cloudflare to send from your domain. On Cloudflare the apps use the EMAIL binding and need no extra password. On your own computer or server the installer signs in to Cloudflare and asks for the sending secret. That secret is stored on this computer and never shown in the installer or the log.
+
+On your own computer or server you can also choose:
+
+| Provider | What you enter |
+| --- | --- |
+| **Gmail** | Your Gmail address and a Gmail app password. Mail goes through `smtp.gmail.com` on port 587. |
+| **Microsoft 365** | SMTP at `smtp.office365.com` on port 587, or Microsoft Graph with the tenant, application ID and application secret. |
+| **Apple iCloud** | Your iCloud address and an Apple app-specific password. Mail goes through `smtp.mail.me.com` on port 587. |
+| **Custom SMTP** | Server, port, whether to use TLS at once, username, password and from address. Port 587 uses STARTTLS. Port 465 uses TLS. |
+
+The from address defaults to `noreply@` plus your domain. Passwords and secrets are typed without being shown, kept in a file that only your user can read, and written into the apps. The installer also writes `email.env.example` with the non-secret settings. That file never contains the password.
+
+## 7. Install and sign in
 
 Choose **Install** and keep the window open. The apps are connected to each other for you. The last step, **Check every app**, confirms that each app is healthy, opens with your Blasto account and has finished its setup. Only then does the installer say that Blasto is ready.
 
@@ -71,7 +88,7 @@ Two things are different on your own computer or server:
 - Vibe asks for the email and password in a small browser window, also when you are signed in to the other apps. Signing out of the other apps does not close it.
 - With **Only this computer**, Command Center is installed, but you cannot sign in to it yet. It needs your own domain.
 
-The setup lists inside the apps can still show open steps for email, AI providers, computers and phones. You add those yourself when you need them.
+If you chose **Set up later**, the setup lists inside the apps can still show an open step for email. AI providers, computers and phones are added when you need them.
 
 ## Core-safety front door
 

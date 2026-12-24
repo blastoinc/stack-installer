@@ -388,7 +388,7 @@ test('a repeated install reuses the databases, the sign-in and the choices', asy
   const count = requests.length
   const second = create()
   await second.signIn('en')
-  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'local', storageDir: null, fileServers: null, safetyMode: 'enforce' })
+  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'local', storageDir: null, fileServers: null, safetyMode: 'enforce', email: { provider: 'later' } })
   await assert.rejects(second.install({ ...cloud, database: 'mysql' }), code('installDifferent'))
   assert.deepEqual(await second.install(second.saved), before)
   const repeated = requests.slice(count)
@@ -647,6 +647,48 @@ test('a damaged download is refused', async () => {
   await installer.signIn('en')
   await assert.rejects(installer.install({ ...cloud, database: 'd1' }), code('downloadDamaged'))
   assert.ok(!commands.some(({ args }) => args[0] === 'deploy'))
+})
+
+test('email delivery can wait, and a later choice is kept without showing secrets', async () => {
+  const { create, commands } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  await installer.install({ ...cloud, database: 'd1' })
+  assert.deepEqual(installer.saved.email, { provider: 'later' })
+  const later = commands.find(({ config }) => config?.name === 'blasto-core')
+  assert.equal(later.config.send_email, undefined)
+  assert.equal(later.config.vars.EMAIL_PROVIDER, undefined)
+
+  const next = create()
+  await next.signIn('en')
+  next.connectEmail({ provider: 'cloudflare', from: 'noreply@example.com', target: 'cloudflare', domain: 'example.com' })
+  await next.install({ ...cloud, database: 'd1', email: { provider: 'cloudflare', from: 'noreply@example.com' } })
+  const core = [...commands].reverse().find(({ config }) => config?.name === 'blasto-core')
+  assert.deepEqual(core.config.send_email, [{ name: 'EMAIL' }])
+  assert.equal(core.config.vars.EMAIL_PROVIDER, 'cloudflare')
+  assert.equal(core.config.vars.EMAIL_FROM, 'noreply@example.com')
+  assert.ok(fs.existsSync(next.store.path('deploy', 'email.env.example')))
+  assert.match(fs.readFileSync(next.store.path('deploy', 'email.env.example'), 'utf8'), /EMAIL_PROVIDER=cloudflare/)
+})
+
+test('on-premise Gmail keeps the password in secrets and out of the log', async () => {
+  const { create } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  installer.connectEmail({ ...onPremise, provider: 'gmail', user: 'mail@example.com', password: 'gmail-app-password',
+    from: 'noreply@example.com' })
+  await installer.install({ ...onPremise, email: { provider: 'gmail' } })
+  const { services } = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8').replaceAll('$$', '$'))
+  assert.equal(services.core.environment.SMTP_HOST, 'smtp.gmail.com')
+  assert.equal(services.pulse.environment.SMTP_USER, 'mail@example.com')
+  assert.equal(installer.store.secrets.emailPassword, 'gmail-app-password')
+  assert.ok(!fs.readFileSync(installer.store.path('state.json'), 'utf8').includes('gmail-app-password'))
+  const example = fs.readFileSync(installer.store.path('server', 'email.env.example'), 'utf8')
+  assert.match(example, /SMTP_HOST=smtp\.gmail\.com/)
+  assert.ok(!example.includes('gmail-app-password'))
+  installer.log('mail gmail-app-password')
+  assert.equal(fs.readFileSync(installer.logFile, 'utf8').trim().split('\n').at(-1), 'mail [hidden]')
+  assert.equal(installer.saved.email.password, undefined)
 })
 
 test('domains are accepted the way people type them', () => {

@@ -2,7 +2,8 @@ const readline = require('node:readline/promises')
 const { Writable } = require('node:stream')
 const { spawn } = require('node:child_process')
 const { parseArgs } = require('node:util')
-const { Installer, Stop, services, targets, databases, storages } = require('../engine')
+const { Installer, Stop, services, targets, databases, storages, emailProviders } = require('../engine')
+const { fields, defaults } = require('../engine/email')
 const { DemoInstaller } = require('../engine/demo')
 const { language, translator, explain, taskName, databaseKey, storageKey, nodeCommand, commandCenterClosed } = require('../shared/i18n')
 
@@ -154,7 +155,43 @@ async function gather({ ui, t, installer, options }) {
     if (folder) choice.storageDir = folder
   }
   if (choice.storage === 'node') choice.fileServers = Number(options.fileServers ?? 2)
+  choice.email = options.yes && !options.email
+    ? installer.connectEmail({ provider: 'later', target, domain: choice.domain })
+    : await connectEmail({ ui, t, installer, target, domain: choice.domain, provider: options.email })
   return choice
+}
+
+async function connectEmail({ ui, t, installer, target, domain, provider }) {
+  const suggested = defaults({ target, domain, ownerEmail: installer.user?.email })
+  const chosen = provider ?? await ui.pick(t('email.title') + '\n' + t('email.body'), emailProviders.map(value => ({
+    value, label: t('email.' + value) + (value === suggested.provider ? ` (${t('place.recommended')})` : ''),
+    hint: t('email.' + value + 'Hint'),
+  })))
+  if (chosen === 'later') return installer.connectEmail({ provider: 'later', target, domain })
+  const details = { provider: chosen, target, domain, from: suggested.from }
+  if (chosen === 'microsoft') details.microsoft = await ui.pick(t('email.microsoftMode'), [
+    { value: 'smtp', label: t('email.microsoftSmtp'), hint: t('email.microsoftSmtpHint') },
+    { value: 'graph', label: t('email.microsoftGraph'), hint: t('email.microsoftGraphHint') },
+  ])
+  if (chosen === 'cloudflare' && target === 'on-premise') await installer.connectCloudflare()
+  ui.print('\n' + t('email.details'))
+  for (const name of fields(chosen, details.microsoft)) {
+    if (name === 'password' || name === 'clientSecret') {
+      details[name] = await ui.secret(t('email.' + name) + ':')
+      continue
+    }
+    const preset = name === 'from' ? suggested.from : name === 'port' ? (chosen === 'smtp' ? '587' : '')
+      : name === 'secure' ? 'false' : ''
+    const shown = preset ? ` (${t('cli.default', { number: preset })})` : ''
+    details[name] = await ui.ask(t('email.' + name) + shown + ':') || preset
+  }
+  if (chosen === 'cloudflare' && target === 'on-premise')
+    details.emailSecret = await ui.secret(t('email.emailSecret') + ':')
+  try { return installer.connectEmail(details) } catch (error) {
+    if (!/^email/.test(error.code)) throw error
+    ui.print('\n' + explain(t, error))
+    return connectEmail({ ui, t, installer, target, domain, provider: chosen })
+  }
 }
 
 /** Runs the command line and returns the exit code. */
@@ -165,6 +202,7 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     ({ values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       target: { type: 'string' }, domain: { type: 'string' }, local: { type: 'boolean' }, database: { type: 'string' },
       storage: { type: 'string' }, 'storage-dir': { type: 'string' }, 'file-servers': { type: 'string' },
+      email: { type: 'string' },
       language: { type: 'string' }, yes: { type: 'boolean' }, demo: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     } }))
@@ -172,6 +210,7 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
         !['install', 'show', undefined].includes(positionals[0]) ||
         values.target && !targets.includes(values.target) || values.database && !databases.includes(values.database) ||
         values.storage && !storages.includes(values.storage) ||
+        values.email && !emailProviders.includes(values.email) ||
         values.local && (values.domain || values.target === 'cloudflare')) throw Error()
     values.storageDir = values['storage-dir']
     values.fileServers = values['file-servers']
@@ -206,6 +245,7 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     ui.print(`  ${t('review.storage')}: ${t(storageKey(choice.storage ?? 'local'))}`)
     if (choice.storageDir) ui.print(`    ${choice.storageDir}`)
     if (choice.mysql) ui.print(`    ${t('mysql.' + choice.mysql.encryption)}`)
+    ui.print(`  ${t('review.email')}: ${t('email.' + (choice.email?.provider ?? 'later'))}`)
     if (safetyMode) ui.print(t('review.safety', { mode: safetyMode }))
     ui.print(`  ${t('review.addresses')}:`)
     for (const { id } of services) ui.print('    ' + urls[id])

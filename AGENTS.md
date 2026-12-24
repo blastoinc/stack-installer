@@ -1,6 +1,6 @@
 # Blasto Stack Installer development
 
-The user knows at most their domain. Never add a question for a key, token, connection string, ID or invite. Provision or discover it instead. The one exception is **Use my own MySQL**: host, port, database, username and password of a server the customer already has, asked only after they pick that choice.
+The user knows at most their domain. Never add a question for a key, token, connection string, ID or invite. Provision or discover it instead. The exceptions are **Use my own MySQL**: host, port, database, username and password of a server the customer already has, asked only after they pick that choice, and **Email delivery**: the username, password or application secret of Gmail, Microsoft 365, Apple iCloud, custom SMTP or Cloudflare Email Sending on a self-hosted install, asked only after they pick that provider.
 
 - Keep both front ends equal. New behavior belongs in `src/engine`. Front ends only ask, show and translate.
 - Offer MySQL first and mark it recommended. Show costs and get a clear yes before creating anything that is billed.

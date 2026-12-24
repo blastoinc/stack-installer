@@ -1,0 +1,38 @@
+{
+  "schema": "blasto.email.v1",
+  "version": 1,
+  "service": "stack-installer",
+  "title": "Email delivery",
+  "summary": "The installer asks how Blasto sends system mail. Cloudflare Email Sending stays available. Self-hosted and on-premise installs can also use Gmail, Microsoft 365, Apple iCloud SMTP or custom SMTP. Setup later is allowed.",
+  "step": "email",
+  "cli": "--email",
+  "default": "later",
+  "unattendedYes": "later",
+  "providers": {
+    "later": { "label": "Set up later" },
+    "cloudflare": {
+      "label": "Cloudflare Email Sending",
+      "cloudflare": { "binding": "EMAIL", "vars": ["EMAIL_PROVIDER", "EMAIL_FROM", "EMAIL_FROM_NAME", "EMAIL_REPLY_TO"] },
+      "onPremise": { "vars": ["EMAIL_PROVIDER", "EMAIL_FROM", "EMAIL_FROM_NAME", "EMAIL_REPLY_TO", "CLOUDFLARE_ACCOUNT_ID"], "secret": "CLOUDFLARE_EMAIL_API_TOKEN" }
+    },
+    "gmail": { "label": "Gmail", "smtp": { "host": "smtp.gmail.com", "port": 587, "secure": false } },
+    "microsoft": {
+      "label": "Microsoft 365",
+      "modes": ["smtp", "graph"],
+      "smtp": { "host": "smtp.office365.com", "port": 587, "secure": false },
+      "graph": { "vars": ["GRAPH_TENANT_ID", "GRAPH_CLIENT_ID"], "secret": "GRAPH_CLIENT_SECRET" }
+    },
+    "icloud": { "label": "Apple iCloud", "smtp": { "host": "smtp.mail.me.com", "port": 587, "secure": false } },
+    "smtp": { "label": "Custom SMTP", "fields": ["host", "port", "secure", "user", "password", "from"] }
+  },
+  "smtpVars": ["EMAIL_PROVIDER", "EMAIL_FROM", "EMAIL_FROM_NAME", "EMAIL_REPLY_TO", "SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER"],
+  "smtpSecret": "SMTP_PASS",
+  "apps": ["admin", "core", "bots", "pulse", "command-center"],
+  "templates": ["email.env.example"],
+  "secrets": {
+    "store": "secrets.json",
+    "keys": ["emailPassword", "emailGraph", "emailCloudflare"],
+    "never": ["arguments", "logs", "error text", "state.json", "email.env.example", "installer output"]
+  },
+  "publicState": "emailDelivery"
+}
