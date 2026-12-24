@@ -13,7 +13,18 @@
   "owner": {
     "create": "POST /auth/setup",
     "access": "owner",
-    "scopes": { "command_center": { "tenant_id": "tenant of the license" } }
+    "read": "GET /api/users/owner",
+    "update": "PATCH /api/users/owner",
+    "authorization": "CORE_API_TOKEN",
+    "email": "use the original setup email when the Core user has none",
+    "display_name": "keep the current name, otherwise use the account name or the part of the email before @",
+    "apps": {
+      "core": { "role": "owner" }, "vibe": { "role": "admin" }, "pulse": { "role": "admin" },
+      "bots": { "role": "admin" }, "command_center": { "role": "owner" }, "admin": { "role": "admin" }
+    },
+    "scopes": { "command_center": { "tenant_id": "tenant of the license when present" } },
+    "repeat": "fill missing grants for all installed apps on both targets, preserve roles, allow, deny, other scopes and custom apps, skip unchanged profiles",
+    "mfa": "Core defaults to optional and the installer never changes the policy"
   },
   "clients": {
     "register": "POST /api/admin/sso/clients",
@@ -51,12 +62,13 @@
     "cloudflareBinding": { "binding": "CORE", "service": "blasto-core-safety" }
   },
   "exceptions": [
-    { "app": "vibe", "when": "on-premise", "reason": "the image has no sign-in pages", "instead": "password at the gateway" },
+    { "app": "vibe", "when": "on-premise", "reason": "the Docker proxy does not forward sign-in cookies", "instead": "password at the gateway" },
     { "app": "command-center", "when": "on-premise without a domain", "reason": "needs a Core with HTTPS", "instead": "no sign-in" }
   ],
   "verify": [
     "discovery names the public address of Core as the issuer",
     "GET /api/admin/sso/clients in Core lists every native client with public true",
+    "GET /api/users/owner in Core returns a nonempty email",
     "the owner can sign in to Core",
     "GET /api/auth/session of each app reports sso_enabled true and sso_login_url /api/auth/sso/login",
     "the sign-in address of each app leads to /authorize in Core with its client_id and redirect_uri",

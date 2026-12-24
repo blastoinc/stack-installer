@@ -77,6 +77,8 @@ On your own computer or server you can also choose:
 
 The from address defaults to `noreply@` plus your domain. Passwords and secrets are typed without being shown, kept in a file that only your user can read, and written into the apps. The installer also writes `email.env.example` with the non-secret settings. That file never contains the password.
 
+Mail delivery depends on the app. On your own server, Admin, Bots and Pulse require implicit TLS for SMTP with a password. The installer selects port 465 for Gmail in those apps. They cannot use a server that only offers STARTTLS. Vibe runs without its account mailer on your own server. The current Command Center Worker cannot use Cloudflare Email Sending.
+
 ## 7. Install and sign in
 
 Choose **Install** and keep the window open. The apps are connected to each other for you. The last step, **Check every app**, confirms that each app is healthy, opens with your Blasto account and has finished its setup. Only then does the installer say that Blasto is ready.
@@ -88,7 +90,9 @@ Two things are different on your own computer or server:
 - Vibe asks for the email and password in a small browser window, also when you are signed in to the other apps. Signing out of the other apps does not close it.
 - With **Only this computer**, Command Center is installed, but you cannot sign in to it yet. It needs your own domain.
 
-If you chose **Set up later**, the setup lists inside the apps can still show an open step for email. AI providers, computers and phones are added when you need them.
+If you chose **Set up later**, the setup lists inside the apps can still show an open step for email. You can add AI providers, computers and phones when you need them.
+
+If you run the installer with `XAI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in its environment, it supplies those keys to Core as shared defaults. Remove any keys you want to keep private from the installer's environment before starting. Keys saved in Core take priority.
 
 ## Core-safety front door
 

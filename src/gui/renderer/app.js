@@ -241,7 +241,6 @@ function emailForm() {
 }
 
 const saveEmail = details => attempt(async () => {
-  if (details.provider === 'cloudflare' && state.choice.target === 'on-premise') await call('connectCloudflare')
   state.choice.email = await call('connectEmail', { ...details, target: state.choice.target, domain: state.choice.domain })
   await review()
 }, { step: 4, back: details.provider === 'later' ? email : emailForm, waiting: 'email.saving' })

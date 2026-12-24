@@ -81,14 +81,16 @@ test('every app gets the addresses of the other apps, and Vibe gets the Core add
     COMMAND_CENTER_URL: 'https://command.example.com', CORE_URL: 'https://core.example.com', VIBE_URL: 'https://vibe.example.com',
     PULSE_URL: 'https://pulse.example.com', BOTS_URL: 'https://bots.example.com',
   }
-  for (const name of ['blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-command-center']) {
+  for (const name of ['blasto-core', 'blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-command-center']) {
     const { config } = deploys.find(({ config }) => config.name === name)
     for (const [key, value] of Object.entries(links)) assert.equal(config.vars[key], value, name + ' ' + key)
   }
   const vibe = deploys.find(({ config }) => config.name === 'blasto-vibe')
-  assert.equal(vibe.config.vars.CORE_URL, 'https://core.example.com')
-  // Vibe checks the Core heartbeat against CORE_API_TOKEN when it has one, so it must keep using VIBE_CORE_TOKEN.
-  assert.equal(vibe.secrets.CORE_API_TOKEN, undefined)
+  for (const [key, value] of Object.entries(links)) assert.equal(vibe.config.vars[key.replace('_URL', '_PUBLIC_URL')], value)
+  assert.equal(vibe.config.vars.ADMIN_PUBLIC_URL, 'https://admin.example.com')
+  assert.equal(vibe.config.vars.BLASTO_ADMIN_URL, 'https://admin.blasto.dev')
+  assert.equal(deploys.find(({ config }) => config.name === 'blasto-bots').config.vars.PUBLIC_URL, links.BOTS_URL)
+  assert.equal(deploys.find(({ config }) => config.name === 'blasto-command-center').secrets.CORE_API_TOKEN, undefined)
 })
 
 test('Vibe gets heartbeats from a scheduled Worker and the first ones from the installer', async () => {
@@ -104,8 +106,9 @@ test('Vibe gets heartbeats from a scheduled Worker and the first ones from the i
   assert.deepEqual(Object.keys(worker.secrets), ['VIBE_WORKER_TOKEN', 'VIBE_CORE_TOKEN', 'VIBE_BOTS_TOKEN'])
   assert.equal(new Set(Object.values(worker.secrets)).size, 3)
   for (const [name, value] of Object.entries(worker.secrets)) assert.equal(vibe.secrets[name], value)
-  // Vibe would prefer this one over VIBE_CORE_TOKEN.
-  assert.equal(vibe.secrets.CORE_API_TOKEN, undefined)
+  assert.equal(vibe.secrets.CORE_API_TOKEN, find('blasto-core').secrets.CORE_API_TOKEN)
+  assert.equal(worker.secrets.VIBE_CORE_TOKEN, vibe.secrets.CORE_API_TOKEN)
+  assert.equal(vibe.config.vars.CORE_API_TOKEN, undefined)
   assert.match(fs.readFileSync(worker.config.main, 'utf8'), /setup\/heartbeat/)
   const beats = requests.filter(({ url }) => url === 'https://vibe.example.com/api/setup/heartbeat')
   assert.deepEqual(beats.map(({ body, headers }) => [body.service, headers.Authorization]),
@@ -113,6 +116,10 @@ test('Vibe gets heartbeats from a scheduled Worker and the first ones from the i
 })
 
 const ssoIds = ['admin', 'bots', 'pulse', 'vibe', 'command-center']
+const ownerApps = {
+  core: { role: 'owner' }, admin: { role: 'admin' }, bots: { role: 'admin' }, pulse: { role: 'admin' }, vibe: { role: 'admin' },
+  command_center: { role: 'owner', scopes: { tenant_id: 'tenant-1' } },
+}
 // Written out in full, because the installed apps depend on these exact values.
 const loopback = 'http://127.0.0.1:*/auth/callback'
 const native = [
@@ -165,13 +172,61 @@ test('Core knows every app as a client, and every app signs in through Core', as
   // Only Core has an account.
   assert.deepEqual(requests.filter(({ url }) => /\/(setup|signup|invites)$/.test(url)).map(({ url }) => url), ['https://core.example.com/auth/setup'])
   assert.deepEqual(core.owner, { email: 'owner@example.com', password: installer.result.password })
-  // Command Center needs the tenant of the license. Other access of the owner stays.
-  assert.deepEqual(core.apps, { bots: { role: 'owner' }, command_center: { role: 'owner', scopes: { tenant_id: 'tenant-1' } } })
+  assert.deepEqual(core.profile, { id: 'owner', email: 'owner@example.com', display_name: 'owner', apps: ownerApps })
+  const profile = requests.filter(({ url }) => url.endsWith('/api/users/owner'))
+  assert.deepEqual(profile.map(({ method }) => method), ['GET', 'PATCH', 'GET'])
+  assert.ok(requests.indexOf(profile[0]) > requests.findIndex(({ url }) => url.endsWith('/auth/setup')))
+  assert.ok(requests.indexOf(profile[1]) < requests.findIndex(({ url }) => url.includes('/authorize?')))
   assert.ok(core.logouts > 0)
 })
 
+test('an interrupted owner update resumes without another claim, even without a license tenant', async () => {
+  let interrupted = true
+  const { create, requests, core } = await world({ answer: ({ url, method }) =>
+    interrupted && url.pathname === '/api/users/owner' && method === 'PATCH' ? json({}, 503) : undefined })
+  for (const retry of [false, true]) {
+    const installer = create()
+    const account = await installer.signIn('en')
+    account.display_name = '  Avery Example  '
+    delete installer.account.grant.license.tenant_id
+    if (retry) await installer.install(installer.saved)
+    else await assert.rejects(installer.install(onPremise), failed('ownerFailed', 'core'))
+    interrupted = false
+  }
+  assert.equal(requests.filter(({ url }) => url.endsWith('/auth/setup')).length, 1)
+  assert.deepEqual(core.profile, { id: 'owner', email: 'owner@example.com', display_name: 'Avery Example',
+    apps: { ...ownerApps, command_center: { role: 'owner' } } })
+})
+
+test('a repair fills only the missing profile fields and leaves permissions alone', async () => {
+  const { create, core, requests } = await world()
+  const installer = create()
+  core.profile = { id: 'owner', display_name: 'Customer name', apps: structuredClone(ownerApps) }
+  await installer.signIn('en')
+  await installer.install(onPremise)
+  const patch = () => requests.findLast(({ method, url }) => method === 'PATCH' && url.endsWith('/api/users/owner')).body
+  assert.deepEqual(patch(), { email: 'owner@example.com' })
+  core.profile.email = 'another@example.org'
+  core.profile.display_name = null
+  const again = create()
+  await again.signIn('en')
+  await again.install(again.saved)
+  assert.deepEqual(patch(), { display_name: 'another' })
+  assert.equal(core.profile.email, 'another@example.org')
+})
+
+test('the final check catches a Core user missing the email even after a successful PATCH', async () => {
+  const { create, steps } = await world({ answer: ({ url, method }) =>
+    method === 'PATCH' && url.pathname === '/api/users/owner' ? json({}) : undefined })
+  const installer = create()
+  await installer.signIn('en')
+  await assert.rejects(installer.install(onPremise), failed('verifyFailed', 'core'))
+  assert.equal(steps.at(-1), 'verify:active')
+  assert.equal(installer.result, null)
+})
+
 test('a repair keeps the clients, their secrets and addresses that the customer added', async () => {
-  const { create, commands, core } = await world()
+  const { create, commands, core, requests } = await world()
   const first = create()
   await first.signIn('en')
   await first.install({ ...cloud, database: 'd1' })
@@ -180,21 +235,31 @@ test('a repair keeps the clients, their secrets and addresses that the customer 
   await again.signIn('en')
   await again.install(again.saved)
   assert.deepEqual([...core.clients], before)
+  const patches = () => requests.filter(({ url, method }) => url.endsWith('/api/users/owner') && method === 'PATCH')
+  assert.equal(patches().length, 1)
 
   const bots = core.clients.get('bots')
   bots.name = 'Our bots'
+  bots.backchannel_logout_uri = 'https://bots.example.net/logout'
   bots.redirect_uris.push('https://bots.example.net/api/auth/sso/callback')
   core.clients.set('own-tool', { client_id: 'own-tool', redirect_uris: ['https://tool.example.net/'] })
-  core.apps = { ...core.apps, admin: { role: 'viewer' }, command_center: { role: 'owner', scopes: { tenant_id: 'default', site: 'one' } } }
+  const custom = { ...ownerApps, admin: { role: 'operator' }, bots: { role: 'none', deny: ['bots:manage'] },
+    other: { role: 'staff', allow: ['custom:read'] },
+    command_center: { role: 'owner', scopes: { tenant_id: 'tenant-1', site: 'one' } } }
+  core.profile = { id: 'owner', display_name: 'Our owner', email: 'personal@example.net', apps: structuredClone(custom) }
+  core.profile.apps.command_center.scopes.tenant_id = 'default'
+  delete core.profile.apps.pulse
   const third = create()
   await third.signIn('en')
   await third.install(third.saved)
   assert.equal(core.clients.size, ssoIds.length + nativeIds.length + 1)
   assert.equal(core.clients.get('bots').name, 'Our bots')
+  assert.equal(core.clients.get('bots').backchannel_logout_uri, 'https://bots.example.net/logout')
   assert.deepEqual(core.clients.get('bots').redirect_uris,
     ['https://bots.example.com/api/auth/sso/callback', 'https://bots.example.net/api/auth/sso/callback'])
-  assert.deepEqual(core.apps, { bots: { role: 'owner' }, admin: { role: 'viewer' },
-    command_center: { role: 'owner', scopes: { tenant_id: 'tenant-1', site: 'one' } } })
+  assert.deepEqual(patches().at(-1).body, { apps: custom })
+  assert.deepEqual(core.profile, { id: 'owner', display_name: 'Our owner', email: 'personal@example.net', apps: custom })
+  assert.ok(!requests.some(({ url }) => url.includes('/api/mfa/')))
   const uploads = appDeploys(commands).filter(({ config }) => config.name === 'blasto-bots')
   assert.equal(uploads.length, 3)
   assert.equal(new Set(uploads.map(({ secrets }) => secrets.CORE_SSO_CLIENT_SECRET)).size, 1)
@@ -216,6 +281,7 @@ test('the desktop and mobile apps are public clients without a secret on both ta
     }
   }
 })
+
 
 test('a repair adds missing desktop and mobile apps and keeps what the customer changed', async () => {
   for (const choice of [{ ...cloud, database: 'd1' }, onPremise]) {
@@ -463,7 +529,7 @@ test('on-premise for one computer keeps everything on loopback', async () => {
   assert.equal(login.input, 'registry-password')
   assert.ok(!commands.some(({ args }) => args.join(' ').includes(password)))
   assert.ok(!requests.some(({ url }) => /\/api\/(auth\/)?(setup|signup)$/.test(url)))
-  // The container that sends the heartbeats shares its three tokens only with Vibe.
+  // The container that sends the heartbeats uses the same three values as Vibe.
   const sidecar = services['vibe-heartbeat']
   assert.equal(sidecar.image, services.vibe.image)
   assert.equal(sidecar.network_mode, 'service:gateway')
@@ -476,11 +542,19 @@ test('on-premise for one computer keeps everything on loopback', async () => {
   }
   for (const id of ['bots', 'pulse']) assert.equal(services[id].environment.VIBE_URL, 'http://localhost:8085')
   assert.equal(services.vibe.environment.CORE_URL, 'http://localhost:8765')
-  assert.equal(services.vibe.environment.CORE_API_TOKEN, undefined)
-  for (const id of ['admin', 'bots', 'pulse', 'command-center']) {
+  assert.equal(services.vibe.environment.CORE_API_TOKEN, services.core.environment.CORE_API_TOKEN)
+  assert.equal(services.vibe.environment.VIBE_CORE_TOKEN, services.core.environment.CORE_API_TOKEN)
+  assert.equal(sidecar.environment.VIBE_CORE_TOKEN, services.core.environment.CORE_API_TOKEN)
+  assert.equal(services['command-center'].environment.CORE_API_TOKEN, undefined)
+  assert.equal(services.vibe.environment.PULSE_PUBLIC_URL, urls.pulse)
+  assert.equal(services.vibe.environment.COMMAND_CENTER_PUBLIC_URL, urls['command-center'])
+  assert.deepEqual(core.profile.apps, ownerApps)
+  for (const id of ['core', 'admin', 'bots', 'pulse', 'vibe', 'command-center']) {
     assert.equal(services[id].environment.CORE_URL, 'http://localhost:8765', id)
     assert.equal(services[id].environment.BOTS_URL, 'http://localhost:8082', id)
     assert.equal(services[id].environment.COMMAND_CENTER_URL, 'http://localhost:8084', id)
+    assert.equal(services[id].environment.VIBE_URL, urls.vibe, id)
+    assert.equal(services[id].environment.PULSE_URL, urls.pulse, id)
   }
   assert.equal(requests.filter(({ url }) => url.endsWith('/api/settings')).length, 2)
   assert.equal(steps.at(-1), 'verify:done')
@@ -674,6 +748,50 @@ test('a damaged download is refused', async () => {
   await installer.signIn('en')
   await assert.rejects(installer.install({ ...cloud, database: 'd1' }), code('downloadDamaged'))
   assert.ok(!commands.some(({ args }) => args[0] === 'deploy'))
+})
+
+test('only Core receives optional AI keys, with no public values or changes to MFA', async () => {
+  const keys = { XAI_API_KEY: 'test-xai', OPENAI_API_KEY: 'test-openai', ANTHROPIC_API_KEY: 'test-anthropic' }
+  for (const choice of [onPremise, { ...cloud, database: 'd1' }]) {
+    for (const supplied of [keys, { XAI_API_KEY: '  ' }]) {
+      const { create, grantFile, commands, requests } = await world()
+      const installer = create({ env: { BLASTO_STACK_GRANT: grantFile, ...supplied, OTHER_API_KEY: 'unrelated' } })
+      await installer.signIn('en')
+      await installer.install(choice)
+      const apps = choice.target === 'cloudflare'
+        ? commands.filter(({ config }) => config).map(({ config, secrets }) => [config.name.slice(7), secrets])
+        : Object.entries(compose(installer).services).map(([id, service]) => [id, service.environment ?? {}])
+      assert.ok(apps.some(([id]) => id === 'core'))
+      for (const [id, settings] of apps) {
+        for (const name of Object.keys(keys)) assert.equal(settings[name], supplied === keys && id === 'core' ? keys[name] : undefined)
+        assert.equal(settings.OTHER_API_KEY, undefined)
+        assert.ok(!Object.keys(settings).some(name => name.includes('MFA')))
+      }
+      assert.ok(!requests.some(({ url }) => url.includes('/api/mfa/')))
+      if (supplied === keys) installer.log(Object.values(keys).join(' '))
+      const exposed = JSON.stringify([installer.store.state, installer.result, commands.map(({ config, args }) => [config, args])])
+      for (const value of Object.values(keys)) assert.ok(!exposed.includes(value))
+      if (supplied === keys) assert.equal(fs.readFileSync(installer.logFile, 'utf8').trim(), '[hidden] [hidden] [hidden]')
+    }
+  }
+})
+
+test('on-premise Cloudflare mail discovers and remembers the sending account without requiring D1', async () => {
+  const { create, commands } = await world()
+  const email = { provider: 'cloudflare', from: 'hello@example.net', emailSecret: 'sending-secret' }
+  for (const repair of [false, true]) {
+    const installer = create()
+    await installer.signIn('en')
+    await installer.install(repair ? installer.saved : { ...onPremise, email })
+    for (const id of ['core', 'vibe']) {
+      const env = compose(installer).services[id].environment
+      assert.equal(env.CLOUDFLARE_ACCOUNT_ID, 'account-1')
+      assert.equal(env.CLOUDFLARE_EMAIL_API_TOKEN, email.emailSecret)
+      assert.equal(env.EMAIL_REPLY_TO, email.from)
+    }
+    assert.ok(!JSON.stringify(installer.store.state).includes(email.emailSecret))
+  }
+  assert.equal(commands.filter(({ name, args }) => name === 'wrangler' && args[0] === 'whoami').length, 1)
 })
 
 test('email delivery can wait, and a later choice is kept without showing secrets', async () => {

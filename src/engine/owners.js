@@ -2,14 +2,23 @@ const { Stop } = require('./stop')
 const { services, heartbeatTokens, ssoPath, ssoSecret, ssoClient, nativeClients } = require('./services')
 
 const clientsPath = '/api/admin/sso/clients'
+const ownerPath = '/api/users/owner'
+// Both targets install all six apps, including those without browser sign-in.
+const ownerRoles = { core: 'owner', vibe: 'admin', pulse: 'admin', bots: 'admin', command_center: 'owner', admin: 'admin' }
+
+function displayName(account, email) {
+  for (const name of [account.display_name, account.name, email.split('@')[0]]) {
+    if (typeof name === 'string' && name.trim() && name.trim().length <= 100 && !/\p{Cc}/u.test(name)) return name.trim()
+  }
+  return 'Blasto'
+}
 
 const basicAuth = ({ email, password }) => 'Basic ' + Buffer.from(`${email}:${password}`).toString('base64')
 
 // Password sign-in, as older phone and desktop apps use it. Core checks the password for every app.
 const signInPaths = { core: '/auth/login', bots: '/api/login', pulse: '/api/auth/login' }
 
-// What each app reports about itself. Every list has only the steps that the installer completes. Email, compute workers,
-// AI providers and phones are added by the customer later, so those steps may still be open.
+// What each app reports about itself. Email, compute workers, AI providers and phones may still be open.
 const steps = (...ids) => data => ids.every(id => data?.steps?.some(step => step.id === id && step.status === 'complete'))
 const walkthrough = '/api/setup/walkthrough'
 const checks = {
@@ -84,33 +93,52 @@ class Owners {
   }
 
   /** Calls Core with its service token and returns the data. `accepts` may ask for more than a successful answer. */
-  async askCore(urls, path, { accepts = Boolean, ...options } = {}) {
-    const { data } = await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, path, { ...options,
+  async askCore(urls, path, { accepts = Boolean, problem = new Stop('ssoFailed', { app: 'core' }), ...options } = {}) {
+    const { data } = await this.until(problem, urls.core, path, { ...options,
       authorization: 'Bearer ' + this.store.secret('coreToken'), ready: (status, data) => status < 300 && Boolean(accepts(data)) })
     return data
+  }
+
+  /** Setup saves the login separately. Fill gaps in the Core user without resetting an existing role or profile. */
+  async completeOwner(urls, email, account, tenant) {
+    const problem = new Stop('ownerFailed', { app: 'core' })
+    const user = await this.askCore(urls, ownerPath, { problem, accepts: data => data?.id === 'owner' &&
+      (data.email == null || typeof data.email === 'string') && (data.display_name == null || typeof data.display_name === 'string') &&
+      (data.apps == null || typeof data.apps === 'object' && !Array.isArray(data.apps)) })
+    const body = {}
+    if (!user.email?.trim()) body.email = email
+    if (!user.display_name?.trim()) body.display_name = displayName(account, body.email ?? user.email)
+    // Core replaces the whole apps map on PATCH. Keep custom apps, permissions and scopes.
+    const apps = { ...user.apps }
+    for (const [app, role] of Object.entries(ownerRoles)) {
+      if (apps[app]?.role) continue
+      apps[app] = { ...apps[app], role }
+      body.apps = apps
+    }
+    const command = apps.command_center
+    if (tenant && command.scopes?.tenant_id !== tenant) {
+      apps.command_center = { ...command, scopes: { ...command.scopes, tenant_id: tenant } }
+      body.apps = apps
+    }
+    if (Object.keys(body).length) await this.askCore(urls, ownerPath, { problem, method: 'PATCH', body })
   }
 
   /**
    * Registers the apps in Core, and their desktop and mobile apps as public clients without a secret. Newer versions of
    * Core list those already. Every run sends the same clients and secrets and keeps names and addresses of the customer.
    */
-  async register(urls, apps, tenant) {
+  async register(urls, apps) {
     const call = (path, options) => this.askCore(urls, path, options)
-    const user = '/api/users/owner'
     const { clients: saved = [] } = await call(clientsPath)
-    const web = apps.map(id => ({ ...ssoClient(id, urls), client_secret: ssoSecret(id, name => this.store.secret(name)) }))
+    const web = apps.map(id => ssoClient(id, urls))
     for (const client of [...web, ...nativeClients]) {
       const known = saved.find(({ client_id }) => client_id === client.client_id)
       const merged = list => [...new Set([...client[list], ...known?.[list] ?? []])]
       await call(clientsPath, { body: { ...client, name: known?.name ?? client.name,
+        ...(!client.public && { client_secret: ssoSecret(client.client_id, name => this.store.secret(name)) }),
+        ...(known?.backchannel_logout_uri && { backchannel_logout_uri: known.backchannel_logout_uri }),
         redirect_uris: merged('redirect_uris'), post_logout_redirect_uris: merged('post_logout_redirect_uris') } })
     }
-    if (!tenant || !apps.includes('command-center')) return
-    // The owner may open every app already. Command Center also compares the tenant with the one in the license.
-    const { apps: grants } = await call(user), grant = grants?.command_center
-    if (grant?.scopes?.tenant_id === tenant) return
-    await call(user, { method: 'PATCH', body: { apps: { ...grants,
-      command_center: { role: 'owner', ...grant, scopes: { ...grant?.scopes, tenant_id: tenant } } } } })
   }
 
   /** Opens an app like a browser that is signed in to Core only. Returns the session of the app. */
@@ -185,6 +213,8 @@ class Owners {
       status < 300 && data?.issuer === urls.core && data.authorization_endpoint === urls.core + '/authorize' })
     await this.askCore(urls, clientsPath, { accepts: data => nativeClients.every(native =>
       data?.clients?.some(client => client.client_id === native.client_id && client.public === true)) })
+    await this.askCore(urls, ownerPath, { problem: new Stop('verifyFailed', { app: 'core' }),
+      accepts: user => user?.id === 'owner' && user.email?.trim() })
     const coreCookie = await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
     for (const { id: app } of services) {
       const { health, page, finished } = checks[app]

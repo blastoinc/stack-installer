@@ -173,7 +173,6 @@ async function connectEmail({ ui, t, installer, target, domain, provider }) {
     { value: 'smtp', label: t('email.microsoftSmtp'), hint: t('email.microsoftSmtpHint') },
     { value: 'graph', label: t('email.microsoftGraph'), hint: t('email.microsoftGraphHint') },
   ])
-  if (chosen === 'cloudflare' && target === 'on-premise') await installer.connectCloudflare()
   ui.print('\n' + t('email.details'))
   for (const name of fields(chosen, details.microsoft)) {
     if (name === 'password' || name === 'clientSecret') {

@@ -25,6 +25,20 @@
   "email": "spec/email.blastospec",
   "installs": ["core", "core-safety", "admin", "bots", "pulse", "vibe", "command-center"],
   "signIn": "spec/shared-sign-in.blastospec",
+  "appLinks": {
+    "all": ["CORE_URL", "VIBE_URL", "BOTS_URL", "PULSE_URL", "COMMAND_CENTER_URL"],
+    "bots": ["PUBLIC_URL"],
+    "vibe": ["CORE_PUBLIC_URL", "VIBE_PUBLIC_URL", "BOTS_PUBLIC_URL", "PULSE_PUBLIC_URL", "COMMAND_CENTER_PUBLIC_URL", "ADMIN_PUBLIC_URL"],
+    "coreToken": { "secret": "CORE_API_TOKEN", "apps": ["core", "admin", "bots", "pulse", "vibe"] },
+    "vibeHeartbeat": { "VIBE_CORE_TOKEN": "same value as CORE_API_TOKEN for Vibe, installer, scheduled Worker and Compose",
+      "independentSecrets": ["VIBE_WORKER_TOKEN", "VIBE_BOTS_TOKEN"] }
+  },
+  "aiKeys": {
+    "optionalEnvironment": ["XAI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"],
+    "recipient": "core",
+    "delivery": "Worker secrets or private Compose settings on the current run",
+    "bots": "uses Core's AI key API"
+  },
   "coreSafety": {
     "repository": "https://github.com/blastoinc/core-safety",
     "enabledByDefault": true,

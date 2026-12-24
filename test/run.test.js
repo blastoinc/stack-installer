@@ -1,6 +1,19 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { createRunner } = require('../src/engine/run')
+const { createRunner, toolEnv } = require('../src/engine/run')
+
+test('command-line tools do not inherit AI provider keys', () => {
+  for (const name of ['XAI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY']) {
+    const original = process.env[name]
+    try {
+      process.env[name] = 'tool-must-not-receive'
+      assert.equal(toolEnv()[name], undefined)
+    } finally {
+      if (original === undefined) delete process.env[name]
+      else process.env[name] = original
+    }
+  }
+})
 
 test('tools get their input privately and the log is redacted', async () => {
   const lines = []

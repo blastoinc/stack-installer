@@ -60,7 +60,7 @@ test('the gateway protects Vibe and MySQL creates every database', dockerOptions
   const compose = args => docker(['compose', '--file', path.join(dir, 'compose.json'), ...args])
   try {
     compose(['up', '--detach', '--wait'])
-    const tables = compose(['exec', '-T', 'mysql', 'mysql', '-ublasto', '-p' + secret('mysql'), '-N', '-e',
+    const tables = compose(['exec', '-T', 'mysql', 'sh', '-c', 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -ublasto -N -e "$1"', 'mysql',
       'SHOW DATABASES; SHOW TABLES FROM website'])
     for (const name of ['core', 'admin', 'bots', 'pulse', 'command_center', 'vibe', 'billing_records']) assert.match(tables, new RegExp(`^${name}$`, 'm'))
     let response
@@ -78,25 +78,27 @@ test('the gateway protects Vibe and MySQL creates every database', dockerOptions
       beats = await (await fetch('http://localhost:8085/beats', {
         headers: { Authorization: 'Basic ' + Buffer.from('owner@example.com:password').toString('base64') } })).text()
     }
-    for (const [service, name] of [['worker', 'vibeWorkerToken'], ['core', 'vibeCoreToken'], ['bots', 'vibeBotsToken']])
+    for (const [service, name] of [['worker', 'vibeWorkerToken'], ['core', 'coreToken'], ['bots', 'vibeBotsToken']])
       assert.ok(beats.includes(`Bearer ${name}$ecret {"service":"${service}"}`), beats)
   } finally { compose(['down', '--volumes']) }
 })
 
-for (const [id, database] of [['core', 'hyperdrive'], ['core', 'd1'], ['command-center', 'd1']])
+for (const [id, database] of [['core', 'hyperdrive'], ['core', 'd1'], ['command-center', 'd1'], ['vibe', 'd1']])
   test(`Wrangler accepts the generated configuration of ${id} for ${database}`, async () => {
     const dir = tempDir()
     const store = new Store(path.join(dir, 'state'))
     const access = await grant(dir)
     const pack = await unpackPackage({ store }, id, access.release.packages[id])
-    const settings = workerSettings({ grant: access, database, urls: publicUrls(hostnames('example.com')), secret })[id]
+    const settings = workerSettings({ grant: access, database, urls: publicUrls(hostnames('example.com')), secret,
+      email: normalize({ provider: 'cloudflare', from: 'noreply@example.com' }) })[id]
     const file = path.join(dir, id + '.json'), secrets = path.join(dir, id + '.secrets.json')
     fs.writeFileSync(file, JSON.stringify(workerConfig({ id, accountId: '0'.repeat(32), variant: pack.manifest.variants[database],
       dir: pack.dir, database, databaseId: '0'.repeat(32),
-      vars: { ...settings.vars, ...(id === 'core' && safetySettings(store).core) }, sendEmail: id !== 'core-safety' })))
+      vars: { ...settings.vars, ...(id === 'core' && safetySettings(store).core) }, sendEmail: settings.sendEmail })))
     fs.writeFileSync(secrets, JSON.stringify(settings.secrets))
     const { stdout } = await createRunner({ log: console.log })('wrangler', ['deploy', '--dry-run', '--config', file, '--secrets-file', secrets], { cwd: dir })
     assert.match(stdout, database === 'd1' ? /env\.DB/ : /env\.HYPERDRIVE/)
+    assert.match(stdout, /env\.EMAIL\b/)
     if (id !== 'core') assert.match(stdout, /env\.CORE\b/)
   })
 

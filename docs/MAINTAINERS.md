@@ -33,7 +33,7 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 | `blasto-vibe-heartbeat` | A Cron Trigger that tells Vibe every minute that the worker, Core and Bots connections are set up. Vibe forgets a service after five minutes. It reaches Vibe through its `VIBE` service binding, not over the public address. The heartbeat shows that the installer linked the service. It does not test whether Core or Bots is running. |
 | `blasto-file-server` | Load balancer for the `node` backend. It sends each request to one `blasto-file-server-N` Worker. Those nodes keep objects in the R2 bucket `blasto-objects`. Apps reach the balancer through a `FILE_SERVER` service binding. |
 
-Vibe accepts a different secret for each service: `VIBE_WORKER_TOKEN`, `VIBE_CORE_TOKEN` and `VIBE_BOTS_TOKEN`. Do not give Vibe `CORE_API_TOKEN`, because it would then expect that one for Core. A new Cron Trigger can take several minutes to start, so the installer sends the first heartbeats itself.
+Vibe checks the Core heartbeat against `CORE_API_TOKEN` first. The installer uses that value for `VIBE_CORE_TOKEN` in Vibe, both heartbeat senders and the first requests it makes itself. An old `vibeCoreToken` in the store is ignored. The worker and Bots use independent `VIBE_WORKER_TOKEN` and `VIBE_BOTS_TOKEN` secrets. A Cron Trigger can take several minutes to start.
 
 `scripts/bundle-app.js` minifies these Workers without source maps. `scripts/verify-compiled.js` fails if one is missing, has comments or indentation, or refers to a source map. Keep template text in the file free of indentation, because minifying does not change it.
 
@@ -44,8 +44,9 @@ Earlier versions also uploaded `blasto-command-center-identity`, with a route fo
 Each person has one account, in Core. Core is an OpenID Connect provider and decides who may open which app and with which role. The apps create no accounts. The full contract is in [spec/shared-sign-in.blastospec](../spec/shared-sign-in.blastospec).
 
 1. `Owners.claim` creates the owner with `POST /auth/setup` in Core. This needs `CORE_API_TOKEN` and an invite code. Admin cannot issue the code, because nobody can sign in to Admin before Core works. The installer therefore generates one code and gives it to Core as `BLASTO_INVITE_CODES`. Core describes that variable as an override for offline use and logs a warning about it. The code opens nothing by itself: setup also needs the token and is refused once there is an owner.
-2. `Owners.register` saves one confidential client per app with `POST /api/admin/sso/clients`, authorized by `CORE_API_TOKEN`. The client secrets are generated here and stay in `secrets.json`, so every run sends the same ones. Core updates a client that it already knows. Addresses and names that the customer added in Core stay. The same step registers the [desktop and mobile apps](#desktop-and-mobile-apps).
-3. Core compares the tenant of the license when somebody opens Command Center. The installer saves it as `scopes.tenant_id` in the access of the owner. **Anyone else who gets access to Command Center needs the same scope in Core.**
+2. `Owners.completeOwner` reads `GET /api/users/owner` with the Core service token. The login email can exist while this user record still has an empty email. It fills a missing email from the original setup and a missing display name from the account name or email local part. The default grants are owner in Core and Command Center and admin in Vibe, Pulse, Bots and Admin. Core replaces the whole `apps` map on PATCH, so the installer merges missing grants, retains existing roles, permissions and scopes, and skips unchanged profiles. It leaves MFA at Core's optional default or the customer's chosen policy.
+   Command Center compares the tenant of the license with `apps.command_center.scopes.tenant_id`. The installer keeps this scope aligned with the license on both targets. **Anyone else who gets access to Command Center needs the same scope in Core.**
+3. `Owners.register` saves one confidential client per web app that uses Core sign-in with `POST /api/admin/sso/clients`, authorized by `CORE_API_TOKEN`. The client secrets are generated here and stay in `secrets.json`, so every run sends the same ones. Core updates a client that it already knows. Addresses and names that the customer added in Core stay. The same step registers the [desktop and mobile apps](#desktop-and-mobile-apps).
 4. `Owners.open` signs in to an app like a browser that knows only Core. This also makes the app create its tables.
 
 | Setting | Value |
@@ -59,7 +60,7 @@ Older phone and desktop apps still send the email and password to the app, which
 
 `ssoApps` in `src/engine/services.js` lists the apps that take part. Two do not everywhere:
 
-- **Vibe on-premise.** Its image has no sign-in pages, so the gateway keeps asking for the password.
+- **Vibe on-premise.** The current Docker entry point can start an account server, but its proxy writes the response headers before setting the cookies. Node rejects the sign-in cookies. Keep the gateway password until a release forwards them and passes the full sign-in check.
 - **Command Center on one computer.** It accepts only a Core with an HTTPS address. With a domain it takes part.
 
 ### Desktop and mobile apps
@@ -74,9 +75,13 @@ Newer versions of Core have these clients built in and list them from the start.
 
 Bots and Pulse get `CORE_URL`, `VIBE_URL` and `CORE_API_TOKEN` in their environment. After both run, the installer also creates a Core token for that owner and saves `core_url`, `core_token` and `vibe_url` with `PUT /api/settings` in Bots and `PATCH /api/settings` in Pulse. It does this once per app, so later changes by the customer stay.
 
-Vibe gets `CORE_URL`, so it can reach Core for trust guardrails, schedules and walkthrough acknowledgements. It does not get `CORE_API_TOKEN`, because Vibe would then expect that token for the Core heartbeat instead of `VIBE_CORE_TOKEN`.
+Vibe needs `CORE_URL` and `CORE_API_TOKEN` for schedules. Trust guardrails and walkthrough acknowledgements also use the token. Admin uses it for trust requests. Command Center uses its own SSO secret and the caller's credentials for Core requests. It receives no Core service token.
 
-Admin, Bots, Pulse and Command Center get the public addresses `COMMAND_CENTER_URL`, `CORE_URL`, `VIBE_URL`, `PULSE_URL` and `BOTS_URL`, so their app switchers link to every app. On Cloudflare these are Worker variables. On-premise they are container environment values.
+All six apps get `COMMAND_CENTER_URL`, `CORE_URL`, `VIBE_URL`, `PULSE_URL` and `BOTS_URL` as Worker variables or container environment values. Bots reads its own `PUBLIC_URL`. Vibe also uses `*_PUBLIC_URL` for the app switcher and `VIBE_URL` for links in emails. Its `ADMIN_PUBLIC_URL` points at the installed Admin, while `BLASTO_ADMIN_URL` remains the license server.
+
+## Optional AI keys
+
+The installer passes nonempty `XAI_API_KEY`, `OPENAI_API_KEY` and `ANTHROPIC_API_KEY` from its environment to Core alone through the private Wrangler secrets file or Compose configuration. They are redacted from logs and excluded from the environment of command-line tools. Supply them again on repair to keep using environment defaults. Keys saved in Core take precedence. Bots manages keys through Core's API. Neither front end requests credentials.
 
 ## The final check
 
@@ -84,7 +89,7 @@ The `verify` step runs on both targets. The result is saved only after it.
 
 1. Core publishes `/.well-known/openid-configuration` with its own address as the issuer.
 2. Core lists the eight desktop and mobile apps in `GET /api/admin/sso/clients`, each with `public: true`.
-3. The owner can sign in to Core with the generated password. A refusal is not repeated.
+3. `GET /api/users/owner` returns a nonempty email and the owner can sign in to Core with the generated password. A refusal is not repeated.
 4. Every app with shared sign-in reports `sso_enabled: true` and `/api/auth/sso/login` in `GET /api/auth/session`. That address leads to `/authorize` in Core with the right `client_id` and `redirect_uri`, and the owner arrives in the app without typing the password again.
 5. Every app is healthy and has finished its setup, as listed below.
 
@@ -101,13 +106,13 @@ Problems with the shared sign-in stop with `ssoFailed`, everything else with `ve
 | Command Center | Signed-in `GET /api/home` |
 | Command Center on one computer | Health only |
 
-The final check does not send a test message. Compute workers, AI providers and phones are not checked. The customer adds those later. Email can be set during install or left for later.
+The final check does not send a test message or test compute workers, AI providers or phones. Email can be set during install or left for later.
 
 ## What happens on-premise
 
 Docker Compose runs the apps, MySQL and Caddy from files in `~/.blasto/stack/server`. All apps share the network of the Caddy container, so an address means the same thing to a browser and to the other apps. MySQL is never published.
 
-The Vibe container has no sign-in pages. Caddy asks for the password in front of it and sets the user, and Vibe listens only inside the shared network.
+Vibe runs in workspace mode. Caddy asks for the password in front of it and sets the user, and Vibe listens only inside the shared network.
 
 The `vibe-heartbeat` container does the work of the Cron Worker with the Vibe image and the same three secrets. It sends the first heartbeats when it starts and logs only changes.
 
@@ -137,13 +142,15 @@ Public settings live in `state.json` as `emailDelivery`. Passwords and secrets g
 | --- | --- | --- |
 | `later` | No mail settings | No mail settings |
 | `cloudflare` | `EMAIL_PROVIDER=cloudflare`, account ID and `CLOUDFLARE_EMAIL_API_TOKEN` | `EMAIL_PROVIDER=cloudflare` and the `EMAIL` `send_email` binding |
-| `gmail` | `smtp.gmail.com:587` | The same SMTP settings |
+| `gmail` | `smtp.gmail.com:587`, or port 465 for Admin, Bots and Pulse | `smtp.gmail.com:587` |
 | `microsoft` SMTP | `smtp.office365.com:587` | The same SMTP settings |
 | `microsoft` Graph | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET` | The same Graph settings |
 | `icloud` | `smtp.mail.me.com:587` | The same SMTP settings |
 | `smtp` | The host, port and TLS choice the customer entered | The same SMTP settings |
 
-Mail settings go to Admin, Core, Bots, Pulse and Command Center. Vibe does not send this system mail. On-premise, Compose receives the secret values. The example file beside it does not.
+Admin, Core, Bots, Pulse, Vibe and Command Center receive `EMAIL_FROM`, `EMAIL_FROM_NAME` and `EMAIL_REPLY_TO`. Cloudflare Email Sending adds the `EMAIL` binding to each app Worker. Self-hosted installs reuse the D1 account or discover the sending account at Cloudflare sign-in and remember it for repairs. Compose receives the secret values. The example file beside it contains no secrets.
+
+Core expects `SMTP_USERNAME` and `APP_PASSWORD` for Gmail and Microsoft SMTP, and `SMTP_USERNAME` and `SMTP_PASSWORD` for custom SMTP. Its iCloud provider is `apple` and uses `APP_PASSWORD` with `EMAIL_USERNAME` on Workers or `EMAIL` on-premise. Other SMTP adapters use `SMTP_USER` and `SMTP_PASS`. Admin, Bots and Pulse require implicit TLS for authenticated SMTP on-premise. They use [Gmail port 465](https://developers.google.com/workspace/gmail/imap/imap-smtp) and omit incompatible STARTTLS settings so the apps can start. Command Center's Node adapter uses `EMAIL_FROM` and supports STARTTLS. Its current Worker has no mail adapter for the binding.
 
 ## The customer's own MySQL server
 
@@ -180,9 +187,8 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 - Installs against live Cloudflare, PlanetScale and Docker registries have not been tested. CI checks the generated files with the real tools and the full flow with fakes.
 - The release must contain app versions with shared sign-in. With older ones the install stops with `ssoFailed`.
 - On one computer nobody can sign in to Command Center. On-premise, Vibe asks for the owner's password at the gateway, does not know the other accounts of Core and does not take part in signing out everywhere. A password changed in Core does not change it at the gateway.
-- The published Vibe image runs `ai/vibe-server.mjs`, which has no `/api/setup/heartbeat` and no setup checklist. On-premise heartbeats get the answer 404 until the image includes them.
+- In Vibe's workspace mode the account mailer, setup checklist and `/api/setup/heartbeat` are inactive. The heartbeat container receives 404 in that mode.
 - The final check signs in with the generated password. A repair stops with `verifyFailed` for Core if the customer changed it or turned on a second sign-in step.
-- Vibe on Cloudflare writes its fixed public address in emails, not the address of the customer.
 - Some app versions still send only through SMTP or only through Cloudflare Email Sending. The installer writes the settings for the chosen provider. Graph settings are stored even when an app cannot use Graph yet.
 - On-premise D1 covers Core only. If Cloudflare does not let the installer create the D1 key, it asks the customer to choose MySQL.
 - Hyperdrive to a MySQL server on a private network would need a Cloudflare Tunnel, which the installer does not set up.

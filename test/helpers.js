@@ -60,7 +60,9 @@ const redirect = (location, cookie) =>
  * settings that the installer gave an app, and `builtin` are the clients that Core has by itself. Returns nothing for requests that have to do with something else.
  */
 function sharedSignIn(settings, builtin) {
-  const core = { owner: null, clients: new Map(builtin.map(client => [client.client_id, client])), apps: { bots: { role: 'owner' } }, codes: new Map(), logouts: 0 }
+  const core = { owner: null, clients: new Map(builtin.map(client => [client.client_id, client])),
+    profile: { id: 'owner', email: null, display_name: null, apps: { core: { role: 'owner' }, vibe: { role: 'admin' } } },
+    codes: new Map(), logouts: 0 }
   const coreCookie = 'blasto_core=core-session', appCookie = 'blasto_session=abc'
   const known = ({ username, email, password }) => core.owner && [username, email].includes(core.owner.email) && password === core.owner.password
 
@@ -80,8 +82,8 @@ function sharedSignIn(settings, builtin) {
     if (/^\/api\/(admin\/sso\/clients|users\/owner)$/.test(url.pathname)) {
       if (headers?.Authorization !== 'Bearer ' + env.CORE_API_TOKEN) return json({}, 401)
       if (url.pathname.endsWith('owner')) {
-        if (method === 'PATCH') core.apps = body.apps
-        return json({ id: 'owner', apps: core.apps })
+        if (method === 'PATCH') Object.assign(core.profile, body)
+        return json(core.profile)
       }
       if (method === 'POST' && body.public && 'client_secret' in body) return json({}, 400)
       if (method === 'POST') core.clients.set(body.client_id, { ...core.clients.get(body.client_id), ...body })
@@ -100,6 +102,10 @@ function sharedSignIn(settings, builtin) {
 
   function answerApp(id, { url, body, headers }) {
     const env = settings(id), signedIn = headers?.Cookie === appCookie
+    if (id === 'vibe' && url.pathname === '/api/setup/heartbeat') {
+      const token = body.service === 'core' && env.CORE_API_TOKEN || env['VIBE_' + body.service.toUpperCase() + '_TOKEN']
+      return json({}, token && headers.Authorization === 'Bearer ' + token ? 200 : 403)
+    }
     if (/\/login$/.test(url.pathname) && !url.pathname.includes('/sso/'))
       return known(body) ? json({}, 200, { 'set-cookie': appCookie + '; Path=/; Secure' }) : json({}, 401)
     if (url.pathname === '/api/auth/session')
@@ -117,7 +123,7 @@ function sharedSignIn(settings, builtin) {
     }
     if (['/api/setup/walkthrough', '/api/settings', '/api/home'].includes(url.pathname) && !signedIn) return json({}, 401)
     // Command Center serves only the tenant of its license.
-    if (url.pathname === '/api/home' && core.apps.command_center?.scopes?.tenant_id !== env.LICENSE_TENANT_ID) return json({}, 402)
+    if (url.pathname === '/api/home' && core.profile.apps.command_center?.scopes?.tenant_id !== env.LICENSE_TENANT_ID) return json({}, 402)
   }
   return { core, answer: (id, request) => id === 'core' ? answerCore(request) : answerApp(id, request) }
 }
