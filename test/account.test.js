@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { Account } = require('../src/engine/account')
+const { Account, validateGrant } = require('../src/engine/account')
 const { json } = require('./helpers')
 
 const device = { device_code: 'device', user_code: 'ABCD-1234', expires_in: 60, interval: 1,
@@ -17,6 +17,13 @@ function account(replies) {
   return { value, calls, waits, pages, ui: { browser: page => pages.push(page) } }
 }
 const code = expected => error => error.code === expected
+
+test('grant validation trims an optional license tenant and omits empty values', () => {
+  for (const tenant_id of [undefined, null, '  ', ' tenant-1 ']) {
+    const result = validateGrant({ ...grant, license: { ...grant.license, tenant_id } })
+    assert.deepEqual(result.license, tenant_id?.trim() ? { ...grant.license, tenant_id: 'tenant-1' } : grant.license)
+  }
+})
 
 test('browser sign-in polls, slows down and then retrieves the license', async () => {
   const { value, calls, waits, pages, ui } = account([

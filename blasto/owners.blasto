@@ -1,6 +1,12 @@
-import { field, textField, record, list } from "./json.blasto";
+import { stop, field, textField, record, list } from "./json.blasto";
 import { Names, controlled, units } from "./text.blasto";
 import { appIds, appName, ssoSecret, underscored } from "./catalog.blasto";
+
+export function serviceStatus(status: string): string {
+    if (status === "402") { return stop("licenseRefused"); }
+    if (status === "503") { return stop("serviceUnavailable"); }
+    return "true";
+}
 
 /// An OpenID Connect client in Core. Public ones have no secret.
 export interface Client {

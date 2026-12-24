@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const { world, checklist, json } = require('./helpers')
+const { Owners } = require('../src/engine/owners')
 const { normalizeDomain } = require('../src/engine')
 
 const cloud = { target: 'cloudflare', accountId: 'account-1', domain: 'example.com' }
@@ -23,7 +24,12 @@ test('Cloudflare with D1 installs every app without asking anything', async () =
   assert.deepEqual(deploys.map(({ config }) => config.name),
     ['blasto-core', 'blasto-core-safety', 'blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-vibe-heartbeat',
       'blasto-command-center'])
-  const [core, , admin] = deploys
+  const [core, , admin, bots, pulse, vibe, , command] = deploys
+  for (const { config } of [core, bots, pulse, vibe, command]) {
+    assert.ok(config.vars.ADMIN_PUBLIC_URL)
+    assert.equal(config.vars.LICENSE_TENANT_ID, 'tenant-1')
+  }
+  assert.equal(bots.config.vars.BLASTO_ADMIN_URL, 'https://admin.blasto.dev')
   assert.equal(admin.config.vars.ADMIN_PUBLIC_URL, 'https://admin.example.com')
   assert.equal(core.config.vars.ADMIN_PUBLIC_URL, 'https://admin.blasto.dev')
   assert.equal(core.config.vars.BLASTO_DATABASE, 'd1')
@@ -180,10 +186,30 @@ test('Core knows every app as a client, and every app signs in through Core', as
   assert.ok(core.logouts > 0)
 })
 
+test('readiness retries temporary outages and stops immediately on a license refusal', async () => {
+  for (const [statuses, problem] of [[[503, 200], null], [[503, 503], 'serviceUnavailable'], [[402], 'licenseRefused']]) {
+    let calls = 0
+    const owners = new Owners({ attempts: 2, sleep: async () => {}, fetch: async () => json({}, statuses[calls++]) })
+    const ready = owners.waitFor('https://core.example.com', 'core')
+    if (problem) await assert.rejects(ready, code(problem))
+    else assert.equal((await ready).status, 200)
+    assert.equal(calls, statuses.length)
+  }
+})
+
+test('Core setup reports a refusal separately from temporary unavailability', async () => {
+  for (const [status, problem] of [[402, 'licenseRefused'], [503, 'serviceUnavailable']]) {
+    const { create } = await world({ answer: ({ url }) => url.pathname === '/auth/setup' ? json({}, status) : undefined })
+    const installer = create()
+    await installer.signIn('en')
+    await assert.rejects(installer.install(onPremise), code(problem))
+  }
+})
+
 test('an interrupted owner update resumes without another claim, even without a license tenant', async () => {
   let interrupted = true
   const { create, requests, core } = await world({ answer: ({ url, method }) =>
-    interrupted && url.pathname === '/api/users/owner' && method === 'PATCH' ? json({}, 503) : undefined })
+    interrupted && url.pathname === '/api/users/owner' && method === 'PATCH' ? json({}, 500) : undefined })
   for (const retry of [false, true]) {
     const installer = create()
     const account = await installer.signIn('en')
@@ -350,7 +376,7 @@ test('the install stops when an app or Core does not use the shared sign-in', as
     ['pulse', at('https://pulse.example.com/api/auth/session', () => json({ sso_enabled: true, sso_login_url: '/login' }))],
     ['bots', at('https://bots.example.com/api/auth/sso/login', login({ client_id: 'pulse', redirect_uri: callback }))],
     ['bots', at('https://bots.example.com/api/auth/sso/login', login({ client_id: 'bots', redirect_uri: 'https://bots.example.net/' }))],
-    ['bots', at('https://bots.example.com/api/auth/sso/login', () => json({}, 503))],
+    ['bots', at('https://bots.example.com/api/auth/sso/login', () => json({}, 500))],
     ['vibe', at('https://vibe.example.com/api/auth/sso/callback', () => json({}, 400))],
     // Core shows its sign-in page instead of continuing.
     ['admin', at('https://core.example.com/authorize', () => new Response('Sign in'))],
@@ -395,7 +421,7 @@ test('the install is only done when every app passes the final check', async () 
     bots: at('bots.example.com', walkthrough, open('services')),
     pulse: at('pulse.example.com', walkthrough, () => json({ checklist: { owner: true, core: true, vibe: false } })),
     vibe: at('vibe.example.com', walkthrough, open('worker')),
-    'command-center': at('command.example.com', '/api/health', () => json({}, 503)),
+    'command-center': at('command.example.com', '/api/health', () => json({}, 500)),
   }
   for (const [app, answer] of Object.entries(cases)) {
     let broken = true
@@ -521,6 +547,11 @@ test('on-premise for one computer keeps everything on loopback', async () => {
   assert.equal(services.pulse.environment.CORE_URL, 'http://localhost:8765')
   assert.equal(services.admin.environment.BLASTO_DATABASE, undefined)
   assert.equal(services.admin.environment.ADMIN_PUBLIC_URL, 'http://localhost:8081')
+  for (const id of ['core', 'bots', 'pulse', 'vibe', 'command-center']) {
+    assert.ok(services[id].environment.ADMIN_PUBLIC_URL)
+    assert.equal(services[id].environment.LICENSE_TENANT_ID, 'tenant-1')
+  }
+  for (const id of ['bots', 'vibe']) assert.equal(services[id].environment.BLASTO_ADMIN_URL, 'https://admin.blasto.dev')
   assert.equal(services.vibe.environment.VIBE_HOST, '127.0.0.1')
   const caddy = fs.readFileSync(installer.store.path('server', 'Caddyfile'), 'utf8')
   assert.match(caddy, /basic_auth/)

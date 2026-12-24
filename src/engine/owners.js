@@ -32,6 +32,7 @@ class Owners {
     })
     const cookies = (response.headers.getSetCookie?.() ?? []).map(line => line.split(';')[0]).join('; ')
     const data = await response.json().catch(() => null)
+    if (response.status >= 400) ask('text.serviceStatus', String(response.status))
     return { status: response.status, data, cookies, location: response.headers.get('location') }
   }
 
@@ -42,9 +43,10 @@ class Owners {
       if (this.signal?.aborted) throw new Stop('cancelled')
       try {
         const response = await this.request(url, path, options)
-        if (response.status === 402) throw new Stop('licenseRefused')
         if (ready(response.status, response.data)) return response
-      } catch (error) { if (error instanceof Stop) throw error }
+      } catch (error) {
+        if (error instanceof Stop && (error.code !== 'serviceUnavailable' || attempt + 1 === attempts)) throw error
+      }
     }
     throw problem
   }
@@ -72,7 +74,6 @@ class Owners {
     if (claimed?.core) return
     const { status } = await this.request(url, '/auth/setup', { body: { username: email, email, password,
       invite_code: store.secret('coreInvite'), setup_token: store.secret('coreToken') } })
-    if (status === 402) throw new Stop('licenseRefused')
     // An earlier run may have stopped between the setup and saving it. The password then still works.
     if (status >= 300) await this.signInCore({ core: url }, { email, password }, new Stop('ownerFailed', { app: 'core' }))
     store.update({ claimed: { ...claimed, core: true } })

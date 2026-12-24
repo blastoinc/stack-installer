@@ -3,13 +3,13 @@ import { Names, percent, units, hostLike, controlled, spaced } from "./text.blas
 import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady } from "./catalog.blasto";
 import { StorageIn, fileServerIds, storageChoice, objectVars, objectSecrets } from "./storage.blasto";
 import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress } from "./email.blasto";
-import { Server, SettingsIn, secretNames, heartbeatTokens, workerSettings, nodeSettings, nodeEnvironment } from "./settings.blasto";
+import { Server, SettingsIn, secretNames, heartbeatTokens, workerVars, workerSettings, nodeSettings, nodeEnvironment } from "./settings.blasto";
 import { ComposeIn, GatewayIn, composeFile, caddyfile, initSql } from "./compose.blasto";
 import { WorkerIn, CompanionIn, AddressChange, workerConfig, companionConfig, reservedWorkers, zoneFor, addressesTaken, addressChange, ownAddress, addressRequest, hyperdriveConfig, d1Policy } from "./cloudflare.blasto";
 import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSupported, loopback } from "./mysql.blasto";
 import { managedCommand } from "./planetscale.blasto";
-import { Client, RegisterIn, OwnerIn, Progress, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
-import { Download, Grant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
+import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
+import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
 import { domainChoice, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
@@ -28,6 +28,7 @@ function main(op: string, input: string): void {
 
 /// The input is one plain text.
 function plain(op: string, input: string): void {
+    if (op === "text.serviceStatus") { console.log(serviceStatus(input)); }
     if (op === "text.language") { console.log(language(input)); }
     if (op === "text.problemApp") { console.log(problemApp(input)); }
     if (op === "text.task") { console.log(taskText(input)); }
@@ -198,7 +199,7 @@ function judge(op: string, input: string): void {
     }
     if (op === "judge.grant") {
         const grant: Grant = JSON.parse(input);
-        console.log(grantValid(grant).toString());
+        console.log(checkedGrant(grant));
     }
     if (op === "judge.clients") {
         const listed: Names = JSON.parse(input);
@@ -272,10 +273,17 @@ test(mailResult("cloudflare", "", "") === "{\"problem\":\"emailDetails\"}");
 test(mailResult("pigeon", "", "") === "{\"problem\":\"emailDetails\"}");
 test(mailTemplate(mail("gmail", "587", "never-shown")).includes("never-shown") === false);
 
+test(serviceStatus("402") === "{\"problem\":\"licenseRefused\"}");
+test(serviceStatus("503") === "{\"problem\":\"serviceUnavailable\"}");
+test(serviceStatus("500") === "true");
+test(checkedGrant({ tenant: " tenant-1 ", texts: ["a"], https: true, local: false, packages: [], images: [] }) === "{\"tenant_id\":\"tenant-1\"}");
+test(checkedGrant({ tenant: " ", texts: ["a"], https: true, local: false, packages: [], images: [] }) === "{}");
+
 // Settings
 function settings(target: string, core: string): SettingsIn {
     const license = new Map<string, string>();
     license.set("key", "license");
+    if (target === "cloudflare") { license.set("tenant_id", "tenant-1"); }
     license.set("server", "https://admin.blasto.dev");
     const secrets = new Map<string, string>();
     for (const name of secretNames(target, core, "node", false).items) { secrets.set(name, name + "$"); }
@@ -292,6 +300,15 @@ function settings(target: string, core: string): SettingsIn {
 function node(id: string, name: string): string {
     return nodeEnvironment(id, settings("on-premise", "http://localhost:8765")).get(name) ?? "";
 }
+test(node("bots", "BLASTO_ADMIN_URL") === "https://admin.blasto.dev");
+test(node("vibe", "BLASTO_ADMIN_URL") === "https://admin.blasto.dev");
+test(node("bots", "LICENSE_TENANT_ID") === "");
+function botVars(): Map<string, string> {
+    const input = settings("cloudflare", "https://core.example.com");
+    return workerVars("bots", input);
+}
+test((botVars().get("BLASTO_ADMIN_URL") ?? "") === "https://admin.blasto.dev");
+test((botVars().get("LICENSE_TENANT_ID") ?? "") === "tenant-1");
 test(node("core", "CORE_API_TOKEN") === "coreToken$");
 test(node("vibe", "VIBE_CORE_TOKEN") === "coreToken$");
 test(node("core", "OPENAI_API_KEY") === "ai");
@@ -393,7 +410,7 @@ test(setupFinished({ app: "bots", steps: ["owner", "storage"], checklist: [], au
 
 // License, release and domain
 function grant(sha256: string, https: boolean, file: boolean, local: boolean): boolean {
-    return grantValid({ texts: ["a"], https: true, local: local, packages: [{ https: https, file: file, sha256: sha256 }], images: ["reg/core:1"] });
+    return grantValid({ tenant: "", texts: ["a"], https: true, local: local, packages: [{ https: https, file: file, sha256: sha256 }], images: ["reg/core:1"] });
 }
 test(grant("0a".repeat(32), true, false, false) === true);
 test(grant("0a".repeat(32), false, true, true) === true);

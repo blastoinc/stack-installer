@@ -1,9 +1,10 @@
+import { record, optionalText, stop } from "./json.blasto";
 import { Names, word, only, sized } from "./text.blasto";
 
 /// One download. Its address must use HTTPS, or be a file when the grant itself is a local file.
 export interface Download { https: boolean; file: boolean; sha256: string; }
 /// `texts` are the values that may not be empty.
-export interface Grant { texts: string[]; https: boolean; local: boolean; packages: Download[]; images: string[]; }
+export interface Grant { tenant: string; texts: string[]; https: boolean; local: boolean; packages: Download[]; images: string[]; }
 
 export function accountServer(): string { return "https://admin.blasto.dev"; }
 
@@ -15,6 +16,12 @@ export function grantValid(grant: Grant): boolean {
     return grant.https && grant.texts.every(value => value.trim() !== "") &&
         grant.packages.every(item => (item.https || (local && item.file)) && sha256(item.sha256)) &&
         grant.images.every(image => image !== "" && only(image, word() + ".-/:@"));
+}
+
+/// Use the same optional tenant for the app environments and the Core scope.
+export function checkedGrant(grant: Grant): string {
+    if (!grantValid(grant)) { return stop("accountResponse"); }
+    return record([optionalText("tenant_id", grant.tenant.trim())]);
 }
 
 /// The sign-in page may only open on the account server or on blasto.dev.
