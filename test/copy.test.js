@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { catalogs, explain, translator, databaseKey, taskName } = require('../src/shared/i18n')
-const { Installer, Stop, targets, databases } = require('../src/engine')
+const { Installer, Stop, targets, databases, emailProviders } = require('../src/engine')
 const { signInProblems, cloudflareProblems } = require('../src/engine/mysql')
 
 const root = path.join(__dirname, '../src')
@@ -33,6 +33,10 @@ test('every answer from a customer\'s MySQL server is translated', () => {
   for (const target of targets) for (const database of databases) for (const suffix of ['', 'Hint'])
     assert.ok(catalogs.en[databaseKey(target, database) + suffix])
   for (const mode of ['verified', 'encrypted', 'plain']) assert.ok(catalogs.en['mysql.' + mode])
+  for (const provider of emailProviders) {
+    assert.ok(catalogs.en['email.' + provider], provider)
+    assert.ok(catalogs.en['email.' + provider + 'Hint'], provider)
+  }
 })
 
 test('every install step and app has a name', () => {

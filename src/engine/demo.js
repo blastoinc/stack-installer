@@ -2,6 +2,7 @@ const { safetyMode } = require('./core-safety')
 const { Installer, Stop, normalizeDomain } = require('./index')
 const { hostnames, publicUrls } = require('./services')
 const { normalizeServer } = require('./mysql')
+const { normalize, publicEmail } = require('./email')
 
 // Plays the whole journey without a network, an account or any change outside memory.
 class DemoInstaller {
@@ -26,6 +27,10 @@ class DemoInstaller {
   }
 
   async domains() { return [{ id: '1', name: 'example.com' }, { id: '2', name: 'example.org' }] }
+
+  connectEmail(details = {}) {
+    return publicEmail(normalize(details, { target: details.target, domain: details.domain, ownerEmail: this.user?.email }))
+  }
 
   async connectMysql(details) {
     const { password, ...server } = normalizeServer(details)

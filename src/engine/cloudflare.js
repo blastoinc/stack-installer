@@ -18,7 +18,7 @@ async function authoritative(servers) {
 }
 
 /** Everything a prebuilt Worker needs. Account, database and addresses are added at install time. */
-function workerConfig({ id, accountId, variant, dir, database, databaseId, vars }) {
+function workerConfig({ id, accountId, variant, dir, database, databaseId, vars, sendEmail }) {
   const { config } = variant
   return {
     name: workerName(id),
@@ -39,6 +39,7 @@ function workerConfig({ id, accountId, variant, dir, database, databaseId, vars 
     ...(config.rules?.length && { rules: config.rules }),
     ...(config.assets && { assets: { ...config.assets, directory: path.join(dir, config.assets.directory) } }),
     vars: { ...config.vars, ...vars },
+    ...(sendEmail && { send_email: [{ name: 'EMAIL' }] }),
     // Apps ask Core about sign-ins over a service binding. It leads to core-safety, the only Worker that may reach Core.
     ...(id !== 'core' && id !== 'core-safety' && { services: [{ binding: 'CORE', service: workerName('core-safety') }] }),
     ...(id === 'core-safety'
@@ -234,7 +235,8 @@ class Cloudflare {
   async deploy({ id, accountId, pack, database, databaseId, settings }) {
     const variant = pack.manifest.variants[database]
     if (!variant) throw new Stop('packageMissing', { app: id })
-    const config = workerConfig({ id, accountId, variant, dir: pack.dir, database, databaseId, vars: settings.vars })
+    const config = workerConfig({ id, accountId, variant, dir: pack.dir, database, databaseId, vars: settings.vars,
+      sendEmail: settings.sendEmail })
     await this.upload(id, id, config, settings.secrets)
   }
 

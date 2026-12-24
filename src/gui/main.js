@@ -50,6 +50,7 @@ const handlers = {
   connectCloudflare: change => installer.connectCloudflare({ change: change === true }),
   domains: accountId => installer.domains(String(accountId)),
   connectMysql: details => installer.connectMysql(details),
+  connectEmail: details => installer.connectEmail(details),
   async check(choice) {
     const { domain, urls, safetyMode } = await installer.check(choice)
     const t = translator(lang)
@@ -57,6 +58,7 @@ const handlers = {
       domain, safetyMode, apps: services.map(({ id, name }) => ({ id, name, url: urls[id] })),
       steps: installer.steps(choice.target).map(id => ({ id, name: taskName(t, id) })),
       database: databaseKey(choice.target, choice.database),
+      email: choice.email?.provider ?? installer.saved?.email?.provider ?? 'later',
     }
   },
   install: async choice => present(await installer.install(choice)),

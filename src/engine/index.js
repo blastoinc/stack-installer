@@ -3,7 +3,7 @@ const net = require('node:net')
 const path = require('node:path')
 const { safetyMode, safetySettings } = require('./core-safety')
 const { Stop } = require('./stop')
-const { Store, readablePassword } = require('./store')
+const { Store, readablePassword, writePrivate } = require('./store')
 const { createRunner } = require('./run')
 const { Account } = require('./account')
 const { Cloudflare } = require('./cloudflare')
@@ -13,10 +13,12 @@ const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
+const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
 const targets = ['cloudflare', 'on-premise']
 const databases = ['mysql', 'd1', 'own-mysql']
+const emailProviders = providers
 const ids = services.map(({ id }) => id)
 const workers = [...ids, 'core-safety']
 
@@ -66,6 +68,7 @@ class Installer {
     // A password chosen by a person can be short, and addresses contain it in encoded form.
     const hide = password => { for (const value of [password, encodeURIComponent(password)]) this.hidden.add(value) }
     this.ownMysql = new OwnMysql({ store: this.store, log, hide, onpremise: this.onpremise, connect, lookup })
+    this.email = new Email({ store: this.store, hide })
     this.owners = new Owners({ fetch, store: this.store, sleep: pause, signal })
     if (sleep) this.planetscale.sleep = sleep
   }
@@ -74,7 +77,8 @@ class Installer {
   /** Choices of an install that already created something. A rerun continues with them. */
   get saved() {
     const { install, mysqlServer } = this.store.state
-    return install ? { ...install, ...(install.database === 'own-mysql' && { mysql: mysqlServer }) } : null
+    return install ? { ...install, ...(install.database === 'own-mysql' && { mysql: mysqlServer }),
+      email: publicEmail(this.email.current) ?? install.email ?? { provider: 'later' } } : null
   }
   /** Addresses and sign-in of a finished install. */
   get result() {
@@ -96,6 +100,12 @@ class Installer {
    * Tests the customer's own MySQL server for the "own-mysql" choice and keeps it for the install.
    * A rerun may leave out the details to use the saved ones. The password is never returned.
    */
+  connectEmail(details = {}) {
+    const target = details.target ?? this.saved?.target ?? 'on-premise'
+    return this.email.save(details, { target, domain: details.domain ?? this.store.state.domain,
+      ownerEmail: this.store.state.email ?? this.user?.email })
+  }
+
   async connectMysql({ target, host, port, database, user, password }) {
     if (!targets.includes(target)) throw new Stop('choiceInvalid')
     const details = { host, port, database, user, password }
@@ -130,14 +140,17 @@ class Installer {
     return value
   }
 
-  async install({ target, accountId, domain, database }) {
+  async install({ target, accountId, domain, database, email: emailChoice }) {
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
     if (database === 'own-mysql' && this.ownMysql.current?.target !== target) await this.connectMysql({ target })
     const plan = await this.check({ target, accountId, domain })
+    if (emailChoice) this.connectEmail({ ...emailChoice, target, domain: plan.domain })
+    else if (!this.email.current) this.connectEmail({ provider: 'later', target, domain: plan.domain })
     const choice = { target, accountId: accountId ?? null, domain: plan.domain, database }
     if (this.saved && Object.keys(choice).some(key => this.saved[key] !== choice[key])) throw new Stop('installDifferent')
     // Safety is installer policy, so an older saved mode never locks out an upgrade.
     choice.safetyMode = plan.safetyMode
+    choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
     const grant = await this.account.entitlements(target)
     const artifacts = target === 'cloudflare' ? grant.release.packages : grant.release.images
     if (!artifacts?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
@@ -200,7 +213,9 @@ class Installer {
       await cloudflare.verifyD1(accountId, 'website', website)
       return id => created[id]
     })
-    const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name) })
+    const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name),
+      email: this.email.current, target: 'cloudflare', accountId })
+    writePrivate(this.store.path('deploy', 'email.env.example'), template(this.email.current ?? { provider: 'later' }))
     Object.assign(settings.core.vars, safety.core)
     for (const id of ids) await this.step(id, async () => {
       await cloudflare.deploy({ id, accountId, pack: packs[id], database: binding, databaseId: databaseId(id), settings: settings[id] })
@@ -251,7 +266,8 @@ class Installer {
     })
     begin()
     await this.step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
-      mysql: database === 'own-mysql' ? this.ownMysql.current : undefined }))
+      mysql: database === 'own-mysql' ? this.ownMysql.current : undefined, delivery: this.email.current,
+      accountId: d1?.accountId }))
     for (const id of ids) await this.step(id, async () => {
       if (id === 'core') return this.prepareCore({ urls, grant, owner, apps })
       // Here the gateway asks for the password of Vibe. See ssoApps for the apps without shared sign-in.
@@ -262,4 +278,4 @@ class Installer {
   }
 }
 
-module.exports = { Installer, Stop, normalizeDomain, targets, databases, services }
+module.exports = { Installer, Stop, normalizeDomain, targets, databases, emailProviders, services }

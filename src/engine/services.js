@@ -1,3 +1,5 @@
+const { applyEmail } = require('./email')
+
 // Install order: Core holds the only owner account, so the other apps can sign in as soon as they start.
 const services = [
   { id: 'core', name: 'Blasto Core', host: 'core', port: 8765 },
@@ -66,7 +68,7 @@ const heartbeatTokens = secret => ({
 })
 
 /** Worker variables and secrets per app and companion. `database` is "hyperdrive" or "d1". */
-function workerSettings({ grant, database, urls, secret }) {
+function workerSettings({ grant, database, urls, secret, email, target = 'cloudflare', accountId }) {
   const licensed = license(grant)
   const invites = { ADMIN_API_URL: urls.admin }
   const protectedValues = {
@@ -97,6 +99,7 @@ function workerSettings({ grant, database, urls, secret }) {
     Object.assign(settings[id].vars, { CORE_SSO_URL: urls.core, CORE_SSO_CLIENT_ID: id })
     settings[id].secrets = { ...settings[id].secrets, CORE_SSO_CLIENT_SECRET: ssoSecret(id, secret) }
   }
+  applyEmail(settings, email, { target, accountId, secret: email?.emailSecret })
   return settings
 }
 
@@ -132,7 +135,7 @@ function mysqlUrls({ secret, mysql }) {
 }
 
 /** Container settings per app. The Node servers use other names than the Workers. */
-function nodeSettings({ grant, urls, secret, local, d1, mysql }) {
+function nodeSettings({ grant, urls, secret, local, d1, mysql, email, accountId }) {
   const licensed = { ...license(grant), BLASTO_LICENSE_KEY: grant.license.key }
   const mode = { BLASTO_LOCAL_MODE: String(local) }
   const invites = { ADMIN_API_URL: urls.admin, BLASTO_INVITE_SERVICE_SECRET: secret('inviteService') }
@@ -163,6 +166,7 @@ function nodeSettings({ grant, urls, secret, local, d1, mysql }) {
   }
   for (const id of ssoApps('on-premise', urls))
     Object.assign(settings[id], { CORE_SSO_URL: urls.core, CORE_SSO_CLIENT_ID: id, CORE_SSO_CLIENT_SECRET: ssoSecret(id, secret) })
+  applyEmail(settings, email, { target: 'on-premise', accountId, secret: email?.emailSecret })
   return settings
 }
 

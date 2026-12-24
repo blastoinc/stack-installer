@@ -19,8 +19,8 @@ setInterval(beat, 60000)`
 // All apps share the gateway's network, so http://localhost:8081 means the same app to a browser
 // on this computer and to the other apps. The database stays outside and is never published.
 // `mysql` is a server that the customer already has. It replaces the database container.
-function composeFile({ grant, safety, hosts, urls, secret, d1, mysql }) {
-  const settings = nodeSettings({ grant, urls, secret, local: !hosts, d1, mysql })
+function composeFile({ grant, safety, hosts, urls, secret, d1, mysql, email, accountId }) {
+  const settings = nodeSettings({ grant, urls, secret, local: !hosts, d1, mysql, email, accountId })
   const internalPort = '8766'
   Object.assign(settings.core, safety.core)
   const app = ({ id }) => ({
