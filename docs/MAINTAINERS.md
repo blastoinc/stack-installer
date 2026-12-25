@@ -184,12 +184,12 @@ Host, port and database are fixed once an install has started. A changed user or
 
 1. Merge the database choice pull requests of the apps. `release.json` builds from `main`, which needs their setup scripts.
 2. Add the repository secret `STACK_READ_TOKEN` with read access to all seven repositories listed in `release.json`.
-3. Run the **Build stack packages** workflow. It produces one `.tgz` per app and a `release.json` with their hashes.
+3. Run the **Build stack packages** workflow. It produces one `.tgz` per app and a `release.json` with their hashes. The workflow signs every `.tgz`, writes `SHA256SUMS` and `SHA256SUMS.asc`, and stops if a Linux signing setting is missing.
 4. Publish the container images. Add them to `release.json` and upload it with the packages to the storage of Blasto Admin. The steps are in `docs/INSTALLER.md` in the Admin repository, added by [admin #9](https://github.com/blastoinc/admin/pull/9).
 
 ## Release the installer
 
-CI builds the Mac, Windows and Linux packages for every pull request. They are unsigned. Give customers only signed packages, otherwise Mac and Windows show a warning. [Sign and distribute the installers](SIGNING.md) explains the signing option, its setup on each system and the public download location.
+CI builds the Mac, Windows and Linux packages for every pull request. They are unsigned. Give customers only signed packages, otherwise Mac and Windows show a warning. [Sign and distribute the installers](SIGNING.md) explains signed builds, the fail-closed release path, setup on each system and the public download location.
 
 Update `pscale` by changing the version and all hashes in `src/engine/pscale.json` together.
 

@@ -1,12 +1,12 @@
 # Sign and distribute the installers
 
-Signing is an option of the build and is off by default. Every pull request builds unsigned packages and needs no credentials.
+Pull request builds stay unsigned and need no credentials. A signed installer build and every stack package release fail when a signing setting is missing. They never upload unsigned files under a signed name.
 
 | System | What is signed | How |
 | --- | --- | --- |
-| Mac | The app, with a Developer ID Application certificate. Apple then notarizes it. | GitHub Actions |
-| Linux | The `.AppImage` and `.deb`, each with a separate GPG signature (`.asc`) | GitHub Actions |
-| Windows | Every program in the app, the uninstaller and the installer | Azure Artifact Signing |
+| Mac | The app, with a Developer ID Application certificate and hardened runtime. Apple then notarizes it with `notarytool`. | GitHub Actions |
+| Linux | The `.AppImage`, `.deb` and stack `.tgz` bundles, each with a separate GPG signature (`.asc`), plus `SHA256SUMS` | GitHub Actions |
+| Windows | The app programs, the uninstaller and the NSIS installer | Azure Artifact Signing |
 
 ## Build signed packages
 
@@ -15,6 +15,8 @@ Signing is an option of the build and is off by default. Every pull request buil
 3. Download the `Blasto-Stack-signed-<system>` artifacts from the finished run.
 
 If a setting is missing, the job for that system fails and names it. It uploads nothing, so an unsigned package never appears under a signed name. The other systems continue. The jobs also check the finished signatures before the upload. A signed run publishes nothing.
+
+The **Build stack packages** workflow always signs the `.tgz` bundles. If a Linux signing setting is missing, that workflow fails before it builds.
 
 ## Where the settings go
 
@@ -28,29 +30,27 @@ You need a paid [Apple Developer Program](https://developer.apple.com/programs/)
 
 1. On a Mac, open **Xcode → Settings → Accounts**, select the team and choose **Manage Certificates → + → Developer ID Application**.
 2. In **Keychain Access → My Certificates**, select **Developer ID Application: ...**. Check that a private key is listed below it. Choose **File → Export Items**, save it as `certificate.p12` and set a strong password.
-3. Sign in at [account.apple.com](https://account.apple.com/) and create an **app-specific password** under **Sign-In and Security**. Notarization uses it instead of your normal password.
-4. Copy the **Team ID** from **Membership details** in your [developer account](https://developer.apple.com/account).
-5. Save the five secrets:
+3. As an admin, open [App Store Connect → Users and Access → Integrations](https://appstoreconnect.apple.com/access/integrations/api) and create a **Team Key** with the **Developer** role. Download the `.p8` file. Apple lets you download it only once.
+4. Copy the **Key ID** and the **Issuer ID** from that page.
+5. Save the five settings:
 
-| Secret | Value |
-| --- | --- |
-| `MAC_CERTIFICATE` | `certificate.p12` as Base64 |
-| `MAC_PASSWORD` | The password of `certificate.p12` |
-| `APPLE_ID` | The email address of the Apple account |
-| `APPLE_APP_SPECIFIC_PASSWORD` | The app-specific password |
-| `APPLE_TEAM_ID` | The Team ID, ten characters |
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `MACOS_CERTIFICATE_P12` | `certificate.p12` as Base64 |
+| Secret | `MACOS_CERTIFICATE_PASSWORD` | The password of `certificate.p12` |
+| Secret | `APPLE_API_KEY_P8` | The full text of the `.p8` file |
+| Variable | `APPLE_API_KEY_ID` | Key ID |
+| Variable | `APPLE_API_ISSUER_ID` | Issuer ID |
 
 ```sh
-base64 -i certificate.p12 | gh secret set MAC_CERTIFICATE
-gh secret set MAC_PASSWORD
-gh secret set APPLE_ID
-gh secret set APPLE_APP_SPECIFIC_PASSWORD
-gh secret set APPLE_TEAM_ID
+base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE_P12
+gh secret set MACOS_CERTIFICATE_PASSWORD
+gh secret set APPLE_API_KEY_P8 < AuthKey_YOUR_KEY_ID.p8
+gh variable set APPLE_API_KEY_ID --body "YOUR_KEY_ID"
+gh variable set APPLE_API_ISSUER_ID --body "YOUR_ISSUER_ID"
 ```
 
-Each command without a file asks for the value. Then move `certificate.p12` to a safe place outside the repository.
-
-These are the names that Blasto Node uses. GitHub cannot copy a secret from one repository to another, so enter them here again.
+Each command without a file asks for the value. Then move `certificate.p12` and the `.p8` file to a safe place outside the repository.
 
 ## Linux: GPG key
 
@@ -61,21 +61,23 @@ gpg --quick-generate-key "Blasto Inc <support@blasto.dev>" ed25519 sign 3y
 gpg --fingerprint support@blasto.dev
 ```
 
-2. Save the two secrets:
+2. Save the three settings. Use the full 40-character fingerprint, with no spaces.
 
-| Secret | Value |
-| --- | --- |
-| `LINUX_GPG_PRIVATE_KEY` | The private key, including the `BEGIN` and `END` lines |
-| `LINUX_GPG_PASSPHRASE` | Its passphrase |
+| Kind | Name | Value |
+| --- | --- | --- |
+| Secret | `LINUX_GPG_PRIVATE_KEY` | The private key, including the `BEGIN` and `END` lines |
+| Secret | `LINUX_GPG_PASSPHRASE` | Its passphrase |
+| Variable | `LINUX_GPG_FINGERPRINT` | The full fingerprint of the signing key |
 
 ```sh
 gpg --armor --export-secret-keys support@blasto.dev | gh secret set LINUX_GPG_PRIVATE_KEY
 gh secret set LINUX_GPG_PASSPHRASE
+gh variable set LINUX_GPG_FINGERPRINT --body "PASTE_THE_FINGERPRINT"
 ```
 
 3. Keep an offline copy of the private key, the passphrase and the revocation certificate that GPG created. Extend the key before it expires and save the secret again.
 
-The signed artifact also contains the public key as `blasto-signing-key.asc`. Customers need it to verify a package. Linux does not check these signatures by itself.
+The signed artifact also contains the public key as `blasto-release-key.asc`, `SHA256SUMS` and `SHA256SUMS.asc`. Customers need the public key and the published fingerprint to verify a package. Linux does not check these signatures by itself. The build refuses a private key whose fingerprint does not match `LINUX_GPG_FINGERPRINT`.
 
 ## Windows: Azure Artifact Signing
 
@@ -117,16 +119,16 @@ This repository is private. Customers cannot open its Actions artifacts or relea
 
 1. In the Cloudflare account that has `blasto.dev`, open **R2** and create the bucket `blasto-downloads`. Use it only for public files. The app packages of Blasto Admin stay in their own private bucket.
 2. In the bucket, open **Settings → Custom Domains → Add** and enter `downloads.blasto.dev`. Leave the public `r2.dev` address off.
-3. Put the file `blasto-signing-key.asc` on blasto.dev, not in the bucket. Someone who could replace a download then could not replace the key as well.
+3. Put the file `blasto-release-key.asc` on blasto.dev, not in the bucket. Someone who could replace a download then could not replace the key as well. Publish the fingerprint of `LINUX_GPG_FINGERPRINT` on the same page.
 
 ### Publish a version
 
 1. Test the signed packages on each system. Install them the way a customer would, after downloading them in a browser.
-2. Put the `.dmg`, `.exe`, `.AppImage`, `.deb` and `.asc` files in one folder and upload them:
+2. Put the `.dmg`, `.exe`, `.AppImage`, `.deb`, `.tgz`, `.asc`, `SHA256SUMS` and `SHA256SUMS.asc` files in one folder and upload them:
 
 ```sh
 version=1.0.0
-for file in Blasto-Stack-$version-*; do
+for file in Blasto-Stack-$version-* SHA256SUMS SHA256SUMS.asc blasto-*.tgz blasto-*.tgz.asc; do
   npx wrangler r2 object put "blasto-downloads/stack/$version/$file" --file "$file" --remote \
     --content-type application/octet-stream --cache-control "public, max-age=31536000, immutable"
 done
@@ -145,9 +147,12 @@ Never replace a file of a published version. Raise the version in `package.json`
 ### Show Linux customers how to verify
 
 ```sh
-curl -O https://blasto.dev/blasto-signing-key.asc
-gpg --import blasto-signing-key.asc
+curl -O https://blasto.dev/blasto-release-key.asc
+gpg --import blasto-release-key.asc
+gpg --fingerprint
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
 gpg --verify Blasto-Stack-1.0.0-<type>.deb.asc Blasto-Stack-1.0.0-<type>.deb
 ```
 
-The result must say `Good signature`. Show the fingerprint of the key on the download page, so customers can compare it.
+The result must say `Good signature`. Compare the fingerprint with the one on the download page, so customers can confirm it is the Blasto key.

@@ -14,7 +14,7 @@ The user knows at most their domain. Never add a question for a key, token, conn
 - Everything customers receive is compiled and minified production output: no raw source, source maps, tests or specs. This covers the installers (`scripts/bundle-app.js`) and the app packages (`scripts/build-release.js`). `scripts/verify-compiled.js` enforces it in CI. Never weaken or skip that check to make a build pass.
 - Always put [core-safety](https://github.com/blastoinc/core-safety) in front of every Blasto Core install, including retries and upgrades. Use `enforce` mode and fail closed on content requests. Keep Core private and route every caller through core-safety, including Command Center. Generate Ed25519 keys and require signed attestations. Never trust client-supplied `X-Core-Safety-*` headers or ask for signing keys.
 
-- Signing stays optional and off by default. A signed build must fail without its settings. Keep `scripts/signing.js`, `.github/workflows/package.yml` and `docs/SIGNING.md` in step.
+- Pull request builds stay unsigned. A signed installer build and every stack package release must fail without their settings. Keep `scripts/signing.js`, `.github/workflows/package.yml`, `.github/workflows/stack-release.yml` and `docs/SIGNING.md` in step.
 - Update `docs/ACCOUNT_API.md` and `spec/service.blastospec` together with the wire contract. Keep `spec/i18n.blastospec` in step with the locale catalogs.
 
 ## Language Requirement (Blasto Only)

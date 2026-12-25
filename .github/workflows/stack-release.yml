@@ -16,6 +16,12 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Check the signing settings
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          LINUX_GPG_FINGERPRINT: ${{ vars.LINUX_GPG_FINGERPRINT }}
+        run: node scripts/signing.js check
       - run: npm ci --no-audit --no-fund
       - run: npm run release:stack -- --version "$VERSION"
         env:
@@ -24,10 +30,19 @@ jobs:
           GH_TOKEN: ${{ secrets.STACK_READ_TOKEN }}
       - name: Check that the packages contain only compiled output
         run: for file in out/release/*.tgz; do node scripts/verify-compiled.js --tarball "$file"; done
+      - name: Sign the stack packages
+        env:
+          LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
+          LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
+          LINUX_GPG_FINGERPRINT: ${{ vars.LINUX_GPG_FINGERPRINT }}
+        run: node scripts/signing.js linux out/release
       - uses: actions/upload-artifact@v4
         with:
           name: stack-${{ inputs.version }}
           if-no-files-found: error
           path: |
             out/release/*.tgz
+            out/release/*.asc
             out/release/release.json
+            out/release/SHA256SUMS
+            out/release/blasto-release-key.asc

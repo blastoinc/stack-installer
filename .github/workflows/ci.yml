@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       sign:
-        description: Sign the packages. Needs the settings in docs/SIGNING.md
+        description: Sign the packages. Fails if a setting in docs/SIGNING.md is missing
         type: boolean
         default: false
 permissions:
