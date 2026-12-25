@@ -1,0 +1,35 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - name: Match the tag to the package version
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "The tag must match the version in package.json."
+            exit 1
+          fi
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm test
+  signed-package:
+    needs: verify
+    permissions:
+      contents: read
+      # Lets Azure recognize this workflow without a stored password.
+      id-token: write
+    uses: ./.github/workflows/package.yml
+    with:
+      sign: true
+    secrets: inherit

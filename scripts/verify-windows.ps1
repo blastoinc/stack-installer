@@ -9,11 +9,15 @@ foreach ($file in $files) {
   $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
   if ($signature.Status -ne 'Valid') { throw "$($file.Name) has no valid signature: $($signature.Status)" }
 }
-$own = @($installer) + @(Get-Item "$target/Blasto Stack.exe", "$target/Uninstall Blasto Stack.exe")
+$own = @($installer) + @(Get-ChildItem $target -Recurse -File | Where-Object Extension -eq '.exe')
 foreach ($file in $own) {
   $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+  if ($signature.Status -ne 'Valid') { throw "$($file.Name) has no valid signature: $($signature.Status)" }
   $name = $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
   if (!$signature.TimeStamperCertificate) { throw "$($file.Name) has no timestamp." }
-  if ($name -cne $env:AZURE_SIGNER_NAME) { throw "$($file.Name) was signed under another name than AZURE_SIGNER_NAME." }
+  if ([string]::IsNullOrWhiteSpace($name)) { throw "$($file.Name) has an empty publisher." }
+  if ($env:AZURE_SIGNER_NAME -and $name -cne $env:AZURE_SIGNER_NAME) {
+    throw "$($file.Name) was signed under another name than AZURE_SIGNER_NAME."
+  }
 }
 "Checked $($files.Count) signatures."

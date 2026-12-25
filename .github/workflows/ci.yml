@@ -6,9 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       sign:
-        description: Sign the packages. Fails if a setting in docs/SIGNING.md is missing
+        description: Sign the packages. Fails if a setting in docs/CODE_SIGNING.md is missing
         type: boolean
-        default: false
+        default: true
 permissions:
   contents: read
 jobs:
@@ -41,11 +41,13 @@ jobs:
           path: screenshots
           if-no-files-found: error
   package:
-    if: ${{ !inputs.sign }}
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.sign }}
     needs: verify
     uses: ./.github/workflows/package.yml
+    with:
+      sign: false
   signed-package:
-    if: ${{ inputs.sign }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.sign }}
     needs: verify
     permissions:
       contents: read

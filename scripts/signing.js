@@ -1,4 +1,4 @@
-// Signing of release packages. docs/SIGNING.md explains the settings.
+// Signing of release packages. docs/CODE_SIGNING.md explains the settings.
 // `check` stops a signed or release build that lacks a setting. `linux` signs the finished packages.
 const crypto = require('node:crypto')
 const fs = require('node:fs')
@@ -7,11 +7,13 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 
 const settings = {
-  darwin: ['MACOS_CERTIFICATE_P12', 'MACOS_CERTIFICATE_PASSWORD', 'APPLE_API_KEY_P8', 'APPLE_API_KEY_ID', 'APPLE_API_ISSUER_ID'],
+  darwin: ['MACOS_CERTIFICATE_P12', 'MACOS_CERTIFICATE_PASSWORD', 'APPLE_API_KEY_P8', 'APPLE_API_KEY_ID',
+    'APPLE_API_ISSUER_ID', 'APPLE_TEAM_ID'],
   linux: ['LINUX_GPG_PRIVATE_KEY', 'LINUX_GPG_PASSPHRASE', 'LINUX_GPG_FINGERPRINT'],
-  win32: ['AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_CERTIFICATE_PROFILE', 'AZURE_CLIENT_ID', 'AZURE_TENANT_ID',
-    'AZURE_SUBSCRIPTION_ID', 'AZURE_SIGNER_NAME'],
+  win32: ['AZURE_SIGNING_ENDPOINT', 'AZURE_SIGNING_ACCOUNT', 'AZURE_CERTIFICATE_PROFILE', 'AZURE_CLIENT_ID',
+    'AZURE_TENANT_ID', 'AZURE_SUBSCRIPTION_ID'],
 }
+const optional = { win32: ['AZURE_SIGNER_NAME'] }
 const missing = (platform, env) => settings[platform].filter(name => !env[name]?.trim())
 const packageName = /\.(AppImage|deb|tgz)$/
 
@@ -19,6 +21,12 @@ function fingerprintOf(value) {
   const fingerprint = String(value ?? '').replace(/\s+/g, '').toUpperCase()
   if (!/^[0-9A-F]{40}$/.test(fingerprint)) throw Error('LINUX_GPG_FINGERPRINT must be the full 40-character fingerprint.')
   return fingerprint
+}
+
+function teamIdOf(value) {
+  const team = String(value ?? '').trim()
+  if (!/^[A-Z0-9]{10}$/.test(team)) throw Error('APPLE_TEAM_ID must be the 10-character Team ID.')
+  return team
 }
 
 function sha256File(file) {
@@ -79,8 +87,15 @@ if (require.main === module) {
   const platform = command === 'linux' ? 'linux' : process.platform
   const names = missing(platform, process.env)
   if (names.length) {
-    console.error(`Signing is on, but these GitHub secrets or variables are missing: ${names.join(', ')}. See docs/SIGNING.md.`)
+    console.error(`Signing is on, but these GitHub secrets or variables are missing: ${names.join(', ')}. See docs/CODE_SIGNING.md.`)
     process.exit(1)
+  }
+  if (platform === 'darwin') {
+    try { teamIdOf(process.env.APPLE_TEAM_ID) }
+    catch (error) {
+      console.error(error.message)
+      process.exit(1)
+    }
   }
   if (command === 'linux') {
     try { signLinux(process.argv[3] || 'dist', process.env) }
@@ -91,4 +106,4 @@ if (require.main === module) {
   }
 }
 
-module.exports = { settings, missing, signLinux, fingerprintOf }
+module.exports = { settings, optional, missing, signLinux, fingerprintOf, teamIdOf }
