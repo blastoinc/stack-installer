@@ -4,7 +4,7 @@ Pull request and branch CI builds stay unsigned and need no credentials. A signe
 
 | System | What is signed | How |
 | --- | --- | --- |
-| Mac | The app, with a Developer ID Application certificate, hardened runtime and a secure timestamp. Apple then notarizes it with `notarytool`. The ticket is stapled to the `.app` and the `.dmg`. | GitHub Actions |
+| Mac | The app, with a Developer ID Application certificate, hardened runtime and a secure timestamp. Apple then notarizes it with `notarytool`. The ticket is stapled to the `.app` and the `.dmg`, and the ZIP is rebuilt from the stapled app. | GitHub Actions |
 | Linux | The `.AppImage`, `.deb` and stack `.tgz` bundles, each with a separate GPG signature (`.asc`), plus `SHA256SUMS` | GitHub Actions |
 | Windows | The app and helper `.exe` files, then the NSIS installer | Azure Artifact Signing |
 

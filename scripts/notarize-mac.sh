@@ -49,6 +49,16 @@ ditto -c -k --keepParent "$app" "$zip"
 submit "$zip" "app"
 xcrun stapler staple "$app"
 
+# electron-builder wrote the ZIP and DMG before the ticket was stapled. Rebuild both from the stapled app.
+appdir=$(dirname "$app")
+rm -f dist/*.zip dist/*.dmg dist/*.blockmap
+npm run build -- --mac dmg zip --prepackaged "$appdir" -c.forceCodeSigning=true -c.mac.notarize=false
+
+dmg=$(echo dist/*.dmg)
+archive=$(echo dist/*.zip)
+[[ -f "$dmg" ]] || { echo "Expected one disk image after stapling." >&2; exit 1; }
+[[ -f "$archive" ]] || { echo "Expected one ZIP archive after stapling." >&2; exit 1; }
+
 submit "$dmg" "disk image"
 xcrun stapler staple "$dmg"
 
@@ -56,3 +66,12 @@ codesign --verify --deep --strict --verbose=2 "$app"
 xcrun stapler validate "$app"
 xcrun stapler validate "$dmg"
 spctl --assess --type execute --verbose=2 "$app"
+
+extracted="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/stapled-zip"
+rm -rf "$extracted"
+mkdir -p "$extracted"
+ditto -x -k "$archive" "$extracted"
+zipped=$(echo "$extracted"/*.app)
+[[ -d "$zipped" ]] || { echo "The rebuilt ZIP does not contain the app." >&2; exit 1; }
+codesign --verify --deep --strict --verbose=2 "$zipped"
+xcrun stapler validate "$zipped"

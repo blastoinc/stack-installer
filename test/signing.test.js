@@ -58,6 +58,8 @@ test('the workflow passes every setting and the guide explains it', () => {
   assert.match(workflow, /notarytool|notarize-mac\.sh/)
   assert.match(read('scripts/notarize-mac.sh'), /xcrun notarytool submit/)
   assert.match(read('scripts/notarize-mac.sh'), /xcrun stapler staple/)
+  assert.match(read('scripts/notarize-mac.sh'), /--prepackaged/)
+  assert.match(read('scripts/notarize-mac.sh'), /ditto -x -k/)
   assert.match(read('scripts/notarize-mac.sh'), /codesign --verify --deep --strict/)
   assert.match(read('scripts/notarize-mac.sh'), /spctl --assess/)
   assert.match(read('scripts/verify-windows.ps1'), /Get-AuthenticodeSignature/)
