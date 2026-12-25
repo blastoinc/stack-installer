@@ -189,7 +189,7 @@ Host, port and database are fixed once an install has started. A changed user or
 
 ## Release the installer
 
-CI builds the Mac, Windows and Linux packages for every pull request. They are unsigned. Give customers only signed packages, otherwise Mac and Windows show a warning. [Sign and distribute the installers](SIGNING.md) explains signed builds, the fail-closed release path, setup on each system and the public download location.
+CI builds the Mac, Windows and Linux packages for every pull request. They are unsigned. Give customers only signed packages, otherwise Mac and Windows show a warning. [Sign and distribute the installers](CODE_SIGNING.md) explains signed builds, the fail-closed release path, setup on each system and the public download location.
 
 Update `pscale` by changing the version and all hashes in `src/engine/pscale.json` together.
 
