@@ -113,9 +113,14 @@ export function tokenPolicies(account: string, scopes: string[], ids: string[], 
     return policies.length === 0 ? "" : list(policies);
 }
 
+/// True only when Core still lists the Cloudflare connection whose ID this installer saved.
+export function savedConnection(savedId: string, ids: string[]): boolean {
+    return savedId !== "" && ids.includes(savedId);
+}
+
 /// skip: the customer said no. keep: Core already has a lasting Cloudflare connection, or the customer added one.
-/// renew: this installer saved a short-lived sign-in, and Core still has that same connection. `ours` is false when Core has only
-/// connections with another ID, so the one a customer added is never replaced.
+/// renew: this installer saved a short-lived sign-in, and Core still has that same connection ID.
+/// `ours` is false when the saved ID is missing or no longer listed, so a connection the customer added is never replaced.
 export function connectPlan(wanted: boolean, linked: boolean, existing: boolean, lasting: boolean, ours: boolean): string {
     if (!wanted) { return "skip"; }
     if (ours && existing && !lasting) { return "renew"; }

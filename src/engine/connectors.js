@@ -28,7 +28,7 @@ const providersOf = data => (Array.isArray(data?.accounts) ? data.accounts : [])
  * Saves a lasting Cloudflare credential in Core, so Connections shows it as connected.
  * A Wrangler browser sign-in is replaced with a token that does not expire with it.
  * A failure is recorded and never stops the stack. A later repair does not replace or restore a connection the customer changed.
- * A repair does replace a short-lived sign-in that this installer saved earlier.
+ * A repair does replace a short-lived sign-in that this installer saved earlier, and only when Core still has that same connection ID.
  */
 async function connectCloudflareToCore({ owners, cloudflare, store, urls, accountId, wanted, sleep, signal, ui }) {
   if (!wanted) return finish(store, 'skipped', [])
@@ -37,8 +37,11 @@ async function connectCloudflareToCore({ owners, cloudflare, store, urls, accoun
   if (!listed) return finish(store, 'failed', [])
   const existing = ask('judge.cloudflare', { items: providersOf(listed) })
   // Core named the connection when this installer saved it. Any other one belongs to the customer.
-  const own = store.state.cloudflareCoreId
-  const ours = Boolean(own) && Array.isArray(listed.accounts) && listed.accounts.some(account => account?.provider === 'cloudflare' && account.id === own)
+  const own = typeof store.state.cloudflareCoreId === 'string' ? store.state.cloudflareCoreId : ''
+  const ids = (Array.isArray(listed.accounts) ? listed.accounts : [])
+    .filter(account => account?.provider === 'cloudflare' && typeof account.id === 'string')
+    .map(account => account.id)
+  const ours = ask('judge.savedConnection', { name: own, items: ids })
   const plan = write('text.connectPlan', strings({ wanted: true, linked: store.state.cloudflareCoreLinked === true,
     existing, lasting: store.state.cloudflareCoreLasting === true, ours }))
   if (plan !== 'connect' && plan !== 'renew') {

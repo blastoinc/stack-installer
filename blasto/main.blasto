@@ -11,7 +11,7 @@ import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
 import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
-import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
+import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, savedConnection, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { constants } from "./constants.blasto";
@@ -260,6 +260,10 @@ function judge(op: string, input: string): void {
     if (op === "judge.cloudflare") {
         const listed: Names = JSON.parse(input);
         console.log(hasCloudflare(listed.items).toString());
+    }
+    if (op === "judge.savedConnection") {
+        const request: Listed = JSON.parse(input);
+        console.log(savedConnection(request.name, request.items).toString());
     }
 }
 
@@ -528,6 +532,10 @@ test(connectPlan(true, true, true, true, true) === "keep");
 test(connectPlan(true, true, true, false, true) === "renew");
 test(connectPlan(true, true, true, false, false) === "keep");
 test(connectPlan(false, false, false, false, false) === "skip");
+test(savedConnection("cf-1", ["cf-1"]) === true);
+test(savedConnection("cf-1", ["mine"]) === false);
+test(savedConnection("", ["cf-1"]) === false);
+test(savedConnection("cf-1", ["cf-1", "mine"]) === true);
 test(lastingSignIn("oauth") === false);
 test(lastingSignIn("api_token") === true);
 test(lastingSignIn("api_key") === true);
