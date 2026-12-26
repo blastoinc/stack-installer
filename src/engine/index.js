@@ -19,7 +19,7 @@ const { Updates } = require('./update')
 const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
-const { targets, databases, artifacts: workers, releaseKey: pinnedKey } = constants()
+const { targets, databases, artifacts: workers, releaseKey: pinnedKey, cloudNames } = constants()
 const emailProviders = providers
 const ids = services.map(({ id }) => id)
 
@@ -379,12 +379,15 @@ class Installer {
       this.store.update({ emailAccountId: accountId })
     }
     begin()
+    // An update can start from anywhere, so it takes over the keys that the apps already have.
+    const files = steps ? this.onpremise.installedKeys(cloudNames[storage] ?? []) : {}
+    const keys = steps ? this.onpremise.installedKeys(aiKeyNames) : {}
     const downloaded = steps && (() => this.ui.step('download', 'done'))
     if (steps) this.ui.step('download', 'active')
     await step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined,
-      storage: { storage, storageDir, fileServers, env: this.env }, delivery: this.email.current,
-      accountId, aiKeys: this.aiKeys, before: steps && (() => {
+      storage: { storage, storageDir, fileServers, env: Object.keys(files).length ? files : this.env }, delivery: this.email.current,
+      accountId, aiKeys: { ...keys, ...this.aiKeys }, before: steps && (() => {
         downloaded()
         return steps.prepare({})
       }) }))

@@ -89,6 +89,17 @@ class OnPremise {
     return hosts
   }
 
+  /** Keys that only the environment of the install had, read back from the apps that run now. */
+  installedKeys(names) {
+    const file = this.store.path('server', 'compose.json')
+    if (!fs.existsSync(file)) return {}
+    const { environment = {} } = JSON.parse(fs.readFileSync(file, 'utf8')).services.core
+    // Compose files write every $ twice.
+    const keys = names.filter(name => environment[name]).map(name => [name, environment[name].replaceAll('$$', '$')])
+    for (const [, value] of keys) this.remember(value)
+    return Object.fromEntries(keys)
+  }
+
   compose(args, options, file = this.store.path('server', 'compose.json')) {
     return this.run('docker', ['compose', '--file', file, ...args], options)
   }
