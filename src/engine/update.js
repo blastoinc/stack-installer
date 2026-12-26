@@ -8,7 +8,11 @@ const { retired, services, ssoApps, workerName } = require('./services')
 const { dumpMysql, restoreMysql } = require('./mysql-backup')
 
 const cloudTarget = target => target === 'cloudflare'
-const lastSteps = pack => (Object.values(pack.manifest.variants)[0].config.migrations ?? []).map(({ tag }) => String(tag))
+const lastStep = pack => String((Object.values(pack.manifest.variants)[0].config.migrations ?? []).at(-1)?.tag ?? '')
+/** Blasto chooses what a person is told. */
+function problem(event, vars = {}) {
+  try { ask('text.updateProblem', event) } catch (error) { return Object.assign(error, { vars }) }
+}
 const cancelled = error => error instanceof Stop && error.code === 'cancelled'
 
 /**
@@ -58,11 +62,11 @@ class Updates {
   async locked(work) {
     const file = this.store.path('update.lock')
     fs.mkdirSync(this.store.dir, { recursive: true, mode: 0o700 })
-    if (this.busy) throw new Stop('updateBusy')
+    if (this.busy) throw problem('running')
     for (let attempt = 0; ; attempt++) {
       try { fs.writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 }); break } catch (error) {
         if (error.code !== 'EEXIST') throw error
-        if (attempt || this.running(file)) throw new Stop('updateBusy')
+        if (attempt || this.running(file)) throw problem('running')
         fs.rmSync(file, { force: true })
       }
     }
@@ -80,6 +84,18 @@ class Updates {
     const pid = Number(fs.readFileSync(file, 'utf8'))
     if (!pid || pid === process.pid || fs.statSync(file).mtimeMs < Date.now() - os.uptime() * 1000) return false
     try { return process.kill(pid, 0) } catch (error) { return error.code === 'EPERM' }
+  }
+
+  /** An install or a repair of the same stack. It never runs next to an update, or on top of one that stopped in the middle. */
+  install(work) {
+    return this.locked(async () => {
+      const { result } = this.store.state
+      ask('judge.mayUpdate', { interrupted: this.status?.interrupted === true, version: result?.version ?? 'new', offered: '' })
+      const next = await work()
+      // The backup belongs to another version now, so nothing leads back to it any more.
+      if (result && result.version !== next.version) this.store.update({ update: undefined })
+      return next
+    })
   }
 
   /** `confirm` is asked before an update that Cloudflare could not take back. */
@@ -100,6 +116,7 @@ class Updates {
       this.owners.attempts = 36
       await this.greet()
       const steps = { prepare: work => this.prepare(work, confirm), passed: id => this.passed(id) }
+      this.changing = true
       try {
         const result = await this.installer.apply(state.install, grant, steps)
         this.record({ phase: 'done' })
@@ -110,8 +127,8 @@ class Updates {
         if (state.update?.phase !== 'running') throw error
         this.installer.log(error.stack)
         await this.restore()
-        throw cancelled(error) ? error : new Stop('updateUndone', { version: this.from, app: error.vars?.app ?? '' })
-      }
+        throw cancelled(error) ? error : problem('undone', { version: this.from, app: error.vars?.app ?? '' })
+      } finally { this.changing = false }
     })
   }
 
@@ -119,7 +136,8 @@ class Updates {
   undo() {
     return this.locked(async () => {
       ask('judge.mayUndo', { interrupted: this.status?.interrupted === true, version: this.status?.undo?.version ?? '', offered: '' })
-      await (this.store.state.update.phase === 'preparing' ? this.abandon() : this.restore())
+      this.changing = true
+      try { await (this.store.state.update.phase === 'preparing' ? this.abandon() : this.restore()) } finally { this.changing = false }
       return this.installer.result
     })
   }
@@ -129,18 +147,20 @@ class Updates {
   /** The last moment before something changes. `work` holds the unpacked packages on Cloudflare. */
   async prepare({ packs }, confirm) {
     if (packs) {
-      const saved = this.store.state.storageSteps ?? {}
-      const fixed = Object.entries(packs).filter(([id, pack]) => saved[id] &&
-        !ask('judge.goBack', { installed: saved[id], offered: lastSteps(pack) }))
+      const { install, deployed } = this.store.state
       // The update removes a Worker that only the oldest version needs, together with its storage.
-      this.final = fixed.length > 0 || this.store.state.deployed[workerName(retired)] === true
-      if (this.final && !await confirm('noUndo')) throw new Stop('updateNoUndo')
+      this.final = deployed[workerName(retired)] === true
+      for (const [id, pack] of Object.entries(packs)) if (deployed[workerName(id)]) {
+        const installed = await this.cloudflare.storageTag(install.accountId, workerName(id))
+        if (!ask('judge.goBack', { installed, offered: lastStep(pack) })) this.final = true
+      }
+      if (this.final && !await confirm('noUndo')) throw problem('declined')
     }
     await this.installer.step('backup', async () => {
       const dir = this.store.path('backups', this.now().toISOString().replace(/\W/g, '') + '-' + crypto.randomBytes(3).toString('hex'))
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-      const { update: last, storageSteps } = this.store.state
-      const update = { from: this.from, to: this.to, at: this.now().toISOString(), storageSteps, ...(this.final && { final: true }) }
+      const { update: last } = this.store.state
+      const update = { from: this.from, to: this.to, at: this.now().toISOString(), ...(this.final && { final: true }) }
       // The apps of a server stop for their backup. A computer that turns off now must know to start them again.
       if (!packs) this.store.update({ update: { ...update, phase: 'preparing', last, backup: { dir } } })
       try {
@@ -154,7 +174,7 @@ class Updates {
         fs.rmSync(dir, { recursive: true, force: true })
         if (error instanceof Stop) throw error
         this.installer.log(error.stack)
-        throw new Stop('backupFailed')
+        throw problem('backup')
       }
     })
   }
@@ -174,7 +194,7 @@ class Updates {
       backup.workers = {}
       for (const name of Object.keys(state.deployed)) if (name !== workerName(retired)) {
         const version = await cloudflare.liveVersion(accountId, name)
-        if (!version) throw new Stop('backupFailed')
+        if (!version) throw problem('backup')
         backup.workers[name] = version
       }
       for (const id of Object.values(database === 'd1' ? state.d1 : {})) backup.d1[id] = await cloudflare.bookmarkD1(accountId, id)
@@ -256,16 +276,18 @@ class Updates {
     installer.resume()
     const { update } = store.state
     this.record({ phase: 'running' })
-    let data = false
     try {
       await installer.step('restore', async () => {
         await this.programsBack(update.backup)
-        let failed = await this.unhealthy(24)
-        for (const id of failed) if (update.backup.snapshots[id])
-          await this.owners.recovery(id, this.context.urls, this.context.owner, update.backup.snapshots[id])
-        if (failed.length) failed = await this.unhealthy(3)
-        if (failed.length) {
-          data = true
+        let failed = []
+        // Once some of the data has returned, all of it has to, also when the last try stopped halfway.
+        if (!update.data) {
+          failed = await this.unhealthy(24)
+          for (const id of failed) if (update.backup.snapshots[id])
+            await this.owners.recovery(id, this.context.urls, this.context.owner, update.backup.snapshots[id])
+          if (failed.length) failed = await this.unhealthy(3)
+        }
+        if (update.data || failed.length) {
           await this.dataBack(update.backup)
           failed = await this.unhealthy(24)
         }
@@ -274,10 +296,9 @@ class Updates {
     } catch (error) {
       // The backup stays, and the next try starts from the beginning.
       installer.log(error.stack)
-      throw new Stop('undoIncomplete', { folder: update.backup.dir })
+      throw problem('undo', { folder: update.backup.dir })
     }
-    store.update({ result: { ...store.state.result, version: update.from }, storageSteps: update.storageSteps,
-      update: { ...update, phase: 'undone', data } })
+    store.update({ result: { ...store.state.result, version: update.from }, update: { ...store.state.update, phase: 'undone' } })
   }
 
   async programsBack({ dir, workers }) {
@@ -292,7 +313,8 @@ class Updates {
     const { store, cloudflare } = this
     const { target, accountId } = store.state.install
     const cloud = cloudTarget(target)
-    if (!cloud && !this.onpremise.hasVolumes(dir, volumes) || mysql && !fs.existsSync(path.join(dir, mysql))) throw new Stop('backupFailed')
+    if (!cloud && !this.onpremise.hasVolumes(dir, volumes) || mysql && !fs.existsSync(path.join(dir, mysql))) throw problem('backup')
+    this.record({ data: true })
     if (!cloud) await this.onpremise.stop()
     if (mysql) await this.withMysql(connection => restoreMysql(connection, path.join(dir, mysql)))
     for (const [id, bookmark] of Object.entries(d1))
@@ -314,4 +336,4 @@ class Updates {
   }
 }
 
-module.exports = { Updates, lastSteps }
+module.exports = { Updates }

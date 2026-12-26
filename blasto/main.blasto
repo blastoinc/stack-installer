@@ -13,7 +13,7 @@ import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, gr
 import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
-import { Statement, ReleaseIn, StepsIn, MayIn, HealthIn, mayUpdate, mayUndo, healthy, releaseSchema, releaseChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, dataVolumes } from "./update.blasto";
+import { Statement, ReleaseIn, StepsIn, MayIn, HealthIn, mayUpdate, mayUndo, updateProblem, healthy, releaseSchema, releaseChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, dataVolumes } from "./update.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
 
@@ -40,6 +40,7 @@ function plain(op: string, input: string): void {
     if (op === "text.steps") { console.log(JSON.stringify(installSteps(input).items)); }
     if (op === "text.updateSteps") { console.log(JSON.stringify(updateSteps().items)); }
     if (op === "text.undoSteps") { console.log(JSON.stringify(undoSteps().items)); }
+    if (op === "text.updateProblem") { console.log(updateProblem(input)); }
     if (op === "text.ports") { console.log(gatewayPorts(input === "hosted")); }
     if (op === "text.version") { console.log(versionSupported(input).toString()); }
     if (op === "text.loopback") { console.log(loopback(input).toString()); }
@@ -503,8 +504,15 @@ test(versionValid("1.2.x") === false);
 test(versionOrder("1.9.0", "1.10.0") === "newer");
 test(versionOrder("2.0.0", "1.10.0") === "older");
 test(versionOrder("1.2.3", "1.2.3") === "same");
-test(canGoBack({ installed: ["v1"], offered: ["v1"] }) === true);
-test(canGoBack({ installed: ["v1"], offered: ["v1", "v2"] }) === false);
+test(canGoBack({ installed: "v1", offered: "v1" }) === true);
+test(canGoBack({ installed: "", offered: "" }) === true);
+test(canGoBack({ installed: "v1", offered: "v2" }) === false);
+test(canGoBack({ installed: "", offered: "v1" }) === false);
+test(updateProblem("running") === "{\"problem\":\"updateBusy\"}");
+test(updateProblem("declined") === "{\"problem\":\"updateNoUndo\"}");
+test(updateProblem("backup") === "{\"problem\":\"backupFailed\"}");
+test(updateProblem("undone") === "{\"problem\":\"updateUndone\"}");
+test(updateProblem("undo") === "{\"problem\":\"undoIncomplete\"}");
 test(mayUpdate({ interrupted: false, version: "", offered: "" }) === "{\"problem\":\"nothingInstalled\"}");
 test(mayUpdate({ interrupted: true, version: "1.0.0", offered: "" }) === "{\"problem\":\"updateInterrupted\"}");
 test(mayUpdate({ interrupted: false, version: "1.0.0", offered: "" }) === "true");

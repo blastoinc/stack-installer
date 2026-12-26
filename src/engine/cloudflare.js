@@ -238,6 +238,12 @@ class Cloudflare {
     await this.upload(id, owner, config, settings.secrets)
   }
 
+  /** The last change of the storage classes that a Worker went through. Wrangler reads it from the same place. */
+  async storageTag(accountId, name) {
+    const { default_environment } = await this.api('GET', `/accounts/${accountId}/workers/services/${name}`)
+    return default_environment?.script?.migration_tag ?? ''
+  }
+
   /** Removes a Worker that only earlier installer versions used, with its routes. Others are left alone. */
   async retire(accountId, id, zoneId) {
     const name = workerName(id), { [name]: created, ...deployed } = this.store.state.deployed ?? {}

@@ -189,6 +189,10 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
         if (method === 'POST') live[name] = body.versions[0].version_id
         return reply({ deployments: live[name] ? [{ versions: [{ version_id: live[name], percentage: 100 }] }] : [] })
       }
+      if (route.includes('/workers/services/')) {
+        const { migrations = [] } = uploads[route.split('/').at(-1)]?.config ?? {}
+        return reply({ default_environment: { script: { migration_tag: migrations.at(-1)?.tag } } })
+      }
       if (route.endsWith('/time_travel/bookmark')) return reply({ bookmark: 'bookmark-' + route.split('/').at(-3) })
       if (route.endsWith('/d1/database')) return reply({ uuid: 'd1-' + body.name })
       if (route.endsWith('/query')) {
