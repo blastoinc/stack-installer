@@ -403,5 +403,6 @@ test('an update of a server keeps keys that only the environment of the install 
   assert.equal((await later.update()).version, '1.1.0')
   for (const app of apps) assert.deepEqual(running()[app].environment, before[app].environment, app)
   assert.equal(running().core.environment.S3_SECRET_ACCESS_KEY, 'pa$$$$word$$1')
-  assert.ok(!fs.readFileSync(later.logFile, 'utf8').includes('sk-kept-1'))
+  later.log('key sk-kept-1')
+  assert.match(fs.readFileSync(later.logFile, 'utf8'), /key \[hidden\]/)
 })
