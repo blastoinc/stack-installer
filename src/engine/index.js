@@ -13,9 +13,9 @@ const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
-const { storages, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
+const { storages, installDefaults, chosenStorage: storageFor, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { Email, providers, publicEmail, template } = require('./email')
-const { wantsConnectCore, connectCloudflareToCore } = require('./connectors')
+const { wantsConnectCore, prepareConnectorKey, connectCloudflareToCore } = require('./connectors')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
 const { targets, databases, artifacts: workers } = constants()
@@ -121,12 +121,24 @@ class Installer {
     return this.ownMysql.test({ target, ...details })
   }
 
+  /** The database, files and email a new install uses until someone changes them. */
+  defaults(target) {
+    if (!targets.includes(target)) throw new Stop('choiceInvalid')
+    return installDefaults(target)
+  }
+
+  /** A chosen store stays. A new install uses the default for the place. An older install without a file choice keeps local disk. */
+  chosenStorage(storage, target) {
+    return storageFor({ storage, target, saved: this.saved?.storage, started: Boolean(this.saved) })
+  }
+
   /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
+
   async check({ target, accountId, domain, storage, fileServers }) {
     if (!targets.includes(target)) throw new Stop('choiceInvalid')
     const options = { safetyMode: safetyMode(this.env) }
     if (domain) domain = normalizeDomain(domain)
-    const files = normalizeStorage({ storage, fileServers })
+    const files = normalizeStorage({ storage: this.chosenStorage(storage, target), fileServers, target })
     if (target === 'cloudflare') {
       if (!domain) throw new Stop('domainInvalid')
       const { hosts, zoneId } = await this.cloudflare.plan(accountId, domain)
@@ -151,8 +163,9 @@ class Installer {
   }
 
   async install({ target, accountId, domain, database, storage, storageDir, fileServers, email: emailChoice, connectCore }) {
+    database ??= this.defaults(target).database
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
-    const files = normalizeStorage({ storage, storageDir, fileServers })
+    const files = normalizeStorage({ storage: this.chosenStorage(storage, target), storageDir, fileServers, target })
     if (database === 'own-mysql' && this.ownMysql.current?.target !== target) await this.connectMysql({ target })
     const plan = await this.check({ target, accountId, domain, ...files })
     if (emailChoice) this.connectEmail({ ...emailChoice, target, domain: plan.domain })
@@ -243,7 +256,10 @@ class Installer {
       await cloudflare.deployCompanion({ id: 'file-server', accountId, module: 'file-server', nodes,
         settings: { vars: { OBJECT_STORAGE_BACKEND: 'node' }, secrets: { FILE_SERVER_TOKEN: this.store.secret('fileServerToken') } } })
     }
-    const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name), storage: files,
+    const keySource = prepareConnectorKey(this.store,
+      this.store.secrets.connectorKey ? [] : await cloudflare.secretNames(accountId, 'core'))
+    const secret = name => name === 'connectorKey' && keySource === 'customer' ? '' : this.store.secret(name)
+    const settings = workerSettings({ grant, database: binding, urls, secret, storage: files,
       email: this.email.current, target: 'cloudflare', accountId, aiKeys: this.aiKeys })
     writePrivate(this.store.path('deploy', 'email.env.example'), template(this.email.current ?? { provider: 'later' }))
     Object.assign(settings.core.vars, safety.core)
@@ -325,4 +341,4 @@ class Installer {
   }
 }
 
-module.exports = { Installer, Stop, normalizeDomain, targets, databases, storages, emailProviders, services }
+module.exports = { Installer, Stop, normalizeDomain, targets, databases, storages, emailProviders, services, installDefaults }

@@ -21,11 +21,13 @@ async function cli(args, { answers, create = ui => new DemoInstaller({ ui, speed
 }
 
 test('guided install with default answers uses Cloudflare and MySQL', async () => {
-  const { code, text, answers } = await cli([], { answers: ['', '', '', '', '', '', '', 'y', 'y'] })
+  const { code, text, answers } = await cli([], { answers: ['', '', '', '', 'y', 'y'] })
   assert.equal(code, 0)
   assert.deepEqual(answers, [])
-  assert.match(text, /MySQL with Hyperdrive \(Recommended\)/)
-  assert.match(text, /Local disk \(Recommended\)/)
+  assert.match(text, /MySQL with Hyperdrive/)
+  assert.match(text, /Cloudflare R2/)
+  assert.match(text, /Set up later/)
+  assert.doesNotMatch(text, /Where should Blasto keep its data/)
   assert.match(text, /Blasto is ready/)
   assert.match(text, /Cloudflare is also connected in Blasto Core/)
   assert.match(text, /https:\/\/core\.example\.com/)
@@ -36,7 +38,7 @@ test('guided install with default answers uses Cloudflare and MySQL', async () =
 })
 
 test('guided on-premise install asks for nothing but the domain', async () => {
-  const { code, text } = await cli([], { answers: ['2', '2', 'https://www.example.org', '1', '', '', '', 'y'] })
+  const { code, text } = await cli([], { answers: ['2', '2', 'https://www.example.org', '', 'y'] })
   assert.equal(code, 0)
   assert.match(text, /https:\/\/admin\.example\.org/)
   assert.match(text, /https:\/\/command\.example\.org\n/)
@@ -46,13 +48,13 @@ test('guided on-premise install asks for nothing but the domain', async () => {
 const own = ['db.example.com', '', 'blasto', 'app', 'p@ss:w0rd']
 
 test('the customer\'s own MySQL server is asked for only when chosen', async () => {
-  const { code, text, answers } = await cli([], { answers: ['1', '1', '', '3', ...own, '', '', '', 'y'] })
+  const { code, text, answers } = await cli([], { answers: ['', '', '', '2', '3', ...own, '', 'y'] })
   assert.equal(code, 0, text)
   assert.deepEqual(answers, [])
   assert.match(text, /3\. Use my own MySQL/)
   assert.match(text, /MySQL at db\.example\.com, port 3306, database blasto/)
   assert.ok(!text.includes('p@ss:w0rd'))
-  assert.doesNotMatch((await cli([], { answers: ['', '', '', '', '', '', '', 'y', 'y'] })).text, /Server address/)
+  assert.doesNotMatch((await cli([], { answers: ['', '', '', '', 'y', 'y'] })).text, /Server address/)
 })
 
 test('wrong MySQL details can be corrected, and a changed password later too', async () => {
@@ -101,7 +103,7 @@ test('wrong options and expected problems return clear messages', async () => {
 
 test('Gmail details stay hidden and the install can use them', async () => {
   const { code, text, answers } = await cli(['--local', '--database', 'd1', '--email', 'gmail'], {
-    answers: ['', '', 'mail@example.com', 'gmail-app-password', '', 'y'],
+    answers: ['mail@example.com', 'gmail-app-password', '', '', 'y'],
   })
   assert.equal(code, 0, text)
   assert.deepEqual(answers, [])
@@ -113,7 +115,7 @@ test('Gmail details stay hidden and the install can use them', async () => {
 test('self-hosted Cloudflare email uses the signed-in account and hides the sending secret', async () => {
   const { create, commands } = await world()
   const { code, text, answers } = await cli(['--local', '--database', 'mysql', '--email', 'cloudflare'], {
-    create: ui => create({ ui }), answers: ['', '', 'from@example.com', 'sending-secret', 'y'],
+    create: ui => create({ ui }), answers: ['from@example.com', 'sending-secret', '', 'y'],
   })
   assert.equal(code, 0, text)
   assert.deepEqual(answers, [])

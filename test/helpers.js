@@ -156,7 +156,7 @@ function sharedSignIn(settings, builtin) {
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
   mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [],
-  builtin = [], refuseCloudflare = [], refuseConnectors = false } = {}) {
+  builtin = [], refuseCloudflare = [], refuseConnectors = false, coreSecrets = [] } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -187,6 +187,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
         return reply(list.splice(list.findIndex(item => (item.id ?? item) === name), 1))
       }
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
+      if (route.endsWith('/blasto-core/secrets')) return reply(coreSecrets.map(name => ({ name, type: 'secret_text' })))
       if (route.endsWith('/d1/database')) return reply(method === 'GET' ? [] : { uuid: 'd1-' + body.name })
       if (route.endsWith('/query')) {
         const id = route.split('/').at(-2).replace('d1-blasto-', '')

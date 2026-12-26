@@ -14,6 +14,22 @@ export function domainChoice(typed: string): string {
     return record([textField("domain", host)]);
 }
 
+/// The database, files and email a new install uses until someone changes them.
+export function installDefaults(target: string): string {
+    return record([
+        textField("database", "mysql"),
+        textField("storage", target === "cloudflare" ? "r2" : "local"),
+        textField("email", "later")
+    ]);
+}
+
+/// A chosen store stays. A new install uses the default for the place. An older install without a file choice keeps local disk.
+export function chosenStorage(storage: string, target: string, saved: string, started: string): string {
+    if (storage !== "") { return record([textField("storage", storage)]); }
+    if (started === "1") { return record([textField("storage", saved === "" ? "local" : saved)]); }
+    return record([textField("storage", target === "cloudflare" ? "r2" : "local")]);
+}
+
 /// The steps that the front ends show, in order.
 export function installSteps(target: string): Names {
     const cloud = target === "cloudflare";

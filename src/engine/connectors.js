@@ -9,6 +9,18 @@ function wantsConnectCore(target, chosen) {
   return ask('ask.connectCore', strings({ target, chosen: value }))
 }
 
+/**
+ * Prepares the key that Core seals connections with, before the settings are made. Returns "customer" when Core already has
+ * a key that this installer did not create, so that it is not sent.
+ */
+function prepareConnectorKey(store, secretNames = []) {
+  const { connectorKey, coreKey } = store.secrets
+  const source = write('text.connectorKey', strings({ kept: Boolean(connectorKey),
+    onWorker: secretNames.includes('BLASTO_CONNECTOR_KEY'), coreKey: Boolean(coreKey) }))
+  if (source === 'core') store.keep('connectorKey', coreKey)
+  return source
+}
+
 const providersOf = data => (Array.isArray(data?.accounts) ? data.accounts : [])
   .map(account => account?.provider).filter(name => typeof name === 'string')
 
@@ -66,4 +78,4 @@ async function coreCall(owners, urls, path, { token, sleep, signal, body } = {})
   return null
 }
 
-module.exports = { wantsConnectCore, connectCloudflareToCore, accountsPath }
+module.exports = { wantsConnectCore, prepareConnectorKey, connectCloudflareToCore, accountsPath }

@@ -8,15 +8,25 @@
   "platforms": ["macOS", "Windows", "Linux"],
   "modes": ["gui", "cli"],
   "targets": ["cloudflare", "on-premise"],
+  "steps": ["account", "place", "install"],
+  "defaults": {
+    "database": "mysql",
+    "storage": { "cloudflare": "r2", "on-premise": "local" },
+    "email": "later",
+    "change": ["database", "storage", "email"],
+    "gui": "Show effective defaults and safety summary; collapse optional changes. On completion show the desktop Node link before the optional command line."
+  },
   "databases": {
     "options": ["mysql", "d1", "own-mysql"],
     "recommended": "mysql",
+    "default": "mysql",
+    "chosenOnce": true,
     "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
   },
   "storage": {
     "options": ["local", "node", "r2", "s3", "azure_blob", "gcs"],
-    "recommended": "local",
-    "default": "local",
+    "recommended": { "cloudflare": "r2", "on-premise": "local" },
+    "default": { "cloudflare": "r2", "on-premise": "local" },
     "local": { "zeroConfig": true, "optionalDir": true, "path": "/data/objects", "needsCloud": false },
     "node": { "backend": "node", "nodes": "file_server", "defaultCount": 2, "loadBalanced": true, "onPremisePort": 8090 },
     "cloud": ["r2", "s3", "azure_blob", "gcs"],
@@ -73,6 +83,7 @@
     "optIn": { "default": true, "label": "Also connect Cloudflare to Blasto Core" },
     "authorization": "CORE_API_TOKEN",
     "connectorKey": "BLASTO_CONNECTOR_KEY",
+    "connectorKeySource": "kept once created. An install from before this key uses CORE_SECRET_KEY, so sign-ins saved in Core stay readable. A key the customer set on the Core Worker is never replaced",
     "accountId": "sent only when it is 32 hexadecimal characters",
     "scopes": "records the Cloudflare permissions this sign-in can use",
     "existing": "does not replace a Cloudflare connection already in Core",

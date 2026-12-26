@@ -57,7 +57,7 @@ jobs:
           chmod 600 "$key"
           export APPLE_API_KEY="$key"
           export APPLE_API_ISSUER="$APPLE_API_ISSUER_ID"
-          npm run build -- -c.forceCodeSigning=true -c.mac.notarize=false
+          bash scripts/build-mac.sh -c.forceCodeSigning=true -c.mac.notarize=false
         env:
           CSC_LINK: ${{ secrets.MACOS_CERTIFICATE_P12 }}
           CSC_KEY_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}

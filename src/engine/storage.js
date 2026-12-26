@@ -9,9 +9,16 @@ const { storages, cloudNames, fileServerPort, objectPath, r2Bucket } = constants
 const storageIn = ({ storage, storageDir, fileServers } = {}) =>
   ({ storage: storage ?? '', dir: storageDir ?? '', servers: fileServers == null ? '' : whole(fileServers) })
 
-/** Fills the optional storage choice. Local disk is the default and needs no cloud account. */
-function normalizeStorage({ storage, storageDir, fileServers } = {}) {
-  storage ??= 'local'
+/** The database, files and email a new install uses until someone changes them. */
+const installDefaults = target => ask('ask.installDefaults', strings({ target: target ?? '' }))
+
+/** A chosen store stays. A new install uses the default for the place. An older install without a file choice keeps local disk. */
+const chosenStorage = ({ storage, target, saved, started } = {}) =>
+  ask('ask.chosenStorage', strings({ storage: storage ?? '', target: target ?? '', saved: saved ?? '', started: started ? '1' : '' })).storage
+
+/** Fills the optional storage choice. Missing storage uses the default for the place. */
+function normalizeStorage({ storage, storageDir, fileServers, target } = {}) {
+  storage ??= installDefaults(target).storage
   const dir = storage === 'local' && storageDir ? path.resolve(String(storageDir).trim()) : undefined
   return ask('make.storage', storageIn({ storage: String(storage), storageDir: dir, fileServers }))
 }
@@ -35,5 +42,5 @@ const storageRequest = choice => ({ storage: storageIn(choice), cloud: choice ? 
 const fileServerIds = count => ask('text.fileServers', String(count))
 
 module.exports = {
-  storages, fileServerPort, objectPath, r2Bucket, normalizeStorage, prepareLocalDir, cloudSecrets, storageIn, storageRequest, fileServerIds,
+  storages, fileServerPort, objectPath, r2Bucket, installDefaults, chosenStorage, normalizeStorage, prepareLocalDir, cloudSecrets, storageIn, storageRequest, fileServerIds,
 }

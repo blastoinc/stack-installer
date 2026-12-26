@@ -220,6 +220,13 @@ class Cloudflare {
     await this.upload(id, owner, config, settings.secrets)
   }
 
+  /** The names of the secrets of a Worker this installer uploaded before. Cloudflare never returns their values. */
+  async secretNames(accountId, id) {
+    const name = workerName(id), scripts = `/accounts/${accountId}/workers/scripts`
+    if (!this.store.state.deployed?.[name] || !(await this.api('GET', scripts)).some(script => script.id === name)) return []
+    return (await this.api('GET', `${scripts}/${name}/secrets`)).map(secret => secret.name)
+  }
+
   /** Removes a Worker that only earlier installer versions used, with its routes. Others are left alone. */
   async retire(accountId, id, zoneId) {
     const name = workerName(id), { [name]: created, ...deployed } = this.store.state.deployed ?? {}

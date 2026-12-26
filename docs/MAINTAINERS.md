@@ -9,8 +9,8 @@
 | `src/blasto-runtime.js` | Runs one operation of the module at a time. The module cannot reach files, the network, the clock or the environment. |
 | `src/engine` | Files, processes, network and database connections, and the order of the steps. No rules, no user interface and no wording. Problems are `Stop` errors with a code. |
 | `src/engine/workers` | Small Workers that the installer uploads itself. Each file is one module without imports. |
-| `blasto/storage.blasto` | The file storage choice: local disk, `file_server` nodes, or cloud backends. |
-| `src/cli`, `src/gui` | Two front ends for the same engine. The window uses the locked 06 light and 03 dark themes. `theme_preference` is `system`, `light` or `dark`. |
+| `blasto/storage.blasto` | The file storage choice: local disk, `file_server` nodes, or cloud backends. A new Cloudflare install uses R2 unless Change picks another store. |
+| `src/cli`, `src/gui` | Two front ends for the same engine. The window shows Account, Place and Install. A new install uses MySQL, R2 on Cloudflare or local disk on your own server, and leaves email for later. Change on the review screen can still pick another database, file store or mail provider. The window uses the locked 06 light and 03 dark themes. `theme_preference` is `system`, `light` or `dark`. |
 | `src/shared` | English and Spanish text. |
 | `release.json`, `scripts/build-release.js` | Builds the app packages that customers download. |
 | `scripts/bundle-app.js` | Bundles and minifies `src` into `dist-app`. With `program.wasm` it is the only code of Blasto in the installers. |
@@ -34,9 +34,11 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 1. Wrangler signs in through the browser. Cloudflare variables already set in the environment are ignored.
 2. Packages are downloaded and checked against their SHA-256.
 3. The database is created. For MySQL, `pscale` (a pinned download) signs in through the browser and creates a `PS_10` database billed to the Cloudflare account. Hyperdrive caching is off, because the apps must read their own writes. All apps share one database and one Hyperdrive configuration, since their table names differ. With **Use my own MySQL** there is no `pscale` step. Hyperdrive points at the customer's server, also without caching.
-4. Wrangler uploads each app and the installer connects its public address. Core goes first, with core-safety in front of it at the Core address, and receives the only owner account immediately. The installer registers the other apps there through core-safety, and opens each one as the owner once it runs. See [Shared sign-in](#shared-sign-in). If the customer left **Also connect Cloudflare to Blasto Core** on, the installer then saves this Cloudflare sign-in in Core with `GET` and `POST /api/connectors/accounts`, authorized by `CORE_API_TOKEN`. Core needs `BLASTO_CONNECTOR_KEY`, which the installer generates once and keeps. The Account ID is sent only when it is 32 hexadecimal characters. The installer records which Cloudflare permissions the sign-in can use. A missing permission or a refused Core request is a warning. The stack install still finishes. A repair does not replace a Cloudflare connection already in Core, and it does not restore one the customer disconnected.
+4. Wrangler uploads each app and the installer connects its public address. Core goes first, with core-safety in front of it at the Core address, and receives the only owner account immediately. The installer registers the other apps there through core-safety, and opens each one as the owner once it runs. See [Shared sign-in](#shared-sign-in). If the customer left **Also connect Cloudflare to Blasto Core** on, the installer then saves this Cloudflare sign-in in Core with `GET` and `POST /api/connectors/accounts`, authorized by `CORE_API_TOKEN`. Core needs `BLASTO_CONNECTOR_KEY`, which the installer generates once and keeps. A repair of an install from before this key sends the value of `CORE_SECRET_KEY` instead, because Core sealed saved sign-ins with it. A `BLASTO_CONNECTOR_KEY` that the customer set on the Core Worker is never replaced. The Account ID is sent only when it is 32 hexadecimal characters. The installer records which Cloudflare permissions the sign-in can use. A missing permission or a refused Core request is a warning. The stack install still finishes. A repair does not replace a Cloudflare connection already in Core, and it does not restore one the customer disconnected.
 5. With D1, the installer reads the table names of each database and stops with `databaseIncomplete` if an app has not created its tables. Command Center creates them on its first signed-in request, so the installer opens `GET /api/home` as the owner first. A new app or table belongs in `d1Tables` in `blasto/catalog.blasto`.
 6. The final check runs. See below.
+
+A new install uses MySQL with Hyperdrive, files in R2, and leaves email for later unless Change or a command-line option picks something else.
 
 `wrangler deploy --domain` replaces existing DNS records without asking when it runs unattended. The installer attaches addresses through the API instead, with DNS replacement disabled.
 
@@ -132,7 +134,7 @@ The `vibe-heartbeat` container does the work of the Cron Worker with the Vibe im
 
 The installer writes its own Compose file. The one in the Core repository passes database settings that the other apps do not read, and Admin refuses to start with them.
 
-Local disk is the default object store. Each app mounts `/data/objects`, or a folder the customer chose. No S3 or R2 account is required. With the `node` backend the installer starts `file-server-1` and more nodes, and Caddy load balances `127.0.0.1:8090` across them. Apps receive `OBJECT_STORAGE_BACKEND`, and for local disk `OBJECT_STORAGE_PATH`.
+Local disk is the default object store on your own server. Each app mounts `/data/objects`, or a folder the customer chose. No S3 or R2 account is required. On Cloudflare the default is R2. With the `node` backend the installer starts `file-server-1` and more nodes, and Caddy load balances `127.0.0.1:8090` across them. Apps receive `OBJECT_STORAGE_BACKEND`, and for local disk `OBJECT_STORAGE_PATH`.
 
 ## Core-safety deployment
 
@@ -148,7 +150,7 @@ The proxy must strip client `X-Core-Safety-*` headers and sign every upstream re
 
 ## Email delivery
 
-`blasto/email.blasto` owns the providers, presets, settings and templates. `src/engine/email.js` keeps the choice and its secret. The app and the command line only ask and show. `--yes` without `--email` stores `later`, so an unattended install still finishes. `--email` accepts `later`, `cloudflare`, `gmail`, `microsoft`, `icloud` or `smtp`.
+`blasto/email.blasto` owns the providers, presets, settings and templates. `src/engine/email.js` keeps the choice and its secret. The app and the command line only ask and show. A guided install and `--yes` without `--email` store `later`, so an unattended install still finishes. `--email` accepts `later`, `cloudflare`, `gmail`, `microsoft`, `icloud` or `smtp`.
 
 Public settings live in `state.json` as `emailDelivery`. Passwords and secrets go to `secrets.json` as `emailPassword`, `emailGraph` or `emailCloudflare`. They are hidden from `install.log` and never written to `email.env.example`.
 

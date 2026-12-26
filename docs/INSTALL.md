@@ -21,7 +21,7 @@ Your website is not changed. Blasto adds its own addresses, such as `core.exampl
 
 ## 4. Choose the database
 
-MySQL is recommended because it is more reliable. D1 is fine for many cases. If you are not sure, keep the recommended choice.
+The installer uses MySQL. On Cloudflare that is MySQL with Hyperdrive. Choose **Change** next to the database on the review screen if you want D1 or a MySQL server you already have. If you are not sure, keep MySQL.
 
 On Cloudflare, MySQL is provided by PlanetScale and appears on your Cloudflare bill. You sign in to PlanetScale in the browser, or create a free login on the same page. The installer shows the price and waits for your yes. You pay until you delete the database, even when nobody uses it.
 
@@ -52,7 +52,7 @@ If the password changes later, open the installer again and sign in. It notices 
 
 ## 5. Choose where files are kept
 
-Local disk is recommended. On localhost and on your own server it needs no S3 or R2 account. Leave the folder empty to use the default, or type another folder on this computer.
+On Cloudflare the installer keeps files in R2. On localhost and on your own server it keeps them on local disk, with no S3 or R2 account. Choose **Change** next to files on the review screen if you want another place. Leave the folder empty to use the default, or type another folder on this computer.
 
 **File servers** start optional `file_server` nodes. The apps use the `node` backend. On your own server the installer runs those nodes in Docker and Caddy sends each request to the next node. On Cloudflare the installer uploads the nodes as Workers and puts a load balancer in front of them. Two nodes is the usual choice.
 
@@ -62,7 +62,7 @@ The file choice cannot be changed after the install has started, because your fi
 
 ## 6. Choose email delivery
 
-Choose **Email delivery**. You can pick **Set up later** and add mail afterwards.
+A new install leaves email for later. Choose **Change** next to email on the review screen if you want to set it up now.
 
 **Cloudflare Email Sending** uses Cloudflare to send from your domain. On Cloudflare the apps use the EMAIL binding and need no extra password. On your own computer or server the installer signs in to Cloudflare and asks for the sending secret. That secret is stored on this computer and never shown in the installer or the log.
 
@@ -71,7 +71,7 @@ On your own computer or server you can also choose:
 | Provider | What you enter |
 | --- | --- |
 | **Gmail** | Your Gmail address and a Gmail app password. Mail goes through `smtp.gmail.com` on port 587. |
-| **Microsoft 365** | SMTP at `smtp.office365.com` on port 587, or Microsoft Graph with the tenant, application ID and application secret. |
+| **Microsoft 365** | SMTP at `smtp.office365.com` on port 587, or Microsoft Graph with the directory ID, application ID and application secret. |
 | **Apple iCloud** | Your iCloud address and an Apple app-specific password. Mail goes through `smtp.mail.me.com` on port 587. |
 | **Custom SMTP** | Server, port, whether to use TLS at once, username, password and from address. Port 587 uses STARTTLS. Port 465 uses TLS. |
 

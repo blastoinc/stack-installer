@@ -56,7 +56,7 @@ export function defaultSender(domain: string, owner: string): string {
 
 export function mailDefaults(target: string, domain: string, owner: string): string {
     const from = defaultSender(domain, owner);
-    return record([textField("provider", target === "cloudflare" ? "cloudflare" : "later"), textField("from", from),
+    return record([textField("provider", "later"), textField("from", from),
         textField("fromName", "Blasto"), textField("replyTo", from)]);
 }
 

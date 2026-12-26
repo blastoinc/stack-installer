@@ -10,8 +10,8 @@ import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSup
 import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
-import { domainChoice, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
-import { connectCoreWanted, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, connectPlan, connectorRequest, connectStatus } from "./connectors.blasto";
+import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
+import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, connectPlan, connectorRequest, connectStatus } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { constants } from "./constants.blasto";
@@ -51,6 +51,10 @@ function plain(op: string, input: string): void {
         const request: Map<string, string> = JSON.parse(input);
         console.log(connectPlan(part(request, "wanted") === "true", part(request, "linked") === "true", part(request, "existing") === "true"));
     }
+    if (op === "text.connectorKey") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(connectorKeySource(part(request, "kept") === "true", part(request, "onWorker") === "true", part(request, "coreKey") === "true"));
+    }
     if (op === "text.connectStatus") {
         const request: StatusIn = JSON.parse(input);
         console.log(connectStatus(request.plan, request.saved, request.present, request.scopes));
@@ -70,6 +74,10 @@ function ask(op: string, input: string): void {
         console.log(JSON.stringify(names.items));
     }
     if (op === "ask.mailDefaults") { console.log(mailDefaults(target, part(request, "domain"), part(request, "owner"))); }
+    if (op === "ask.installDefaults") { console.log(installDefaults(target)); }
+    if (op === "ask.chosenStorage") {
+        console.log(chosenStorage(part(request, "storage"), target, part(request, "saved"), part(request, "started")));
+    }
     if (op === "ask.mailFields") {
         console.log(JSON.stringify(mailFields(part(request, "provider"), part(request, "microsoft")).items));
     }
@@ -270,6 +278,15 @@ test(tablesReady("core", ["x_state", "x_checkpoints"]) === false);
 test(tablesReady("vibe", ["my_vibe_documents", "vibe_document_parts"]) === false);
 
 // File storage
+test(installDefaults("cloudflare") === "{\"database\":\"mysql\",\"storage\":\"r2\",\"email\":\"later\"}");
+test(installDefaults("on-premise") === "{\"database\":\"mysql\",\"storage\":\"local\",\"email\":\"later\"}");
+test(chosenStorage("", "cloudflare", "", "") === "{\"storage\":\"r2\"}");
+test(chosenStorage("", "on-premise", "", "") === "{\"storage\":\"local\"}");
+test(chosenStorage("local", "cloudflare", "", "") === "{\"storage\":\"local\"}");
+test(chosenStorage("", "cloudflare", "", "1") === "{\"storage\":\"local\"}");
+test(chosenStorage("", "cloudflare", "r2", "1") === "{\"storage\":\"r2\"}");
+test(mailDefaults("cloudflare", "example.com", "").includes("\"provider\":\"later\"") === true);
+test(mailDefaults("on-premise", "", "you@example.com").includes("\"provider\":\"later\"") === true);
 test(storageChoice({ storage: "local", dir: "", servers: "" }) === "{\"storage\":\"local\",\"storageDir\":null,\"fileServers\":null}");
 test(storageChoice({ storage: "node", dir: "", servers: "" }).includes("\"fileServers\":2") === true);
 test(storageChoice({ storage: "node", dir: "", servers: "9" }) === "{\"problem\":\"choiceInvalid\"}");
@@ -509,5 +526,11 @@ test(connectStatus("keep", false, true, ["accounts"]) === "partial");
 test(connectStatus("keep", false, true, scopeNames().items) === "connected");
 test(connectStatus("keep", false, true, ["none"].slice(0, 0)) === "connected");
 test(connectStatus("skip", false, false, ["accounts"]) === "skipped");
+test(connectorKeySource(true, true, true) === "kept");
+test(connectorKeySource(false, true, true) === "customer");
+test(connectorKeySource(false, false, true) === "core");
+test(connectorKeySource(false, false, false) === "new");
+test(connectorSecret("").size === 0);
+test((connectorSecret("key").get("BLASTO_CONNECTOR_KEY") ?? "") === "key");
 test(node("core", "BLASTO_CONNECTOR_KEY") === "connectorKey$");
 test(workerSettings(settings("cloudflare", "https://core.example.com")).includes("\"BLASTO_CONNECTOR_KEY\":\"connectorKey$\"") === true);

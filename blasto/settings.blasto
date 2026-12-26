@@ -3,6 +3,7 @@ import { Names, percent, over, filled } from "./text.blasto";
 import { appIds, appPort, linksFor, ssoApps, ssoSecret, underscored, mysqlCa } from "./catalog.blasto";
 import { StorageIn, objectVars, objectSecrets } from "./storage.blasto";
 import { Mail, MailFor, mailVars, mailSecrets, mailBinding } from "./email.blasto";
+import { connectorSecret } from "./connectors.blasto";
 
 /// The customer's own MySQL server. Without an address the install brings its own. `ca` tells that a certificate file comes along.
 export interface Server {
@@ -83,9 +84,8 @@ export function workerSecrets(id: string, input: SettingsIn): Map<string, string
     values.set("CORE_API_TOKEN", secret(input, "coreToken"));
     if (id === "core") {
         values.set("CORE_SECRET_KEY", secret(input, "coreKey"));
-        values.set("BLASTO_CONNECTOR_KEY", secret(input, "connectorKey"));
         values.set("BLASTO_INVITE_CODES", secret(input, "coreInvite"));
-        return over(values, input.aiKeys);
+        return over(over(values, connectorSecret(secret(input, "connectorKey"))), input.aiKeys);
     }
     if (id === "vibe") {
         values.set("VIBE_OWNER_KEY", secret(input, "vibeOwner"));
