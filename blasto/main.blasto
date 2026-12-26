@@ -266,7 +266,7 @@ function judge(op: string, input: string): void {
     }
     if (op === "judge.goBack") {
         const request: Map<string, string> = JSON.parse(input);
-        console.log(canGoBack(part(request, "installed"), part(request, "offered")).toString());
+        console.log(canGoBack(part(request, "app"), part(request, "installed"), part(request, "offered")).toString());
     }
     if (op === "judge.appTables") {
         const request: Listed = JSON.parse(input);
@@ -554,10 +554,11 @@ test(versionValid("1.2.x") === false);
 test(versionOrder("1.9.0", "1.10.0") === "newer");
 test(versionOrder("2.0.0", "1.10.0") === "older");
 test(versionOrder("1.2.3", "1.2.3") === "same");
-test(canGoBack("v1", "v1") === true);
-test(canGoBack("", "") === true);
-test(canGoBack("v1", "v2") === false);
-test(canGoBack("", "v1") === false);
+test(canGoBack("bots", "v1", "v1") === true);
+test(canGoBack("bots", "", "") === true);
+test(canGoBack("bots", "v1", "v2") === false);
+test(canGoBack("bots", "", "v1") === false);
+test(canGoBack("command-center-identity", "", "") === false);
 test(updateProblem("running") === "{\"problem\":\"updateBusy\"}");
 test(updateProblem("declined") === "{\"problem\":\"updateNoUndo\"}");
 test(updateProblem("backup") === "{\"problem\":\"backupFailed\"}");

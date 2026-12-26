@@ -202,6 +202,12 @@ test('two programs never update at the same time', async () => {
   const lock = installer.store.path('update.lock')
   fs.writeFileSync(lock, String(process.ppid))
   await assert.rejects(installer.update(), code('updateBusy'))
+  // Another program has made its lock and not written into it yet. Much later, it never will.
+  fs.writeFileSync(lock, '')
+  await assert.rejects(installer.update(), code('updateBusy'))
+  assert.equal(fs.existsSync(lock), true)
+  fs.utimesSync(lock, new Date(Date.now() - 60000), new Date(Date.now() - 60000))
+  assert.equal(installer.updates.running(lock), false)
   // The program that wrote this one has ended.
   fs.writeFileSync(lock, '999999999')
   const first = installer.update()
@@ -437,4 +443,18 @@ test('an update leaves the Cloudflare connection in Core alone and creates no to
   await place.installer.update()
   assert.deepEqual(place.installer.result.cloudflareCore, before)
   assert.deepEqual(place.requests.filter(request => JSON.stringify(request).includes('/user/tokens') || JSON.stringify(request).includes('/api/connectors/')), [])
+})
+
+test('of several programs that find the same old lock, only one goes on', async () => {
+  const { store, create } = await installed(cloud).then(place => ({ ...place, store: place.installer.store }))
+  const script = `const { Installer } = require(${JSON.stringify(require.resolve('../src/engine'))})
+    const { updates } = new Installer({ dir: process.argv[1], env: {} })
+    updates.locked(() => new Promise(resolve => setTimeout(resolve, 1500))).then(() => console.log('worked'), error => console.log(error.code))`
+  for (const old of ['999999999', null]) {
+    if (old) fs.writeFileSync(store.path('update.lock'), old)
+    const answers = await Promise.all(Array.from({ length: 4 }, () => new Promise((resolve, reject) =>
+      require('node:child_process').execFile(process.execPath, ['-e', script, store.dir], (error, stdout) => error ? reject(error) : resolve(stdout.trim())))))
+    assert.deepEqual(answers.sort(), ['updateBusy', 'updateBusy', 'updateBusy', 'worked'])
+  }
+  assert.equal(create().updates.busy ?? false, false)
 })
