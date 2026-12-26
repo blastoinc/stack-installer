@@ -74,6 +74,34 @@ class DemoInstaller {
     return this.result
   }
 
+  get updateStatus() {
+    const { result, previous } = this
+    return result && { installed: result.version, target: result.target, interrupted: false,
+      undo: previous ? { version: previous, at: new Date().toISOString() } : null }
+  }
+
+  async checkUpdate() {
+    await this.wait(900)
+    return { installed: this.result.version, offered: demo.nextVersion, newer: this.result.version !== demo.nextVersion }
+  }
+
+  updateSteps() { return Installer.prototype.updateSteps.call(this) }
+  undoSteps() { return Installer.prototype.undoSteps.call(this) }
+
+  async play(steps, version, previous) {
+    for (const id of steps) {
+      this.ui.step(id, 'active')
+      await this.wait(900)
+      this.ui.step(id, 'done')
+    }
+    this.previous = previous
+    this.result = { ...this.result, version }
+    return this.result
+  }
+
+  update() { return this.play(this.updateSteps(), demo.nextVersion, this.result.version) }
+  undo() { return this.play(this.undoSteps(), this.previous) }
+
   cancel() {}
 }
 

@@ -146,6 +146,9 @@ export function checkPaths(id: string): string {
 }
 export function checksJson(): string { return record(appIds().items.map(id => checkPaths(id))); }
 
+/// The apps that count the versions of their database, so they can note their state before an update and go back to it.
+export function recoverable(): Names { return { items: ["admin", "bots", "pulse"] }; }
+
 /// Password sign-in, as older phone and desktop apps use it. Core checks the password for every app.
 export function signInPathsJson(): string {
     return record([textField("core", "/auth/login"), textField("bots", "/api/login"), textField("pulse", "/api/auth/login")]);

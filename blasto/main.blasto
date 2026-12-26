@@ -1,6 +1,6 @@
-import { field, record } from "./json.blasto";
+import { field, record, stop } from "./json.blasto";
 import { Names, percent, units, hostLike, controlled, spaced } from "./text.blasto";
-import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady } from "./catalog.blasto";
+import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady, appIds } from "./catalog.blasto";
 import { StorageIn, fileServerIds, storageChoice, objectVars, objectSecrets } from "./storage.blasto";
 import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress } from "./email.blasto";
 import { Server, SettingsIn, secretNames, heartbeatTokens, workerVars, workerSettings, nodeSettings, nodeEnvironment } from "./settings.blasto";
@@ -8,12 +8,13 @@ import { ComposeIn, GatewayIn, composeFile, caddyfile, initSql } from "./compose
 import { WorkerIn, CompanionIn, AddressChange, workerConfig, companionConfig, reservedWorkers, zoneFor, addressesTaken, addressChange, ownAddress, addressRequest, hyperdriveConfig, d1Policy } from "./cloudflare.blasto";
 import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSupported, loopback } from "./mysql.blasto";
 import { managedCommand } from "./planetscale.blasto";
-import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
+import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, recoverable, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
 import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
 import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, savedConnection, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
+import { Statement, ReleaseIn, mayUpdate, mayUndo, updateProblem, healthy, releaseSchema, releaseChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes } from "./update.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
 import { StatusIn, ConnectorIn, TokenPolicyIn } from "./connectors.blasto";
@@ -39,6 +40,9 @@ function plain(op: string, input: string): void {
     if (op === "text.commandCenterClosed") { console.log(commandCenterClosed(input).toString()); }
     if (op === "text.domain") { console.log(domainChoice(input)); }
     if (op === "text.steps") { console.log(JSON.stringify(installSteps(input).items)); }
+    if (op === "text.updateSteps") { console.log(JSON.stringify(updateSteps().items)); }
+    if (op === "text.undoSteps") { console.log(JSON.stringify(undoSteps().items)); }
+    if (op === "text.updateProblem") { console.log(updateProblem(input)); }
     if (op === "text.ports") { console.log(gatewayPorts(input === "hosted")); }
     if (op === "text.version") { console.log(versionSupported(input).toString()); }
     if (op === "text.loopback") { console.log(loopback(input).toString()); }
@@ -109,6 +113,7 @@ function ask(op: string, input: string): void {
     if (op === "ask.package") {
         console.log(packageValid(part(request, "schema"), part(request, "id"), part(request, "wanted")).toString());
     }
+    if (op === "ask.versions") { console.log(versionOrder(part(request, "installed"), part(request, "offered"))); }
     if (op === "ask.safetyMode") { console.log(safetyMode(request)); }
     if (op === "ask.safety") { console.log(safetySettings(part(request, "key"), part(request, "publicKey"))); }
     if (op === "ask.databaseKey") { console.log(databaseKey(target, part(request, "database"))); }
@@ -240,6 +245,36 @@ function judge(op: string, input: string): void {
     if (op === "judge.grant") {
         const grant: Grant = JSON.parse(input);
         console.log(checkedGrant(grant));
+    }
+    if (op === "judge.release") {
+        const release: ReleaseIn = JSON.parse(input);
+        console.log(releaseChecked(release));
+    }
+    if (op === "judge.mayUpdate") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(mayUpdate(part(request, "interrupted") === "true", part(request, "version"), part(request, "offered")));
+    }
+    if (op === "judge.mayUndo") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(mayUndo(part(request, "version")));
+    }
+    if (op === "judge.health") {
+        const request: Map<string, string> = JSON.parse(input);
+        if (const status = u32(part(request, "status"))) {
+            console.log(healthy(status, part(request, "safe") === "true", part(request, "open") === "true").toString());
+        } else { console.log("false"); }
+    }
+    if (op === "judge.goBack") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(canGoBack(part(request, "app"), part(request, "installed"), part(request, "offered")).toString());
+    }
+    if (op === "judge.appTables") {
+        const request: Listed = JSON.parse(input);
+        console.log(tablesUnclear(request.name, request.items) ? stop("tablesUnclear") : JSON.stringify(appTables(request.name, request.items).items));
+    }
+    if (op === "judge.volumes") {
+        const listed: Names = JSON.parse(input);
+        console.log(JSON.stringify(dataVolumes(listed.items).items));
     }
     if (op === "judge.clients") {
         const listed: Names = JSON.parse(input);
@@ -424,6 +459,8 @@ test(addressChange({ id: "admin", migrateCore: true, blocked: false, moves: ["1"
 test(addressChange({ id: "core-safety", migrateCore: true, blocked: true, moves: ["1"] }) === "taken");
 test(addressRequest("a.example.com", "1", true).includes("\"override_existing_dns_record\":false") === true);
 
+test(managedCommand("backup", "org", "1").items.includes("--ttl") === true);
+
 // The customer's own MySQL server
 function server(host: string, port: string, password: string): string {
     return serverChoice({ host: host, port: port, database: "db", user: "me", password: password, encryption: "", address: "", ca: false });
@@ -465,6 +502,8 @@ test(nativeClientsReady(["vibe-desktop"]) === false);
 test(setupFinished({ app: "core", steps: ["owner", "storage"], checklist: [], authenticated: false, answered: true }) === true);
 test(setupFinished({ app: "bots", steps: ["owner", "storage"], checklist: [], authenticated: false, answered: true }) === false);
 
+test(recoverable().items.every(id => appIds().items.includes(id)) === true);
+
 // License, release and domain
 function grant(sha256: string, https: boolean, file: boolean, local: boolean): boolean {
     return grantValid({ tenant: "", texts: ["a"], https: true, local: local, packages: [{ https: https, file: file, sha256: sha256 }], images: ["reg/core:1"] });
@@ -487,6 +526,66 @@ test(domainChoice("1.2.3.4") === "{\"problem\":\"domainInvalid\"}");
 test(domainPointed("1.1.1.1", ["1.1.1.1 2.2.2.2", "1.1.1.1"]) === "{\"pointed\":true,\"type\":\"A\"}");
 test(domainPointed("::1", ["::1", ""]) === "{\"pointed\":false,\"type\":\"AAAA\"}");
 test(installSteps("on-premise").items.join(",") === "database,start,core,admin,bots,pulse,vibe,command-center,verify");
+
+// Updates
+function release(target: string, version: string, signed: boolean, missing: string): string {
+    const packages = new Map<string, string>();
+    const images = new Map<string, string>();
+    for (const id of ["core", "admin", "bots", "pulse", "vibe", "command-center", "core-safety"]) {
+        if (id !== missing) {
+            packages.set(id, "0a".repeat(32));
+            images.set(id, "registry/" + id + "@sha256:" + "0a".repeat(32));
+        }
+    }
+    return releaseChecked({ signed: signed, offered: "1.1.0", target: target,
+        statement: { schema: releaseSchema(), version: version, packages: packages, images: images } });
+}
+test(release("cloudflare", "1.1.0", true, "") === "{\"version\":\"1.1.0\"}");
+test(release("on-premise", "1.1.0", true, "") === "{\"version\":\"1.1.0\"}");
+test(release("cloudflare", "1.1.0", false, "") === "{\"problem\":\"releaseUnsigned\"}");
+test(release("cloudflare", "1.0.9", true, "") === "{\"problem\":\"releaseUnsigned\"}");
+test(release("cloudflare", "1.1.0", true, "core-safety") === "{\"problem\":\"releaseIncomplete\"}");
+test(release("on-premise", "1.1.0", true, "vibe") === "{\"problem\":\"releaseIncomplete\"}");
+test(pinned("registry/core:1") === false);
+test(pinned("registry:5000/core:1@sha256:" + "0a".repeat(32)) === true);
+test(pinned("$(id)@sha256:" + "0a".repeat(32)) === false);
+test(versionValid("1.2") === false);
+test(versionValid("1.2.x") === false);
+test(versionOrder("1.9.0", "1.10.0") === "newer");
+test(versionOrder("2.0.0", "1.10.0") === "older");
+test(versionOrder("1.2.3", "1.2.3") === "same");
+test(canGoBack("bots", "v1", "v1") === true);
+test(canGoBack("bots", "", "") === true);
+test(canGoBack("bots", "v1", "v2") === false);
+test(canGoBack("bots", "", "v1") === false);
+test(canGoBack("command-center-identity", "", "") === false);
+test(updateProblem("running") === "{\"problem\":\"updateBusy\"}");
+test(updateProblem("declined") === "{\"problem\":\"updateNoUndo\"}");
+test(updateProblem("backup") === "{\"problem\":\"backupFailed\"}");
+test(updateProblem("undone") === "{\"problem\":\"updateUndone\"}");
+test(updateProblem("undo") === "{\"problem\":\"undoIncomplete\"}");
+test(mayUpdate(false, "", "") === "{\"problem\":\"nothingInstalled\"}");
+test(mayUpdate(true, "1.0.0", "") === "{\"problem\":\"updateInterrupted\"}");
+test(mayUpdate(false, "1.0.0", "") === "true");
+test(mayUpdate(false, "1.0.0", "1.0.1") === "true");
+test(mayUpdate(false, "1.0.0", "1.0.0") === "{\"problem\":\"updateCurrent\"}");
+test(mayUndo("") === "{\"problem\":\"undoNothing\"}");
+test(mayUndo("1.0.0") === "true");
+test(healthy(200, false, false) === true);
+test(healthy(200, true, false) === false);
+test(healthy(401, false, true) === true);
+test(healthy(401, false, false) === false);
+test(healthy(503, false, true) === false);
+test(updateSteps().items.join(",") === "download,backup,core,admin,bots,pulse,vibe,command-center,verify");
+test(undoSteps().items.join(",") === "restore");
+test(appTables("core", ["shop_state", "a_state", "a_health", "a_checkpoints", "orders"]).items.join(",") === "a_state,a_checkpoints,a_health");
+test(appTables("core", ["shop_state"]).items.length === 0);
+test(tablesUnclear("core", ["a_state", "a_health", "a_checkpoints", "shop_state"]) === false);
+test(tablesUnclear("core", ["a_state", "a_health", "a_checkpoints", "b_state", "b_health", "b_checkpoints"]) === true);
+test(appTables("core", ["a_state", "a_health", "a_checkpoints", "b_state", "b_health", "b_checkpoints"]).items.length === 0);
+test(tablesUnclear("bots", ["bots_kv", "bots_meta"]) === false);
+test(appTables("bots", ["bots_meta", "bots_old", "bots_kv"]).items.join(",") === "bots_kv,bots_meta");
+test(dataVolumes(["gateway-data", "mysql-data", "core-data"]).items.join(",") === "mysql-data,core-data");
 
 // Core-safety is never optional
 function safety(name: string, value: string): string {

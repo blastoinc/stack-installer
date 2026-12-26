@@ -1,12 +1,37 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
+const crypto = require('node:crypto')
 const fs = require('node:fs')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
 const { settings, optional, missing, teamIdOf } = require('../scripts/signing')
+const { signRelease } = require('../scripts/sign-release')
+const { trustedRelease } = require('../src/engine/release')
+const { artifacts } = require('../src/blasto-runtime').constants()
 
 const root = path.join(__dirname, '..')
 const read = name => fs.readFileSync(path.join(root, name), 'utf8')
+
+test('a release is signed only with the pinned key and with every part', () => {
+  const pair = crypto.generateKeyPairSync('ed25519')
+  const text = (key, type) => key.export({ type, format: 'der' }).toString('base64')
+  const secret = text(pair.privateKey, 'pkcs8'), pinned = text(pair.publicKey, 'spki')
+  const hash = '0a'.repeat(32)
+  const packages = Object.fromEntries(artifacts.map(id => [id, { file: id + '.tgz', sha256: hash }]))
+  const images = Object.fromEntries(artifacts.map(id => [id, `registry.example/${id}@sha256:${hash}`]))
+  const description = { version: '1.1.0', packages, images }
+  const signed = signRelease(description, secret, pinned)
+  assert.equal(trustedRelease(signed, 'on-premise', pinned).images.core, images.core)
+  assert.deepEqual(trustedRelease(signRelease({ version: '1.1.0', packages }, secret, pinned), 'cloudflare', pinned).packages, packages)
+  assert.throws(() => signRelease(description, text(crypto.generateKeyPairSync('ed25519').privateKey, 'pkcs8'), pinned), /private half/)
+  assert.throws(() => signRelease(description, secret), /private half/)
+  assert.throws(() => signRelease({ ...description, images: { ...images, core: 'registry.example/core:1.1.0' } }, secret, pinned), { code: 'releaseIncomplete' })
+  assert.throws(() => signRelease({ ...description, packages: { ...packages, 'core-safety': undefined } }, secret, pinned), { code: 'releaseIncomplete' })
+  assert.throws(() => signRelease({ version: '1.1.0' }, secret, pinned), /neither/)
+  const workflow = read('.github/workflows/stack-release.yml')
+  assert.match(workflow, /RELEASE_ED25519_PRIVATE_KEY: \$\{\{ secrets\.RELEASE_ED25519_PRIVATE_KEY \}\}/)
+  assert.ok(read('docs/MAINTAINERS.md').includes('`RELEASE_ED25519_PRIVATE_KEY`'))
+})
 
 test('a signed build without its settings stops and names them', () => {
   const env = { ...process.env }

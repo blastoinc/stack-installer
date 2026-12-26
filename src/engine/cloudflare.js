@@ -144,12 +144,12 @@ class Cloudflare {
     return created.value
   }
 
-  async api(method, route, body, { page = false } = {}) {
+  async api(method, route, body, { page = false, token } = {}) {
     let response, result
     try {
       response = await this.fetch(api + route, {
         method, signal: AbortSignal.timeout(60000),
-        headers: { Authorization: 'Bearer ' + await this.token(), 'Content-Type': 'application/json' },
+        headers: { Authorization: 'Bearer ' + (token ?? await this.token()), 'Content-Type': 'application/json' },
         body: body && JSON.stringify(body),
       })
       result = await response.json()
@@ -253,6 +253,29 @@ class Cloudflare {
     throw new Stop('databaseIncomplete', { app })
   }
 
+  /** The point in the history of a D1 database that it can be brought back to. */
+  async bookmarkD1(accountId, id, options) {
+    return (await this.api('GET', `/accounts/${accountId}/d1/database/${id}/time_travel/bookmark`, undefined, options)).bookmark
+  }
+
+  restoreD1(accountId, id, bookmark, options) {
+    return this.api('POST', `/accounts/${accountId}/d1/database/${id}/time_travel/restore?bookmark=${encodeURIComponent(bookmark)}`,
+      undefined, options)
+  }
+
+  /** The version of a Worker that answers now. Installs never split traffic, so there is one. */
+  async liveVersion(accountId, name) {
+    const { deployments = [] } = await this.api('GET', `/accounts/${accountId}/workers/scripts/${name}/deployments`)
+    return deployments[0]?.versions?.[0]?.version_id
+  }
+
+  /** Goes back to an uploaded version with the settings and secrets that it had. */
+  rollBack(accountId, name, version) {
+    // Without force Cloudflare asks a person to confirm that a secret has changed.
+    return this.api('POST', `/accounts/${accountId}/workers/scripts/${name}/deployments?force=true`,
+      { strategy: 'percentage', versions: [{ version_id: version, percentage: 100 }] })
+  }
+
   /** Creates a Hyperdrive configuration, or replaces the one with the given ID, and returns its ID. */
   async saveHyperdrive(accountId, name, { host, port, user, password, database }, id) {
     const route = `/accounts/${accountId}/hyperdrive/configs`
@@ -278,6 +301,12 @@ class Cloudflare {
     const config = companionConfig({ id, accountId, main, vars: settings.vars, r2, nodes })
     const owner = companions.find(companion => companion.id === module || companion.id === id)?.app ?? 'core'
     await this.upload(id, owner, config, settings.secrets)
+  }
+
+  /** The last change of the storage classes that a Worker went through. Wrangler reads it from the same place. */
+  async storageTag(accountId, name) {
+    const { default_environment } = await this.api('GET', `/accounts/${accountId}/workers/services/${name}`)
+    return default_environment?.script?.migration_tag ?? ''
   }
 
   /** The names of the secrets of a Worker this installer uploaded before. Cloudflare never returns their values. */

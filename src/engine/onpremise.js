@@ -90,11 +90,22 @@ class OnPremise {
     return hosts
   }
 
-  compose(args, options) {
-    return this.run('docker', ['compose', '--file', this.store.path('server', 'compose.json'), ...args], options)
+  /** Keys that only the environment of the install had, read back from the apps that run now. */
+  installedKeys(names) {
+    const file = this.store.path('server', 'compose.json')
+    if (!fs.existsSync(file)) return {}
+    const { environment = {} } = JSON.parse(fs.readFileSync(file, 'utf8')).services.core
+    // Compose files write every $ twice.
+    const keys = names.filter(name => environment[name]).map(name => [name, environment[name].replaceAll('$$', '$')])
+    for (const [, value] of keys) this.remember(value)
+    return Object.fromEntries(keys)
   }
 
-  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys }) {
+  compose(args, options, file = this.store.path('server', 'compose.json')) {
+    return this.run('docker', ['compose', '--file', file, ...args], options)
+  }
+
+  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, before }) {
     const missing = services.find(({ id }) => !grant.release.images?.[id])
     if (missing) throw new Stop('packageMissing', { app: missing.id })
     const { registry } = grant.release
@@ -106,8 +117,15 @@ class OnPremise {
       if (!hash) throw new Stop('toolFailed', { tool: 'docker' })
       this.store.secret('vibeHash', () => hash)
     }
-    writePrivate(this.store.path('server', 'compose.json'), composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage,
-      email: delivery, accountId, aiKeys }))
+    const compose = composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage, email: delivery, accountId, aiKeys })
+    if (before) {
+      // The running files stay as they are until every image is here and the backup is complete.
+      const next = this.store.path('next.json')
+      writePrivate(next, compose)
+      try { await this.pull(registry, next) } finally { fs.rmSync(next, { force: true }) }
+      await before()
+    }
+    writePrivate(this.store.path('server', 'compose.json'), compose)
     writePrivate(this.store.path('server', 'email.env.example'), template(delivery))
     writePrivate(this.store.path('server', 'Caddyfile'), caddyfile({ hosts, email, passwordHash: this.store.secrets.vibeHash, storage }))
     // Containers read these as another user. They hold no secrets.
@@ -118,19 +136,69 @@ class OnPremise {
     }
     if (!mysql) publish('init.sql', initSql())
     if (mysql?.ca) publish('mysql-ca.pem', mysql.ca)
+    if (!before) await this.pull(registry)
+    this.store.update({ started: true })
+    await this.up()
+  }
 
+  async pull(registry, file) {
     if (registry) {
       this.remember(registry.password)
       await this.run('docker', ['login', registry.host, '--username', registry.username, '--password-stdin'], { input: registry.password })
     }
     try {
-      await this.compose(['pull', '--quiet'])
-    } catch (error) { throw error.code === 'toolFailed' ? new Stop('downloadFailed') : error }
-    finally { if (registry) await this.run('docker', ['logout', registry.host], { allowFailure: true }) }
-    this.store.update({ started: true })
+      await this.compose(['pull', '--quiet'], undefined, file)
+    } catch (error) {
+      throw error.code === 'toolFailed' ? new Stop('downloadFailed') : error
+    } finally { if (registry) await this.run('docker', ['logout', registry.host], { allowFailure: true }) }
+  }
+
+  async up() {
     try {
       await this.compose(['up', '--detach', '--remove-orphans'])
     } catch (error) { throw error.code === 'toolFailed' ? new Stop('startFailed') : error }
+  }
+
+  stop() { return this.compose(['stop']) }
+
+  /** The files that the containers are started with. Containers read some of them as another user, so the modes stay. */
+  copyFiles(from, to) {
+    fs.mkdirSync(to, { recursive: true, mode: 0o700 })
+    for (const name of fs.readdirSync(from)) {
+      const file = path.join(to, name)
+      fs.copyFileSync(path.join(from, name), file)
+      fs.chmodSync(file, fs.statSync(path.join(from, name)).mode)
+    }
+  }
+
+  /** Stops the apps and copies every volume with data. They are not running then, so the copies belong together. */
+  async saveVolumes(dir) {
+    this.copyFiles(this.store.path('server'), path.join(dir, 'server'))
+    const { name, volumes } = JSON.parse(fs.readFileSync(path.join(dir, 'server', 'compose.json'), 'utf8'))
+    const names = ask('judge.volumes', { items: Object.keys(volumes) }).map(volume => name + '_' + volume)
+    await this.stop()
+    for (const volume of names) await this.copyVolume(volume, dir, ['tar', '-C', '/data', '-cf', `/backup/${volume}.tar`, '.'], true)
+    return names
+  }
+
+  /** Asked before anything is replaced, so that a missing copy never leaves half of the old data. */
+  hasVolumes(dir, names) { return names.every(volume => fs.existsSync(path.join(dir, volume + '.tar'))) }
+
+  async loadVolumes(dir, names) {
+    for (const volume of names)
+      await this.copyVolume(volume, dir, ['sh', '-c', `find /data -mindepth 1 -delete && tar -C /data -xf /backup/${volume}.tar`])
+  }
+
+  copyVolume(volume, dir, command, save = false) {
+    return this.run('docker', ['run', '--rm', '--network', 'none',
+      '--mount', `type=volume,source=${volume},target=/data${save ? ',readonly' : ''}`,
+      '--mount', `type=bind,source=${dir},target=/backup${save ? '' : ',readonly'}`, 'caddy:2', ...command])
+  }
+
+  /** Starts the containers again with the files from a backup. */
+  async startSaved(dir) {
+    this.copyFiles(path.join(dir, 'server'), this.store.path('server'))
+    await this.up()
   }
 
   /** Signs in to Cloudflare and creates a D1 database plus a key that can only use D1. */

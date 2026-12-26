@@ -134,3 +134,25 @@ test('the real engine runs through the CLI and show repeats the sign-in', async 
   const shown = await cli(['show'], { create: make })
   assert.ok(shown.text.includes(password))
 })
+
+test('update and undo explain themselves and need a yes', async () => {
+  assert.deepEqual([(await cli(['update'])).code, (await cli(['undo'])).code], [1, 1])
+  assert.equal((await cli(['show', '--check'])).code, 2)
+  let demo
+  const make = ui => {
+    const next = new DemoInstaller({ ui, speed: 0 })
+    return demo = Object.assign(next, demo ? { result: demo.result, previous: demo.previous } : { result: { version: '1.0.0', target: 'on-premise' } })
+  }
+  const run = (args, answers) => cli(args, { create: make, answers })
+  assert.match((await run(['update', '--check'])).text, /Blasto 1\.0\.0 is installed\.\nBlasto 1\.1\.0 is ready to install\.\n$/)
+  assert.equal((await run(['update'], ['n'])).code, 1)
+  assert.equal(demo.result.version, '1.0.0')
+  const { code, text } = await run(['update'], ['y'])
+  assert.equal(code, 0)
+  assert.match(text, /not available for a few minutes/)
+  assert.match(text, /Make a backup/)
+  assert.match(text, /go back to version 1\.0\.0/)
+  assert.match((await run(['update', '--yes'])).text, /newest version/)
+  assert.match((await run(['undo', '--yes'])).text, /later changes are lost[\s\S]*Blasto 1\.0\.0 is back/)
+  assert.equal((await run(['undo'])).code, 1)
+})

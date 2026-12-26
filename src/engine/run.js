@@ -24,7 +24,7 @@ function toolEnv() {
 
 /**
  * Runs command-line tools without a shell. Output reaches the log only after redaction.
- * `redact` receives every line, `signal` stops the running tool.
+ * `redact` receives every line, `signal` returns the one that stops the running tool.
  */
 function createRunner({ log = () => {}, redact = text => text, signal } = {}) {
   return function run(command, args, { input, env = {}, cwd, onOutput, allowFailure = false } = {}) {
@@ -38,7 +38,7 @@ function createRunner({ log = () => {}, redact = text => text, signal } = {}) {
     }
     return new Promise((resolve, reject) => {
       log('$ ' + redact([command, ...args].join(' ')))
-      const child = spawn(file, list, { cwd, env: { ...base, ...env }, signal, windowsHide: true })
+      const child = spawn(file, list, { cwd, env: { ...base, ...env }, signal: signal?.(), windowsHide: true })
       const output = { stdout: '', stderr: '' }
       for (const name of ['stdout', 'stderr']) {
         child[name].setEncoding('utf8')

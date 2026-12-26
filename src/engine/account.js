@@ -87,6 +87,16 @@ class Account {
     if (problem) throw new Stop(problem)
     return validateGrant(data)
   }
+
+  /** The current release for an installed copy, which shows its own license instead of a sign-in. */
+  async updates(license, target) {
+    const file = this.env.BLASTO_STACK_GRANT
+    if (file) return JSON.parse(fs.readFileSync(file, 'utf8')).release
+    const { status, data, error } = await this.request('updates', { body: { license_key: license, target } })
+    const problem = write('ask.grant', strings({ status, error }))
+    if (problem) throw new Stop(problem)
+    return data?.release
+  }
 }
 
 module.exports = { Account, validateGrant }

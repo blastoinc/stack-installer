@@ -110,6 +110,18 @@ Choose Cloudflare and your domain as usual. Review Worker and AI usage charges u
 
 Choose this computer or your team domain. On localhost, core-safety listens at `http://localhost:8765`. For a domain, Caddy forwards the Core hostname to core-safety on port 8765. Core listens only at `127.0.0.1:8766` inside Docker. Leave that port unpublished. Use the displayed Core address for every client.
 
+## Update Blasto
+
+Open the installer on the computer you installed Blasto from. It shows your version and **Check for updates**. On the command line, run `blasto-stack update`. `blasto-stack update --check` only tells you whether there is a new version.
+
+All apps move to the new version together. The installer downloads and checks everything first, then makes a backup, then updates one app after the other and checks each one. On your own server the apps are not available while the backup is made, usually for a few minutes. The backup needs about as much free disk space as your data.
+
+If an app does not work with the new version, the previous version comes back by itself and the installer tells you. If you notice a problem later, choose **Go back to version** in the installer or run `blasto-stack undo`. What you saved since the update stays, unless the older version cannot read it. In that case the backup from before the update comes back and later changes are lost. You can go back until the next update. With D1 on the free Cloudflare plan the backup of the data lasts 7 days, on a paid plan 30.
+
+Files that you keep in a folder you chose, or in R2, S3, Azure or Google storage, are not part of the backup.
+
+Blasto never signs in to your Cloudflare account or your server for an update. Everything runs from your computer.
+
 ## If something stops
 
 Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev. Passwords and keys the installer knows are removed from the log.
