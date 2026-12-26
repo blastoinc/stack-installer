@@ -83,7 +83,7 @@
     "optIn": { "default": true, "label": "Also connect Cloudflare to Blasto Core" },
     "authorization": "CORE_API_TOKEN",
     "connectorKey": "BLASTO_CONNECTOR_KEY",
-    "connectorKeySource": "kept once created. An install from before this key uses CORE_SECRET_KEY, so sign-ins saved in Core stay readable. A key the customer set on the Core Worker is never replaced",
+    "connectorKeySource": "created once. An install from before this key uses CORE_SECRET_KEY, so sign-ins saved in Core stay readable. A repair never sends the key again when the Core Worker already has one, because the customer may have changed it",
     "accountId": "sent only when it is 32 hexadecimal characters",
     "scopes": "records the Cloudflare permissions this sign-in can use",
     "existing": "does not replace a Cloudflare connection already in Core",

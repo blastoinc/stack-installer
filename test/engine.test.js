@@ -962,7 +962,7 @@ function olderInstall(installer) {
 
 test('a repair of an older install keeps the key that Core sealed saved sign-ins with', async () => {
   for (const choice of [{ ...cloud, database: 'd1' }, { target: 'on-premise', domain: null, database: 'mysql' }]) {
-    const { create, commands } = await world()
+    const { create, commands } = await world({ coreSecrets: ['CORE_SECRET_KEY'] })
     const first = create()
     await first.signIn('en')
     await first.install(choice)
@@ -978,17 +978,22 @@ test('a repair of an older install keeps the key that Core sealed saved sign-ins
   }
 })
 
-test('a repair never replaces a connector key that the customer set in Core', async () => {
-  const { create, commands } = await world({ coreSecrets: ['CORE_SECRET_KEY', 'BLASTO_CONNECTOR_KEY'] })
-  const first = create()
-  await first.signIn('en')
-  await first.install({ ...cloud, database: 'd1' })
-  olderInstall(first)
-  const second = create()
-  await second.signIn('en')
-  await second.install(second.saved)
-  assert.ok(!('BLASTO_CONNECTOR_KEY' in commands.findLast(({ config }) => config?.name === 'blasto-core').secrets))
-  assert.equal(second.store.secrets.connectorKey, undefined)
+test('a repair never sends the connector key again when the Core Worker has one', async () => {
+  for (const change of [() => {}, olderInstall]) {
+    const { create, commands } = await world()
+    const first = create()
+    await first.signIn('en')
+    await first.install({ ...cloud, database: 'd1' })
+    change(first)
+    const saved = JSON.parse(fs.readFileSync(first.store.secretsFile, 'utf8')).connectorKey
+    const second = create()
+    await second.signIn('en')
+    const { cloudflareCore } = await second.install(second.saved)
+    assert.equal(cloudflareCore.status, 'connected')
+    const uploads = commands.filter(({ config }) => config?.name === 'blasto-core')
+    assert.deepEqual(uploads.map(({ secrets }) => 'BLASTO_CONNECTOR_KEY' in secrets), [true, false])
+    assert.equal(second.store.secrets.connectorKey, saved)
+  }
 })
 
 test('domains are accepted the way people type them', () => {

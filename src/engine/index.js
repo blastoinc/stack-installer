@@ -256,9 +256,8 @@ class Installer {
       await cloudflare.deployCompanion({ id: 'file-server', accountId, module: 'file-server', nodes,
         settings: { vars: { OBJECT_STORAGE_BACKEND: 'node' }, secrets: { FILE_SERVER_TOKEN: this.store.secret('fileServerToken') } } })
     }
-    const keySource = prepareConnectorKey(this.store,
-      this.store.secrets.connectorKey ? [] : await cloudflare.secretNames(accountId, 'core'))
-    const secret = name => name === 'connectorKey' && keySource === 'customer' ? '' : this.store.secret(name)
+    const keySource = prepareConnectorKey(this.store, await cloudflare.secretNames(accountId, 'core'))
+    const secret = name => name === 'connectorKey' && keySource === 'worker' ? '' : this.store.secret(name)
     const settings = workerSettings({ grant, database: binding, urls, secret, storage: files,
       email: this.email.current, target: 'cloudflare', accountId, aiKeys: this.aiKeys })
     writePrivate(this.store.path('deploy', 'email.env.example'), template(this.email.current ?? { provider: 'later' }))

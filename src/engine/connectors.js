@@ -10,8 +10,8 @@ function wantsConnectCore(target, chosen) {
 }
 
 /**
- * Prepares the key that Core seals connections with, before the settings are made. Returns "customer" when Core already has
- * a key that this installer did not create, so that it is not sent.
+ * Prepares the key that Core seals connections with, before the settings are made. Returns "worker" when the Core Worker
+ * already has one, so that it is not sent.
  */
 function prepareConnectorKey(store, secretNames = []) {
   const { connectorKey, coreKey } = store.secrets

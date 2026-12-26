@@ -13,16 +13,16 @@ export function hexAccount(value: string): boolean {
     return only(value, alphabet);
 }
 
-/// Where the key that Core seals connections with comes from. "kept" is the one this installer already saved. "customer" is a key
-/// that someone set on the Core Worker, which is never replaced. An install from before this key uses the Core key, because Core
-/// sealed saved sign-ins with it. A new install gets its own.
+/// Where the key that Core seals connections with comes from. "worker" is a key that the Core Worker already
+/// has. It is never sent again, because the customer may have changed it. "kept" is the one this installer saved. An install from
+/// before this key uses the Core key, because Core sealed saved sign-ins with it. A new install gets its own.
 export function connectorKeySource(kept: boolean, onWorker: boolean, coreKey: boolean): string {
+    if (onWorker) { return "worker"; }
     if (kept) { return "kept"; }
-    if (onWorker) { return "customer"; }
     return coreKey ? "core" : "new";
 }
 
-/// The key as a Worker secret. It is empty when the customer set it on the Core Worker, and Wrangler keeps a secret that is not sent.
+/// The key as a Worker secret. It is empty when the Core Worker already has one, and Wrangler keeps a secret that is not sent.
 export function connectorSecret(value: string): Map<string, string> {
     const secrets = new Map<string, string>();
     if (value !== "") { secrets.set("BLASTO_CONNECTOR_KEY", value); }
