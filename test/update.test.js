@@ -389,3 +389,19 @@ test('a repair waits for an update, refuses an interrupted one and forgets the w
   store.update({ update: { phase: 'running', from: '1.1.0', backup: { dir: store.dir } } })
   await assert.rejects(repair(), code('updateInterrupted'))
 })
+
+test('an update of a server keeps keys that only the environment of the install had', async () => {
+  const keys = { S3_ACCESS_KEY_ID: 'access-1', S3_SECRET_ACCESS_KEY: 'pa$$word$1', S3_BUCKET: 'files', OPENAI_API_KEY: 'sk-kept-1' }
+  const place = await world()
+  const first = place.create({ env: { BLASTO_STACK_GRANT: place.grantFile, ...keys } })
+  await first.signIn('en')
+  await first.install({ ...server, storage: 's3' })
+  const running = () => JSON.parse(fs.readFileSync(first.store.path('server', 'compose.json'), 'utf8')).services
+  const before = running()
+  fs.writeFileSync(place.grantFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(place.grantFile, 'utf8')), release: await release(place.dir, '1.1.0') }))
+  const later = place.create({ run: keepsCopies(place) })
+  assert.equal((await later.update()).version, '1.1.0')
+  for (const app of apps) assert.deepEqual(running()[app].environment, before[app].environment, app)
+  assert.equal(running().core.environment.S3_SECRET_ACCESS_KEY, 'pa$$$$word$$1')
+  assert.ok(!fs.readFileSync(later.logFile, 'utf8').includes('sk-kept-1'))
+})
