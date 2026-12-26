@@ -13,6 +13,12 @@ const lastStep = (pack, database) => String((pack.manifest.variants[database ===
 function problem(event, vars = {}) {
   try { ask('text.updateProblem', event) } catch (error) { return Object.assign(error, { vars }) }
 }
+/** What a lock says, or nothing when there is none. Another program can remove it at any moment. */
+function lockIn(file) {
+  try { return { mtimeMs: fs.statSync(file).mtimeMs, text: fs.readFileSync(file, 'utf8') } } catch (error) {
+    if (error.code !== 'ENOENT') throw error
+  }
+}
 const cancelled = error => error instanceof Stop && error.code === 'cancelled'
 
 /**
@@ -89,13 +95,14 @@ class Updates {
     if (!take()) throw problem('running')
     // Two programs can find the same old lock. The second one then removes the new lock of the first.
     await new Promise(resolve => setTimeout(resolve, 200))
-    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== own) throw problem('running')
+    if (lockIn(file)?.text !== own) throw problem('running')
   }
 
   /** Whether the program that wrote a lock still runs. After a restart of the computer the same number means another program. */
   running(file) {
-    if (!fs.existsSync(file)) return false
-    const text = fs.readFileSync(file, 'utf8'), { mtimeMs } = fs.statSync(file), pid = Number(text)
+    const lock = lockIn(file)
+    if (!lock) return false
+    const { text, mtimeMs } = lock, pid = Number(text)
     // A new lock is empty for a moment.
     if (!text) return mtimeMs > Date.now() - 10000
     if (!pid || pid === process.pid || mtimeMs < Date.now() - os.uptime() * 1000) return false
