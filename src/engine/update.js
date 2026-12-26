@@ -268,7 +268,7 @@ class Updates {
   /** Called after each app of a new release. The next one only starts when this one works. */
   passed(id) {
     const { target, urls, owner, apps } = this.context
-    return this.owners.checkApp(target, id, urls, owner, apps, { setup: false })
+    return this.owners.checkApp(target, id, urls, owner, apps, { setup: false, attempts: this.owners.attempts })
   }
 
   /** The apps that do not run or cannot use their data. Nothing else, such as a sign-in, may bring back a backup of the data. */
