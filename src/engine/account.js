@@ -92,8 +92,8 @@ class Account {
 
   /** Retrieves the license and the release for one target. Nothing here is ever typed by the user. */
   async entitlements(target) {
-    if (this.grant) return this.grant
     const file = this.env.BLASTO_STACK_GRANT
+    if (this.grant && (file || this.grantTarget === target)) return this.grant
     if (file) {
       this.grant = validateGrant(JSON.parse(fs.readFileSync(file, 'utf8')), { local: true })
       return this.grant
@@ -103,6 +103,7 @@ class Account {
     const problem = write('ask.grant', strings({ status, error }))
     if (problem) throw new Stop(problem)
     this.grant = validateGrant(data)
+    this.grantTarget = target
     return this.grant
   }
 }

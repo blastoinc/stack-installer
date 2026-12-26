@@ -1,4 +1,5 @@
-const { ask, strings, constants } = require('../blasto-runtime')
+const { ask, write, strings, constants } = require('../blasto-runtime')
+const { Stop } = require('./stop')
 const { storageRequest } = require('./storage')
 const { mailRequest } = require('./email')
 
@@ -9,6 +10,13 @@ const workerName = id => 'blasto-' + id
 const planOf = grant => grant?.license?.plan ?? ''
 const appsFor = plan => ask('ask.apps', { plan: plan ?? '' })
 const artifactsFor = plan => ask('ask.artifacts', { plan: plan ?? '' })
+const hostsCover = (hosts, plan = '') => write('ask.hostsCover', { plan, hosts: JSON.stringify(strings(hosts)) }) === 'true'
+/** Stops when the release does not include every artifact that the plan needs. */
+function requireArtifacts(plan, artifacts) {
+  const items = Object.entries(artifacts ?? {}).filter(([, value]) => value).map(([id]) => id)
+  const missing = write('judge.artifacts', { name: plan ?? '', items })
+  if (missing) throw new Stop('packageMissing', { app: missing })
+}
 const hostnames = (domain, prefix = '', plan = '') => ask('ask.hostnames', { domain, prefix, plan })
 const publicUrls = (hosts, plan = '') => ask('ask.urls', { plan, hosts: JSON.stringify(strings(hosts)) })
 const ssoApps = (target, urls, plan = '') => ask('ask.ssoApps', { target, core: urls.core, plan })
@@ -41,4 +49,5 @@ const nodeSettings = options => ask('make.nodeSettings', settingsRequest({ ...op
 module.exports = {
   services, companions, workerName, hostnames, publicUrls, settingsRequest, workerSettings, nodeSettings, heartbeatTokens,
   d1Tables, databases, mysqlCa, dockerHost, ssoApps, ssoPath, nativeClients, planOf, appsFor, artifactsFor,
+  hostsCover, requireArtifacts,
 }

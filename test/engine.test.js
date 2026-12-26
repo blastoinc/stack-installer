@@ -901,6 +901,24 @@ test('Blasto Free installs Vibe and Core on this computer', async () => {
   assert.equal(services.vibe.environment.VIBE_BOTS_TOKEN, undefined)
 })
 
+test('a Free Cloudflare install adds the other addresses after an upgrade', async () => {
+  const setup = await world({ plan: 'free', products: ['core', 'vibe'] })
+  const first = setup.create()
+  await first.signIn('en')
+  await first.install({ ...cloud, database: 'd1' })
+  const access = JSON.parse(fs.readFileSync(setup.grantFile, 'utf8'))
+  delete access.license.plan
+  delete access.license.products
+  fs.writeFileSync(setup.grantFile, JSON.stringify(access))
+  const second = setup.create()
+  await second.signIn('en')
+  const checked = await second.check(cloud)
+  assert.equal(checked.urls.core, 'https://core.example.com')
+  assert.equal(checked.urls.vibe, 'https://vibe.example.com')
+  assert.equal(checked.urls.admin, 'https://admin.example.com')
+  assert.equal(checked.urls['command-center'], 'https://command.example.com')
+})
+
 test('domains are accepted the way people type them', () => {
   for (const input of ['example.com', ' Example.COM ', 'https://www.example.com/shop?x=1', 'example.com.'])
     assert.equal(normalizeDomain(input), 'example.com')

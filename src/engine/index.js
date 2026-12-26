@@ -12,7 +12,7 @@ const { OwnMysql, cloudflareProblem } = require('./mysql')
 const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
-const { services, publicUrls, workerSettings, workerName, ssoApps, planOf, appsFor, artifactsFor } = require('./services')
+const { services, publicUrls, workerSettings, workerName, ssoApps, planOf, appsFor, artifactsFor, requireArtifacts } = require('./services')
 const { storages, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { Email, providers, publicEmail, template } = require('./email')
 
@@ -169,8 +169,7 @@ class Installer {
     const licensePlan = planOf(grant)
     const ids = appsFor(licensePlan).map(({ id }) => id)
     const artifacts = target === 'cloudflare' ? grant.release.packages : grant.release.images
-    if (!artifacts?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
-    for (const id of ids) if (!artifacts?.[id]) throw new Stop('packageMissing', { app: id })
+    requireArtifacts(licensePlan, artifacts)
     plan.safety = safetySettings(this.store)
     this.remember(JSON.parse(plan.safety.secrets.SIGNING_JWK).d)
     this.remember(grant.license.key)

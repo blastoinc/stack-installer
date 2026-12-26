@@ -67,7 +67,7 @@ const ui = {
 const shownApps = urls => services.filter(({ id }) => urls?.[id]).map(({ id, name }) => ({ id, name, url: urls[id] }))
 const present = result => result && {
   ...result, apps: shownApps(result.urls), command: nodeCommand(result.urls),
-  commandCenterClosed: Boolean(result.urls?.['command-center']) && commandCenterClosed(result),
+  commandCenterClosed: commandCenterClosed(result),
 }
 
 const handlers = {

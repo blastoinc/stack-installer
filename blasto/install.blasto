@@ -33,6 +33,19 @@ export function requiredArtifacts(plan: string): Names {
     return { items: ids };
 }
 
+/// The first required artifact that this release does not include, or an empty text.
+export function missingArtifact(plan: string, available: string[]): string {
+    for (const id of requiredArtifacts(plan).items) {
+        if (!available.includes(id)) { return id; }
+    }
+    return "";
+}
+
+/// Saved addresses must already name every app that the current plan installs.
+export function hostsCover(hosts: Map<string, string>, plan: string): boolean {
+    return appIdsFor(plan).items.every(id => (hosts.get(id) ?? "") !== "");
+}
+
 /// An install that already created something keeps its place, its database and its files.
 export function sameInstall(saved: Map<string, string>, choice: Map<string, string>): boolean {
     return ["target", "accountId", "domain", "database", "storage", "storageDir", "fileServers"].every(name => (saved.get(name) ?? "") === (choice.get(name) ?? ""));

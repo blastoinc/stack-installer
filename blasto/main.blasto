@@ -10,7 +10,7 @@ import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSup
 import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer, freePlan, planComplete, planUsers, planProjects, planWorkers, noProducts, planProducts } from "./account.blasto";
-import { domainChoice, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings, requiredArtifacts } from "./install.blasto";
+import { domainChoice, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings, requiredArtifacts, missingArtifact, hostsCover } from "./install.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { constants } from "./constants.blasto";
@@ -63,6 +63,10 @@ function ask(op: string, input: string): void {
     }
     if (op === "ask.apps") { console.log(JSON.stringify(appsFor(part(request, "plan")).items)); }
     if (op === "ask.artifacts") { console.log(JSON.stringify(requiredArtifacts(part(request, "plan")).items)); }
+    if (op === "ask.hostsCover") {
+        const hosts: Map<string, string> = JSON.parse(part(request, "hosts") === "" ? "{}" : part(request, "hosts"));
+        console.log(hostsCover(hosts, part(request, "plan")).toString());
+    }
     if (op === "ask.steps") { console.log(JSON.stringify(installSteps(target, part(request, "plan")).items)); }
     if (op === "ask.ports") { console.log(gatewayPorts(part(request, "hosted") === "true", part(request, "plan"))); }
     if (op === "ask.heartbeatsFor") { console.log(JSON.stringify(heartbeatServices(part(request, "plan")).items)); }
@@ -212,6 +216,10 @@ function judge(op: string, input: string): void {
     if (op === "judge.grant") {
         const grant: Grant = JSON.parse(input);
         console.log(checkedGrant(grant));
+    }
+    if (op === "judge.artifacts") {
+        const listed: Listed = JSON.parse(input);
+        console.log(missingArtifact(listed.name, listed.items));
     }
     if (op === "judge.clients") {
         const listed: Names = JSON.parse(input);
@@ -458,7 +466,18 @@ test(installSteps("on-premise", "").items.join(",") === "database,start,core,adm
 test(installSteps("on-premise", "free").items.join(",") === "database,start,core,vibe,verify");
 test(installSteps("cloudflare", "free").items.join(",") === "download,database,core,vibe,verify");
 test(requiredArtifacts("free").items.join(",") === "core,vibe,core-safety");
+test(missingArtifact("free", ["core", "vibe", "core-safety"]) === "");
+test(missingArtifact("free", ["core", "core-safety"]) === "vibe");
+test(missingArtifact("", ["core", "vibe", "core-safety"]) === "admin");
 test(heartbeatServices("free").items.join(",") === "worker,core");
+function freeHosts(): Map<string, string> {
+    const hosts = new Map<string, string>();
+    hosts.set("core", "core.example.com");
+    hosts.set("vibe", "vibe.example.com");
+    return hosts;
+}
+test(hostsCover(freeHosts(), "free") === true);
+test(hostsCover(freeHosts(), "") === false);
 
 // Core-safety is never optional
 function safety(name: string, value: string): string {

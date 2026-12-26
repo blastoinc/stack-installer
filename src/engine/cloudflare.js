@@ -5,7 +5,7 @@ const crypto = require('node:crypto')
 const { ask, write, strings } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
-const { hostnames, workerName, companions } = require('./services')
+const { hostnames, workerName, companions, hostsCover } = require('./services')
 
 const api = 'https://api.cloudflare.com/client/v4'
 const link = /https:\/\/dash\.cloudflare\.com\/\S+/
@@ -139,7 +139,19 @@ class Cloudflare {
     const closest = write('judge.zone', { name: domain, values: Object.fromEntries(zones.map(({ id, name }) => [id, name])) })
     const zone = zones.find(({ id }) => id === closest)
     if (!zone) throw new Stop('domainNotInCloudflare', { domain })
-    if (this.store.state.hosts && this.store.state.domain === domain) return { zoneId: zone.id, hosts: this.store.state.hosts }
+    const saved = this.store.state.hosts && this.store.state.domain === domain ? this.store.state.hosts : null
+    if (saved && hostsCover(saved, licensePlan)) return { zoneId: zone.id, hosts: saved }
+    if (saved) {
+      const hosts = { ...saved }
+      const prefix = String(saved.core ?? '').startsWith('blasto-') ? 'blasto-' : ''
+      for (const next of prefix === 'blasto-' ? ['blasto-'] : ['', 'blasto-']) {
+        const wanted = hostnames(domain, next, licensePlan)
+        const added = Object.fromEntries(Object.entries(wanted).filter(([id]) => !hosts[id]))
+        if (!Object.keys(added).length || !await this.taken(added, zone.servers))
+          return { zoneId: zone.id, hosts: { ...hosts, ...added } }
+      }
+      throw new Stop('addressesTaken', { domain })
+    }
     for (const prefix of ['', 'blasto-']) {
       const hosts = hostnames(domain, prefix, licensePlan)
       if (!await this.taken(hosts, zone.servers)) return { zoneId: zone.id, hosts }

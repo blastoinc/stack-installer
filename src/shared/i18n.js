@@ -28,6 +28,6 @@ const storageKey = storage => write('text.storageKey', storage)
 const nodeCommand = urls => write('text.nodeCommand', urls.core)
 
 /** Command Center needs a Core with an HTTPS address, so nobody can sign in to it on a single computer. */
-const commandCenterClosed = ({ urls }) => ask('text.commandCenterClosed', urls.core)
+const commandCenterClosed = ({ urls }) => Boolean(urls?.['command-center']) && ask('text.commandCenterClosed', urls.core)
 
 module.exports = { catalogs, language, translator, explain, taskName, databaseKey, storageKey, nodeCommand, commandCenterClosed }

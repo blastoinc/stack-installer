@@ -84,6 +84,17 @@ test('options replace the questions', async () => {
   assert.match(text, /sin su propio dominio/)
 })
 
+test('Blasto Free on one computer does not mention Command Center', async () => {
+  const { create } = await world({ plan: 'free', products: ['core', 'vibe'] })
+  const { code, text } = await cli(['--local', '--database', 'mysql', '--yes'], {
+    create: ui => create({ ui: { ...ui, browser() {} } }),
+  })
+  assert.equal(code, 0, text)
+  assert.match(text, /http:\/\/localhost:8765/)
+  assert.match(text, /http:\/\/localhost:8085/)
+  assert.doesNotMatch(text, /without your own domain/)
+})
+
 test('costs need an answer even with --yes', async () => {
   const { code, text } = await cli(['--target', 'cloudflare', '--domain', 'example.com', '--database', 'mysql', '--yes'])
   assert.equal(code, 2)

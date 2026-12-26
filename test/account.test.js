@@ -53,6 +53,20 @@ test('browser sign-in polls, slows down and then retrieves the license', async (
   assert.equal(calls.at(-1).options.headers.Authorization, 'Bearer access')
 })
 
+test('a grant is fetched again when the install target changes', async () => {
+  const cloud = { ...grant, release: { version: '1.0.0', packages: { core: { url: 'https://example.com/core.tgz', sha256: 'a'.repeat(64) } } } }
+  const local = { ...grant, release: { version: '1.0.0', images: { core: 'registry.blasto.dev/core:1.0.0' } } }
+  const { value, calls } = account([json({ ok: true, data: cloud }), json({ ok: true, data: local })])
+  value.token = 'access'
+  assert.equal((await value.entitlements('cloudflare')).release.packages.core.url, 'https://example.com/core.tgz')
+  assert.equal((await value.entitlements('cloudflare')).release.packages.core.url, 'https://example.com/core.tgz')
+  assert.equal((await value.entitlements('on-premise')).release.images.core, 'registry.blasto.dev/core:1.0.0')
+  assert.deepEqual(calls.map(({ url }) => url), [
+    'https://admin.blasto.dev/api/v1/installer/grant?target=cloudflare',
+    'https://admin.blasto.dev/api/v1/installer/grant?target=on-premise',
+  ])
+})
+
 test('account problems have their own explanations', async () => {
   const start = json => account([json])
   await assert.rejects(start(new Response('', { status: 404 })).value.signIn({}), code('accountUnavailable'))

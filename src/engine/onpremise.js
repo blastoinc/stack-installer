@@ -9,7 +9,7 @@ const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
 const { toolEnv } = require('./run')
 const { composeFile, caddyfile, initSql } = require('./compose')
-const { hostnames, dockerHost, appsFor } = require('./services')
+const { hostnames, dockerHost, requireArtifacts } = require('./services')
 const { template } = require('./email')
 
 const portInUse = (port, host) => new Promise(resolve => {
@@ -94,9 +94,7 @@ class OnPremise {
   }
 
   async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, ids, licensePlan }) {
-    const missing = (ids ?? appsFor(licensePlan ?? grant.license?.plan ?? '').map(({ id }) => id)).find(id => !grant.release.images?.[id])
-    if (missing) throw new Stop('packageMissing', { app: missing })
-    if (!grant.release.images?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
+    requireArtifacts(licensePlan ?? grant.license?.plan ?? '', grant.release.images)
     const { registry } = grant.release
     const secret = name => this.store.secret(name)
     if (!this.store.secrets.vibeHash) {
