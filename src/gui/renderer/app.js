@@ -361,13 +361,15 @@ const review = () => attempt(async () => {
       el('dt', {}, t('review.database')), el('dd', { className: 'choice' },
         el('span', {}, own ? t('review.mysql', own) : t(state.plan.database),
           own && el('small', {}, t('mysql.' + own.encryption))),
-        !info.saved && change('review.changeDatabase', database)),
+      ),
       el('dt', {}, t('review.storage')), el('dd', { className: 'choice' },
         el('span', {}, t(state.plan.storage), state.choice.storageDir && el('small', {}, state.choice.storageDir)),
-        !info.saved && change('review.changeStorage', storage)),
+      ),
       el('dt', {}, t('review.email')), el('dd', { className: 'choice' },
         el('span', {}, t('email.' + (state.choice.email?.provider ?? 'later'))),
-        !info.saved && change('review.changeEmail', email)))),
+      )),
+      !info.saved && el('details', {}, el('summary', {}, t('review.keepOrChange')),
+        actions(button('review.changeDatabase', database), button('review.changeStorage', storage), button('review.changeEmail', email)))),
     state.plan.safetyMode && el('p', {}, t('review.safety', { mode: state.plan.safetyMode })),
     el('h2', {}, t('review.addresses')),
     el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
@@ -424,8 +426,9 @@ function finish(result) {
       open.setAttribute('aria-label', t('action.open') + ' ' + name)
       return el('li', {}, el('span', { className: 'grow' }, name, el('div', { className: 'url' }, url)), open)
     })), result.commandCenterClosed ? text('finish.commandCenter', {}, 'muted') : ''),
-    el('h2', {}, t('finish.node')), text('finish.nodeBody'), el('pre', {}, result.command),
-    actions(button('finish.nodeLink', () => call('open', 'node')), copy(result.command)),
+    el('h2', {}, t('finish.node')), text('finish.nodeBody'),
+    actions(button('finish.nodeLink', () => call('open', 'node'), 'primary')),
+    el('details', {}, el('summary', {}, t('finish.nodeCommand')), el('pre', {}, result.command), actions(copy(result.command))),
   ])
 }
 
