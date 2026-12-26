@@ -13,7 +13,8 @@
     "database": "mysql",
     "storage": { "cloudflare": "r2", "on-premise": "local" },
     "email": "later",
-    "change": ["database", "storage", "email"]
+    "change": ["database", "storage", "email"],
+    "gui": "Show effective defaults and safety summary; collapse optional changes. On completion show the desktop Node link before the optional command line."
   },
   "databases": {
     "options": ["mysql", "d1", "own-mysql"],

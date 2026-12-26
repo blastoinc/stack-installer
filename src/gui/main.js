@@ -11,7 +11,7 @@ const page = path.join(__dirname, 'renderer/index.html')
 const pages = {
   signUp: 'https://blasto.dev/signup/',
   docker: 'https://www.docker.com/products/docker-desktop/',
-  node: 'https://blasto.dev/node/',
+  node: 'https://blasto.dev/node/#add-machine',
 }
 let window, installer, lang, lastPage, themePreference = 'system'
 const waiting = new Map()
