@@ -56,6 +56,28 @@
       { "id": "command-center-mobile", "app": "command_center", "redirectUris": ["blasto-command-center://auth/callback"], "postLogoutRedirectUris": ["blasto-command-center://auth/callback"] }
     ]
   },
+  "appRoutes": {
+    "base": "/api/auth/sso/",
+    "session": "GET /api/auth/session",
+    "login": "GET /api/auth/sso/login",
+    "callback": "GET /api/auth/sso/callback",
+    "backchannelLogout": "/api/auth/sso/backchannel-logout"
+  },
+  "passwordSignIn": {
+    "core": "POST /auth/login",
+    "bots": "POST /api/login",
+    "pulse": "POST /api/auth/login",
+    "accounts": "Core checks the password for every app",
+    "use": "the installer signs in to Core, and to Bots and Pulse once to save the addresses of Core and Vibe"
+  },
+  "checks": {
+    "core": { "health": "GET /api/health", "page": "GET /api/setup/walkthrough" },
+    "admin": { "health": "GET /api/health", "page": "GET /api/auth/session" },
+    "bots": { "health": "GET /api/health", "page": "GET /api/setup/walkthrough" },
+    "pulse": { "health": "GET /api/health", "page": "GET /api/setup/walkthrough" },
+    "vibe": { "health": "GET /api/capabilities", "page": "GET /api/setup/walkthrough" },
+    "command-center": { "health": "GET /api/health", "page": "GET /api/home" }
+  },
   "settings": {
     "variables": ["CORE_SSO_URL", "CORE_SSO_CLIENT_ID"],
     "secrets": ["CORE_SSO_CLIENT_SECRET"],
