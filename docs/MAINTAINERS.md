@@ -209,7 +209,7 @@ Limits:
 - Files in R2, S3, Azure or Google storage and in a folder that the customer chose are not copied. Apps only add files there.
 - State that an app keeps only in its Durable Object is not in the backup. The committed records of every app are in D1 or MySQL.
 - The copy of a server needs as much free disk space as the data. Only the backup of the last update stays.
-- Going back on Cloudflare has not been tried against a live account. The tests use fakes for Cloudflare, and real Docker and MySQL for the copies.
+- Going back on Cloudflare has not been tried against a live account. The tests use fakes for Cloudflare. For a server, `test/tools/update.test.js` runs an install, an update, a way back and a failed update with real Docker, volumes and MySQL, with small stand-ins for the apps.
 
 ## Release the stack
 

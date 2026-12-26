@@ -168,12 +168,12 @@ class OnPremise {
     return names
   }
 
+  /** Asked before anything is replaced, so that a missing copy never leaves half of the old data. */
+  hasVolumes(dir, names) { return names.every(volume => fs.existsSync(path.join(dir, volume + '.tar'))) }
+
   async loadVolumes(dir, names) {
-    for (const volume of names) {
-      if (!fs.existsSync(path.join(dir, volume + '.tar'))) throw new Stop('backupFailed')
-      await this.copyVolume(volume, dir, ['sh', '-c',
-        `find /data -mindepth 1 -delete && tar -C /data -xf /backup/${volume}.tar`])
-    }
+    for (const volume of names)
+      await this.copyVolume(volume, dir, ['sh', '-c', `find /data -mindepth 1 -delete && tar -C /data -xf /backup/${volume}.tar`])
   }
 
   copyVolume(volume, dir, command, save = false) {
