@@ -9,7 +9,7 @@ const { grant, tempDir } = require('./helpers')
 const { safetySettings } = require('../src/engine/core-safety')
 const { Store } = require('../src/engine/store')
 const { publicUrls } = require('../src/engine/services')
-const { normalizeStorage, installDefaults } = require('../src/engine/storage')
+const { normalizeStorage, installDefaults, chosenStorage } = require('../src/engine/storage')
 
 const cloud = { target: 'cloudflare', accountId: 'account-1', domain: 'example.com', database: 'd1' }
 const onPremise = { target: 'on-premise', domain: null, database: 'mysql' }
@@ -19,6 +19,11 @@ const code = expected => error => error.code === expected
 test('the default storage choice is R2 on Cloudflare and local disk on your own server', () => {
   assert.deepEqual(installDefaults('cloudflare'), { database: 'mysql', storage: 'r2', email: 'later' })
   assert.deepEqual(installDefaults('on-premise'), { database: 'mysql', storage: 'local', email: 'later' })
+  assert.equal(chosenStorage({ target: 'cloudflare' }), 'r2')
+  assert.equal(chosenStorage({ target: 'on-premise' }), 'local')
+  assert.equal(chosenStorage({ storage: 'local', target: 'cloudflare' }), 'local')
+  assert.equal(chosenStorage({ target: 'cloudflare', started: true }), 'local')
+  assert.equal(chosenStorage({ target: 'cloudflare', saved: 'r2', started: true }), 'r2')
   assert.deepEqual(normalizeStorage({ target: 'cloudflare' }), { storage: 'r2', storageDir: null, fileServers: null })
   assert.deepEqual(normalizeStorage({ target: 'on-premise' }), { storage: 'local', storageDir: null, fileServers: null })
   assert.equal(normalizeStorage({ storage: 'node' }).fileServers, 2)

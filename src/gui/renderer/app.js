@@ -199,6 +199,7 @@ const finishPlace = () => attempt(async () => {
       provider: defaults.email, target: state.choice.target, domain: state.choice.domain,
     })
   }
+  state.reviewBack = afterPlace
   await review()
 }, { step: 2, back: afterPlace })
 
@@ -215,6 +216,7 @@ function database() {
     ], state.choice.database),
     actions(button('action.continue', () => {
       state.choice.database = picked('database')
+      state.reviewBack = database
       return state.choice.database === 'own-mysql' ? mysqlForm() : review()
     }, 'primary'), button('action.back', review)),
   ], 2)
@@ -234,17 +236,17 @@ function emailChoices() {
 function email() {
   show(() => [
     heading('email.title'), text('email.body'),
-    options('email', emailChoices(), state.choice.email?.provider),
+    options('email', emailChoices(), state.emailDraft?.provider ?? state.choice.email?.provider),
       actions(button('action.continue', () => {
       const provider = picked('email')
-      state.choice.email = { provider }
+      state.emailDraft = { provider }
       return provider === 'later' ? saveEmail({ provider: 'later' }) : emailForm()
-    }, 'primary'), button('action.back', review)),
+    }, 'primary'), button('action.back', () => { delete state.emailDraft; review() })),
   ], 2)
 }
 
 function emailForm() {
-  const provider = state.choice.email.provider
+  const provider = (state.emailDraft ?? state.choice.email).provider
   state.emailDetails ??= { from: state.choice.domain ? 'noreply@' + state.choice.domain : state.user.email, port: '587', secure: 'false' }
   const names = provider === 'cloudflare' ? ['from']
     : provider === 'gmail' || provider === 'icloud' ? ['user', 'password', 'from']
@@ -281,6 +283,8 @@ function emailForm() {
 
 const saveEmail = details => attempt(async () => {
   state.choice.email = await call('connectEmail', { ...details, target: state.choice.target, domain: state.choice.domain })
+  delete state.emailDraft
+  state.reviewBack = email
   await review()
 }, { step: 2, back: details.provider === 'later' ? email : emailForm, waiting: 'email.saving' })
 
@@ -309,6 +313,7 @@ function mysqlForm() {
 
 const testMysql = details => attempt(async () => {
   state.mysql = await call('connectMysql', { ...details, target: state.choice.target })
+  state.reviewBack = mysqlForm
   return review()
 }, { step: 2, back: mysqlForm, waiting: 'mysql.testing' })
 
@@ -334,6 +339,7 @@ function storage() {
         state.choice.storage = picked('storage')
         state.choice.storageDir = state.choice.storage === 'local' ? folder.querySelector('input').value.trim() || undefined : undefined
         state.choice.fileServers = state.choice.storage === 'node' ? Number(nodes.querySelector('input').value) : undefined
+        state.reviewBack = storage
         review()
       }, 'primary'), button('action.back', review))]
   }, 2)
@@ -368,7 +374,7 @@ const review = () => attempt(async () => {
       el('li', {}, el('span', { className: 'grow' }, name), el('span', { className: 'url' }, url))))),
     actions(button('action.install', install, 'primary'), !info.saved && button('action.back', afterPlace)),
   ], 2)
-}, { step: 2, back: info.saved ? welcome : afterPlace })
+}, { step: 2, back: info.saved ? welcome : (state.reviewBack ?? afterPlace) })
 
 function progress() {
   show(() => [

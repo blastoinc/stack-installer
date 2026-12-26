@@ -10,7 +10,7 @@ import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSup
 import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
-import { domainChoice, installDefaults, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
+import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { constants } from "./constants.blasto";
@@ -60,6 +60,9 @@ function ask(op: string, input: string): void {
     }
     if (op === "ask.mailDefaults") { console.log(mailDefaults(target, part(request, "domain"), part(request, "owner"))); }
     if (op === "ask.installDefaults") { console.log(installDefaults(target)); }
+    if (op === "ask.chosenStorage") {
+        console.log(chosenStorage(part(request, "storage"), target, part(request, "saved"), part(request, "started")));
+    }
     if (op === "ask.mailFields") {
         console.log(JSON.stringify(mailFields(part(request, "provider"), part(request, "microsoft")).items));
     }
@@ -247,6 +250,11 @@ test(tablesReady("vibe", ["my_vibe_documents", "vibe_document_parts"]) === false
 // File storage
 test(installDefaults("cloudflare") === "{\"database\":\"mysql\",\"storage\":\"r2\",\"email\":\"later\"}");
 test(installDefaults("on-premise") === "{\"database\":\"mysql\",\"storage\":\"local\",\"email\":\"later\"}");
+test(chosenStorage("", "cloudflare", "", "") === "{\"storage\":\"r2\"}");
+test(chosenStorage("", "on-premise", "", "") === "{\"storage\":\"local\"}");
+test(chosenStorage("local", "cloudflare", "", "") === "{\"storage\":\"local\"}");
+test(chosenStorage("", "cloudflare", "", "1") === "{\"storage\":\"local\"}");
+test(chosenStorage("", "cloudflare", "r2", "1") === "{\"storage\":\"r2\"}");
 test(mailDefaults("cloudflare", "example.com", "").includes("\"provider\":\"later\"") === true);
 test(mailDefaults("on-premise", "", "you@example.com").includes("\"provider\":\"later\"") === true);
 test(storageChoice({ storage: "local", dir: "", servers: "" }) === "{\"storage\":\"local\",\"storageDir\":null,\"fileServers\":null}");

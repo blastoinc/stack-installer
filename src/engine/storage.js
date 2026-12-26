@@ -12,6 +12,10 @@ const storageIn = ({ storage, storageDir, fileServers } = {}) =>
 /** The database, files and email a new install uses until someone changes them. */
 const installDefaults = target => ask('ask.installDefaults', strings({ target: target ?? '' }))
 
+/** A chosen store stays. A new install uses the default for the place. An older install without a file choice keeps local disk. */
+const chosenStorage = ({ storage, target, saved, started } = {}) =>
+  ask('ask.chosenStorage', strings({ storage: storage ?? '', target: target ?? '', saved: saved ?? '', started: started ? '1' : '' })).storage
+
 /** Fills the optional storage choice. Missing storage uses the default for the place. */
 function normalizeStorage({ storage, storageDir, fileServers, target } = {}) {
   storage ??= installDefaults(target).storage
@@ -38,5 +42,5 @@ const storageRequest = choice => ({ storage: storageIn(choice), cloud: choice ? 
 const fileServerIds = count => ask('text.fileServers', String(count))
 
 module.exports = {
-  storages, fileServerPort, objectPath, r2Bucket, installDefaults, normalizeStorage, prepareLocalDir, cloudSecrets, storageIn, storageRequest, fileServerIds,
+  storages, fileServerPort, objectPath, r2Bucket, installDefaults, chosenStorage, normalizeStorage, prepareLocalDir, cloudSecrets, storageIn, storageRequest, fileServerIds,
 }

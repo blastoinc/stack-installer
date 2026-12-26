@@ -23,6 +23,13 @@ export function installDefaults(target: string): string {
     ]);
 }
 
+/// A chosen store stays. A new install uses the default for the place. An older install without a file choice keeps local disk.
+export function chosenStorage(storage: string, target: string, saved: string, started: string): string {
+    if (storage !== "") { return record([textField("storage", storage)]); }
+    if (started === "1") { return record([textField("storage", saved === "" ? "local" : saved)]); }
+    return record([textField("storage", target === "cloudflare" ? "r2" : "local")]);
+}
+
 /// The steps that the front ends show, in order.
 export function installSteps(target: string): Names {
     const cloud = target === "cloudflare";

@@ -13,7 +13,7 @@ const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
-const { storages, installDefaults, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
+const { storages, installDefaults, chosenStorage: storageFor, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
@@ -125,11 +125,12 @@ class Installer {
     return installDefaults(target)
   }
 
-  /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
-  /** A new install uses the default for the place. An older install without a file choice keeps local disk. */
+  /** A chosen store stays. A new install uses the default for the place. An older install without a file choice keeps local disk. */
   chosenStorage(storage, target) {
-    return storage ?? (this.saved ? this.saved.storage ?? 'local' : this.defaults(target).storage)
+    return storageFor({ storage, target, saved: this.saved?.storage, started: Boolean(this.saved) })
   }
+
+  /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
 
   async check({ target, accountId, domain, storage, fileServers }) {
     if (!targets.includes(target)) throw new Stop('choiceInvalid')
