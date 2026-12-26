@@ -11,9 +11,10 @@ const quoted = name => '`' + String(name).replaceAll('`', '``') + '`'
 // Copies the tables of the apps out of a MySQL database and back. Every value travels as hex, so that text, numbers and
 // binary keys come back exactly as they were. Tables of other programs in the same database are never read or changed.
 
+/** Columns that MySQL calculates itself cannot be written. A column that only has a calculated default can. */
 async function describe(connection, table) {
   const [columns] = await connection.query('SELECT column_name AS name, data_type AS type FROM information_schema.columns ' +
-    "WHERE table_schema = DATABASE() AND table_name = ? AND extra NOT LIKE '%GENERATED%' ORDER BY ordinal_position", [table])
+    "WHERE table_schema = DATABASE() AND table_name = ? AND generation_expression = '' ORDER BY ordinal_position", [table])
   const [keys] = await connection.query('SELECT column_name AS name FROM information_schema.key_column_usage ' +
     "WHERE table_schema = DATABASE() AND table_name = ? AND constraint_name = 'PRIMARY' ORDER BY ordinal_position", [table])
   return { columns, keys: keys.map(({ name }) => name) }
@@ -53,7 +54,10 @@ async function dumpMysql(connection, file) {
 
 /** Puts the saved rows back, one transaction for each app. Columns that a newer version added keep their default. */
 async function restoreMysql(connection, file) {
-  const lines = readline.createInterface({ input: fs.createReadStream(file).pipe(zlib.createGunzip()), crlfDelay: Infinity })
+  const unpacked = zlib.createGunzip()
+  // pipe() keeps read errors to itself.
+  fs.createReadStream(file).on('error', error => unpacked.destroy(error)).pipe(unpacked)
+  const lines = readline.createInterface({ input: unpacked, crlfDelay: Infinity })
   let table, insert, values
   let open = false, batch = [], size = 0
   const flush = async () => {

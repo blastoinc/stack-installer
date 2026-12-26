@@ -189,8 +189,8 @@ Host, port and database are fixed once an install has started. A changed user or
 1. **One release.** The apps are tested together, so they move together, in the install order. Core and core-safety go first because the others depend on them.
 2. **Signature.** Blasto signs the version, the package hashes and the image digests with Ed25519. The installer takes hashes and images only from the signed text. Without `releaseKey`, updates are refused and installs work as before. An older version is never installed, even when it is signed.
 3. **Download first.** All packages or images are there before anything stops.
-4. **Backup.** See the table. `state.json` gets `update.phase: running` only when the backup is complete.
-5. **Each app is checked** before the next one starts. An app gets three minutes to answer.
+4. **Backup.** See the table. `update.phase` in `state.json` is `preparing` while a server is stopped for its backup, and `running` only when the backup is complete. The Compose files of the new release replace the old ones after that.
+5. **Each app is checked** before the next one starts. An app gets three minutes to answer. The checks sign in once with the password from the install. Most owners change it or add a second step, and then each app only has to run and report no problem with its data.
 6. **A failure brings the previous release back** by itself. If the computer turns off in between, the installer offers only the way back when it is opened again.
 
 | | Backup | Way back |
@@ -201,7 +201,7 @@ Host, port and database are fixed once an install has started. A changed user or
 | Your own server | The apps stop, then every volume and the Compose files are copied to `backups/` | The Compose files return, and the volumes if needed |
 | Admin, Bots and Pulse | A note in the app itself, `POST /api/recovery/snapshots` | `POST /api/recovery/rollback` |
 
-The way back keeps what people saved since the update when it can. First only the programs go back. If every app is healthy, that is all. Otherwise the apps that can go back to their own note. Only if an app still refuses its data does the backup of the data return, and changes since then are lost.
+The way back keeps what people saved since the update when it can. First only the programs go back. If every app is healthy, that is all. Otherwise the apps that can go back to their own note. Only if an app still does not run or reports safe mode does the backup of the data return, and changes since then are lost. A refused sign-in or an open checklist never brings it back.
 
 ### Updates from Core
 
