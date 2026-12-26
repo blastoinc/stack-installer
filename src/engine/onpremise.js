@@ -93,7 +93,7 @@ class OnPremise {
     return this.run('docker', ['compose', '--file', this.store.path('server', 'compose.json'), ...args], options)
   }
 
-  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys }) {
+  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, before }) {
     const missing = services.find(({ id }) => !grant.release.images?.[id])
     if (missing) throw new Stop('packageMissing', { app: missing.id })
     const { registry } = grant.release
@@ -104,6 +104,8 @@ class OnPremise {
       if (!hash) throw new Stop('toolFailed', { tool: 'docker' })
       this.store.secret('vibeHash', () => hash)
     }
+    // An update that cannot download the new images leaves the running files as they were.
+    const saved = before && this.serverFiles()
     writePrivate(this.store.path('server', 'compose.json'), composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage,
       email: delivery, accountId, aiKeys }))
     writePrivate(this.store.path('server', 'email.env.example'), template(delivery))
@@ -123,12 +125,74 @@ class OnPremise {
     }
     try {
       await this.compose(['pull', '--quiet'])
-    } catch (error) { throw error.code === 'toolFailed' ? new Stop('downloadFailed') : error }
-    finally { if (registry) await this.run('docker', ['logout', registry.host], { allowFailure: true }) }
+    } catch (error) {
+      saved?.restore()
+      throw error.code === 'toolFailed' ? new Stop('downloadFailed') : error
+    } finally { if (registry) await this.run('docker', ['logout', registry.host], { allowFailure: true }) }
     this.store.update({ started: true })
+    if (before) try { await before(saved) } catch (error) {
+      saved.restore()
+      await this.up()
+      throw error
+    }
+    await this.up()
+  }
+
+  async up() {
     try {
       await this.compose(['up', '--detach', '--remove-orphans'])
     } catch (error) { throw error.code === 'toolFailed' ? new Stop('startFailed') : error }
+  }
+
+  stop() { return this.compose(['stop']) }
+
+  /** The files that the containers were started with, kept in memory until they are part of a backup. */
+  serverFiles() {
+    const dir = this.store.path('server')
+    const files = fs.readdirSync(dir).map(name => [name, fs.readFileSync(path.join(dir, name)), fs.statSync(path.join(dir, name)).mode])
+    const write = to => {
+      fs.mkdirSync(to, { recursive: true, mode: 0o700 })
+      for (const [name, data, mode] of files) {
+        fs.writeFileSync(path.join(to, name), data, { mode })
+        fs.chmodSync(path.join(to, name), mode)
+      }
+    }
+    return { restore: () => write(dir), copy: write }
+  }
+
+  /** Stops the apps and copies every volume with data. They are not running then, so the copies belong together. */
+  async saveVolumes(dir, saved) {
+    saved.copy(path.join(dir, 'server'))
+    const { name, volumes } = JSON.parse(fs.readFileSync(path.join(dir, 'server', 'compose.json'), 'utf8'))
+    const names = ask('judge.volumes', { items: Object.keys(volumes) }).map(volume => name + '_' + volume)
+    await this.stop()
+    for (const volume of names) await this.copyVolume(volume, dir, ['tar', '-C', '/data', '-cf', `/backup/${volume}.tar`, '.'], true)
+    return names
+  }
+
+  async loadVolumes(dir, names) {
+    for (const volume of names) {
+      if (!fs.existsSync(path.join(dir, volume + '.tar'))) throw new Stop('backupFailed')
+      await this.copyVolume(volume, dir, ['sh', '-c',
+        `find /data -mindepth 1 -delete && tar -C /data -xf /backup/${volume}.tar`])
+    }
+  }
+
+  copyVolume(volume, dir, command, save = false) {
+    return this.run('docker', ['run', '--rm', '--network', 'none',
+      '--mount', `type=volume,source=${volume},target=/data${save ? ',readonly' : ''}`,
+      '--mount', `type=bind,source=${dir},target=/backup${save ? '' : ',readonly'}`, 'caddy:2', ...command])
+  }
+
+  /** Starts the containers again with the files from a backup. */
+  async startSaved(dir) {
+    const from = path.join(dir, 'server')
+    for (const name of fs.readdirSync(from)) {
+      const file = this.store.path('server', name)
+      fs.copyFileSync(path.join(from, name), file)
+      fs.chmodSync(file, fs.statSync(path.join(from, name)).mode)
+    }
+    await this.up()
   }
 
   /** Signs in to Cloudflare and creates a D1 database plus a key that can only use D1. */

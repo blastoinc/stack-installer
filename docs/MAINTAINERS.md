@@ -182,12 +182,43 @@ Amazon signs its database certificates with its own authorities. The installer t
 
 Host, port and database are fixed once an install has started. A changed user or password updates the existing Hyperdrive configuration or the Compose file.
 
+## Update an installed stack
+
+`src/engine/update.js` moves a finished install to the next release and back. The rules are in `blasto/update.blasto`. An update is an install of the new release over the old one, with three additions: a signature check, a backup and a check of each app before the next one.
+
+1. **One release.** The apps are tested together, so they move together, in the install order. Core and core-safety go first because the others depend on them.
+2. **Signature.** Blasto signs the version, the package hashes and the image digests with Ed25519. The installer takes hashes and images only from the signed text. Without `releaseKey`, updates are refused and installs work as before. An older version is never installed, even when it is signed.
+3. **Download first.** All packages or images are there before anything stops.
+4. **Backup.** See the table. `state.json` gets `update.phase: running` only when the backup is complete.
+5. **Each app is checked** before the next one starts. An app gets three minutes to answer.
+6. **A failure brings the previous release back** by itself. If the computer turns off in between, the installer offers only the way back when it is opened again.
+
+| | Backup | Way back |
+| --- | --- | --- |
+| Cloudflare Workers | The ID of the version that runs | A deployment of that version, with its own settings and secrets |
+| D1 | A Time Travel bookmark. Cloudflare keeps the history for 30 days, or 7 on the free plan | Restore to the bookmark |
+| MySQL outside the server | A copy of the tables of the apps in `backups/`. Other tables in the same database are never read | The rows return in one transaction for each app |
+| Your own server | The apps stop, then every volume and the Compose files are copied to `backups/` | The Compose files return, and the volumes if needed |
+| Admin, Bots and Pulse | A note in the app itself, `POST /api/recovery/snapshots` | `POST /api/recovery/rollback` |
+
+The way back keeps what people saved since the update when it can. First only the programs go back. If every app is healthy, that is all. Otherwise the apps that can go back to their own note. Only if an app still refuses its data does the backup of the data return, and changes since then are lost.
+
+Limits:
+
+- Cloudflare cannot go back to a version from before a change of Durable Object classes. The installer compares the `migrations` of the packages and asks for a clear yes first. Avoid such a change, or release it on its own.
+- Files in R2, S3, Azure or Google storage and in a folder that the customer chose are not copied. Apps only add files there.
+- State that an app keeps only in its Durable Object is not in the backup. The committed records of every app are in D1 or MySQL.
+- The copy of a server needs as much free disk space as the data. Only the backup of the last update stays.
+- Going back on Cloudflare has not been tried against a live account. The tests use fakes for Cloudflare, and real Docker and MySQL for the copies.
+
 ## Release the stack
 
 1. Merge the database choice pull requests of the apps. `release.json` builds from `main`, which needs their setup scripts.
 2. Add the repository secret `STACK_READ_TOKEN` with read access to all seven repositories listed in `release.json`.
-3. Run the **Build stack packages** workflow. It produces one `.tgz` per app and a `release.json` with their hashes. The workflow signs every `.tgz`, writes `SHA256SUMS` and `SHA256SUMS.asc`, and stops if a Linux signing setting is missing.
-4. Publish the container images. Add them to `release.json` and upload it with the packages to the storage of Blasto Admin. The steps are in `docs/INSTALLER.md` in the Admin repository, added by [admin #9](https://github.com/blastoinc/admin/pull/9).
+3. Once, create the release key with `npm run sign-release -- --new-key`. Put the public key into `releaseKey` in `blasto/update.blasto`, store the private key as the repository secret `RELEASE_ED25519_PRIVATE_KEY`, keep an offline copy and delete the file. Every installer has the public key built in. If the private key is lost, customers need a new installer before they can update again.
+4. Publish the container images for on-premise installs and note their digests. An image without `@sha256:` is refused.
+5. Run the **Build stack packages** workflow with the version and the images. It produces one `.tgz` per app and a signed `release.json`. The workflow signs every `.tgz`, writes `SHA256SUMS` and `SHA256SUMS.asc`, and stops if a signing setting is missing.
+6. Upload the packages and then `release.json` to the storage of Blasto Admin. The steps are in `docs/INSTALLER.md` in the Admin repository, added by [admin #9](https://github.com/blastoinc/admin/pull/9).
 
 ## Release the installer
 
@@ -197,6 +228,7 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 
 ## Known limits
 
+- Customers cannot update until `releaseKey` is set and a signed release is published.
 - Customers cannot finish an install until the [sign-in service in Admin](https://github.com/blastoinc/admin/pull/9) is deployed and configured and a release is published there.
 - A license must include every app. Blasto Complete on the website does not include Command Center, so its customers would be told that their plan is not enough.
 - Admin returns no registry login, so on-premise images must be readable without one.

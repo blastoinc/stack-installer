@@ -21,6 +21,11 @@ export function managedCommand(action: string, org: string, stamp: string): Name
         // The apps create their own tables, which needs the admin role on this one database.
         return { items: ["password", "create", name, "main", "blasto-stack-" + stamp, "--role", "admin", "--org", org, "--format", "json"] };
     }
+    if (action === "backup") {
+        // Copies the tables before an update. The sign-in ends by itself after some hours.
+        return { items: ["password", "create", name, "main", "blasto-backup-" + stamp, "--role", "admin", "--ttl", "6h",
+            "--org", org, "--format", "json"] };
+    }
     const none: string[] = [];
     return { items: none };
 }

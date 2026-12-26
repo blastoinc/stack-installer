@@ -1,6 +1,6 @@
 # Account service contract
 
-The installer signs the customer in with their browser and fetches the license and the release. This uses three endpoints on `https://admin.blasto.dev`. They are implemented in [blastoinc/admin #9](https://github.com/blastoinc/admin/pull/9). **They are not deployed yet.** Until they are deployed and configured, the installer stops at sign-in with a clear message and changes nothing.
+The installer signs the customer in with their browser and fetches the license and the release. This uses four endpoints on `https://admin.blasto.dev`. They are implemented in [blastoinc/admin #9](https://github.com/blastoinc/admin/pull/9). **They are not deployed yet.** Until they are deployed and configured, the installer stops at sign-in with a clear message and changes nothing.
 
 All answers use the Admin envelope: `{"ok": true, "api_version": "1", "data": {...}}` or `{"ok": false, "api_version": "1", "error": "code"}`.
 
@@ -55,6 +55,20 @@ Header: `Authorization: Bearer <access_token>`
 - Package links work for one hour. Admin does not return `registry` yet, so the images must be readable without a login. Registry credentials must be short-lived.
 - The registry host should be used only by Blasto. The installer signs out of it after the download.
 - Errors: `401` for an ended sign-in, `access_pending` while early access is under review, `no_license` without an active plan, `plan_incomplete` if the license does not cover every app, `INSTALLER_RELEASE_UNAVAILABLE` if no complete release is published for the target.
+
+## Update: `POST /api/v1/installer/updates`
+
+Body: `{"license_key": "license key", "target": "cloudflare|on-premise"}`
+
+An installed copy asks for the current release with its own license, so nobody has to sign in. The answer has only `release`, in the same form as above. The errors are the ones of the grant.
+
+`release.signed` belongs to every release that is meant for updates:
+
+```json
+{ "statement": "{\"schema\":\"blasto.stack.release.v1\",\"version\":\"1.1.0\",\"packages\":{\"core\":\"64 hex characters\"},\"images\":{\"core\":\"registry.example/core@sha256:...\"}}", "signature": "base64" }
+```
+
+The signature is Ed25519 over the exact bytes of `statement`. Admin passes both on without reading them. The installer verifies them with the public key in `blasto/update.blasto`, requires every part for its target, and takes the version, hashes and images only from `statement`. Once that key is set, new installs from the account service need the signature too.
 
 ## Without the service
 

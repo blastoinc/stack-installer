@@ -1,4 +1,5 @@
 const fs = require('node:fs')
+const crypto = require('node:crypto')
 const os = require('node:os')
 const path = require('node:path')
 const tar = require('tar')
@@ -10,24 +11,39 @@ const ids = [...services.map(({ id }) => id), 'core-safety']
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-stack-'))
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
 
-async function packages(dir, apps = ids) {
+/** `change` may alter the settings of an app, for example its storage classes. */
+async function packages(dir, apps = ids, version = '1.0.0', change = () => ({})) {
   const list = {}
   for (const id of apps) {
-    const source = path.join(dir, 'source', id)
+    const source = path.join(dir, 'source-' + version, id)
     const variants = {}
     for (const database of ['hyperdrive', 'd1']) {
       fs.mkdirSync(path.join(source, database), { recursive: true })
       fs.writeFileSync(path.join(source, database, 'index.js'), 'export default { fetch: () => new Response("ok") }\n')
       variants[database] = { dir: database, main: 'index.js',
-        config: { compatibility_date: '2026-05-01', compatibility_flags: ['nodejs_compat'], vars: { KEPT: 'yes' }, rules: [] } }
+        config: { compatibility_date: '2026-05-01', compatibility_flags: ['nodejs_compat'], vars: { KEPT: 'yes', RELEASE: version }, rules: [],
+          ...change(id) } }
     }
     fs.writeFileSync(path.join(source, 'blasto-package.json'),
-      JSON.stringify({ schema: 'blasto.stack.package.v1', id, version: '1.0.0', variants }))
-    const file = path.join(dir, id + '.tgz')
+      JSON.stringify({ schema: 'blasto.stack.package.v1', id, version, variants }))
+    const file = path.join(dir, id + '-' + version + '.tgz')
     await tar.c({ gzip: true, file, cwd: source }, fs.readdirSync(source))
     list[id] = { file, sha256: sha256(fs.readFileSync(file)) }
   }
   return list
+}
+
+const keys = crypto.generateKeyPairSync('ed25519')
+const releaseKey = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
+const pinned = (id, version) => `registry.blasto.dev/${id}@sha256:${sha256(id + version)}`
+
+/** A release as Admin hands it out, signed like the real one. */
+async function release(dir, version, { change, key = keys.privateKey } = {}) {
+  const list = await packages(dir, ids, version, change)
+  const images = Object.fromEntries(ids.map(id => [id, pinned(id, version)]))
+  const statement = JSON.stringify({ schema: 'blasto.stack.release.v1', version, images,
+    packages: Object.fromEntries(ids.map(id => [id, list[id].sha256])) })
+  return { version, packages: list, images, signed: { statement, signature: crypto.sign(null, Buffer.from(statement), key).toString('base64') } }
 }
 
 async function grant(dir) {
@@ -141,14 +157,16 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
-  const requests = [], commands = [], steps = [], questions = [], deployed = []
+  const uploads = {}, requests = [], commands = [], steps = [], questions = [], deployed = []
   const settings = id => {
-    const upload = commands.findLast(({ config }) => config?.name === workerName(id))
+    const upload = uploads[workerName(id)]
     if (upload) return { ...upload.config.vars, ...upload.secrets }
     const compose = fs.readFileSync(path.join(dir, 'state', 'server', 'compose.json'), 'utf8')
     return JSON.parse(compose.replaceAll('$$', '$')).services[id].environment
   }
   const shared = sharedSignIn(settings, builtin)
+  // Every upload makes a version, and a deployment picks the one that answers.
+  const live = {}, versions = {}
 
   async function fetch(input, options = {}) {
     const url = new URL(input)
@@ -166,6 +184,12 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
         return reply(list.splice(list.findIndex(item => (item.id ?? item) === name), 1))
       }
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
+      if (route.endsWith('/deployments')) {
+        const name = route.split('/').at(-2)
+        if (method === 'POST') live[name] = body.versions[0].version_id
+        return reply({ deployments: live[name] ? [{ versions: [{ version_id: live[name], percentage: 100 }] }] : [] })
+      }
+      if (route.endsWith('/time_travel/bookmark')) return reply({ bookmark: 'bookmark-' + route.split('/').at(-3) })
       if (route.endsWith('/d1/database')) return reply({ uuid: 'd1-' + body.name })
       if (route.endsWith('/query')) {
         const id = route.split('/').at(-2).replace('d1-blasto-', '')
@@ -182,7 +206,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       return reply({})
     }
     if (url.pathname === '/cdn-cgi/trace') return new Response('fl=1\nip=203.0.113.9\n')
-    const replaced = answer({ url, method, body, headers: options.headers })
+    const replaced = answer({ url, method, body, headers: options.headers, live, versions, app: appOf(url) })
     if (replaced) return replaced
     // On-premise the gateway protects Vibe, with or without a domain. On Cloudflare Vibe is a Worker with its own sign-in.
     const id = appOf(url)
@@ -207,6 +231,10 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
         entry.config = JSON.parse(fs.readFileSync(args[2], 'utf8'))
         entry.secrets = JSON.parse(fs.readFileSync(args[4], 'utf8'))
         deployed.push(entry.config.name)
+        uploads[entry.config.name] = entry
+        const versionId = `${entry.config.name}#${(versions[entry.config.name]?.length ?? 0) + 1}`
+        versions[entry.config.name] = [...versions[entry.config.name] ?? [], versionId]
+        live[entry.config.name] = versionId
       }
     }
     if (name === 'pscale') {
@@ -233,6 +261,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     const installer = new Installer({
       dir: path.join(dir, 'state'), env: { BLASTO_STACK_GRANT: grantFile }, fetch, run, sleep: async () => {},
       resolverFor: async () => nowhere, busy: async () => false,
+      releaseKey,
       resolver: { resolve4: async () => ['203.0.113.9'], resolve6: () => Promise.reject(Error()) },
       connect: async options => {
         const problem = mysql(options)
@@ -250,7 +279,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     installer.planetscale.tool = async () => 'pscale'
     return installer
   }
-  return { dir, create, requests, commands, steps, questions, queries, grantFile, routes, deployed, core: shared.core }
+  return { dir, create, requests, commands, steps, questions, queries, grantFile, routes, deployed, live, versions, core: shared.core }
 }
 
-module.exports = { world, grant, packages, checklist, json, tempDir, ids }
+module.exports = { world, grant, release, releaseKey, packages, checklist, json, tempDir, ids }

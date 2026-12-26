@@ -1,0 +1,98 @@
+import { textField, record, stop } from "./json.blasto";
+import { Names, digits, only, word } from "./text.blasto";
+import { appIds, d1Tables } from "./catalog.blasto";
+import { requiredArtifacts } from "./install.blasto";
+import { sha256 } from "./account.blasto";
+
+/// Updates of an installed stack. One release holds every app, because the apps are tested together.
+
+/// The release as Blasto signed it. `packages` maps an app to a SHA-256 and `images` to a pinned image.
+export interface Statement { schema: string; version: string; packages: Map<string, string>; images: Map<string, string>; }
+/// `signed` tells whether the signature belongs to the pinned key, and `offered` is the version that the account service named.
+export interface ReleaseIn { signed: boolean; offered: string; target: string; statement: Statement; }
+/// What Cloudflare needs to know about the storage classes of an app. The bridge passes the names of the steps in order.
+export interface StepsIn { installed: string[]; offered: string[]; }
+
+export function releaseSchema(): string { return "blasto.stack.release.v1"; }
+
+/// The public key that every release must be signed with, as base64 of its SPKI form. Without one, installs work as before
+/// and updates are refused, because an update runs without anybody looking at it.
+export function releaseKey(): string { return ""; }
+
+/// Three numbers, as in 1.12.0.
+export function versionValid(version: string): boolean {
+    const parts: string[] = version.split(".");
+    return parts.length === 3 && parts.every(item => item !== "" && item.length < 7 && only(item, digits()));
+}
+
+/// A tag alone can be moved to other content. Only a digest cannot.
+export function pinned(image: string): boolean {
+    const parts: string[] = image.split("@sha256:");
+    return parts.length === 2 && parts[0] !== "" && only(parts[0], word() + ".-/:") && sha256(parts[1]);
+}
+
+/// Checks a signed release for one place. Every required part must be in the signed text, so nothing else can be slipped in.
+export function releaseChecked(input: ReleaseIn): string {
+    const statement = input.statement;
+    if (!input.signed || statement.schema !== releaseSchema()) { return stop("releaseUnsigned"); }
+    if (!versionValid(statement.version) || statement.version !== input.offered) { return stop("releaseUnsigned"); }
+    const cloud = input.target === "cloudflare";
+    for (const id of requiredArtifacts().items) {
+        const item = (cloud ? statement.packages : statement.images).get(id) ?? "";
+        if (!(cloud ? sha256(item) : pinned(item))) { return stop("releaseIncomplete"); }
+    }
+    return record([textField("version", statement.version)]);
+}
+
+export function versionPart(version: string, at: u32): i64 {
+    const parts: string[] = version.split(".");
+    if (at >= parts.length) { return 0; }
+    if (const value = i64(parts[at])) { return value; } else { return 0; }
+}
+
+/// "newer", "same" or "older". An older release is never offered, even when it is signed.
+export function versionOrder(installed: string, offered: string): string {
+    for (let at: u32 = 0; at < 3; at++) {
+        const now = versionPart(installed, at);
+        const next = versionPart(offered, at);
+        if (next > now) { return "newer"; }
+        if (next < now) { return "older"; }
+    }
+    return "same";
+}
+
+/// Cloudflare refuses to go back to a version from before a change of the storage classes.
+export function canGoBack(input: StepsIn): boolean {
+    return input.installed.length === input.offered.length && input.installed.every(tag => input.offered.includes(tag));
+}
+
+/// The steps that the front ends show for an update.
+export function updateSteps(): Names {
+    let steps: string[] = [];
+    steps.push("download");
+    steps.push("backup");
+    for (const id of appIds().items) { steps.push(id); }
+    steps.push("verify");
+    return { items: steps };
+}
+
+/// The steps that the front ends show for going back.
+export function undoSteps(): Names { return { items: ["restore"] }; }
+
+/// The tables of an app in a MySQL database that other programs may share. The names in the catalog that start with _ are
+/// endings, and all of them must have the same beginning. Every other table belongs to the customer and is left alone.
+export function appTables(app: string, names: string[]): Names {
+    const known = d1Tables(app).items;
+    if (known.every(name => !name.startsWith("_"))) { return { items: known.filter(name => names.includes(name)) }; }
+    for (const name of names) {
+        if (name.endsWith(known[0])) {
+            const start = name.stripSuffix(known[0]);
+            const found = known.map(ending => start + ending);
+            if (found.every(item => names.includes(item))) { return { items: found }; }
+        }
+    }
+    return { items: [] };
+}
+
+/// The volumes with data. The gateway keeps only certificates, which it can request again.
+export function dataVolumes(names: string[]): Names { return { items: names.filter(name => name !== "gateway-data") }; }

@@ -51,7 +51,7 @@ test('every answer from a customer\'s MySQL server and from the account server i
 test('every install step and app has a name', () => {
   for (const language of ['en', 'es']) {
     const t = translator(language)
-    for (const target of targets) for (const id of Installer.prototype.steps(target)) assert.doesNotMatch(taskName(t, id), /^task\./, id)
+    for (const target of targets) for (const id of [...Installer.prototype.steps(target), 'backup', 'restore']) assert.doesNotMatch(taskName(t, id), /^task\./, id)
     assert.match(explain(t, new Stop('verifyFailed', { app: 'vibe' })), /^Blasto Vibe /)
     assert.match(explain(t, new Stop('databaseIncomplete', { app: 'website' })), / Blasto /)
   }

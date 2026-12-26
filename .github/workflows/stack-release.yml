@@ -5,6 +5,9 @@ on:
       version:
         description: Release version, for example 1.0.0
         required: true
+      images:
+        description: 'Container images for on-premise installs as JSON, for example {"core": "registry.example/core@sha256:..."}. Leave empty for Cloudflare only.'
+        required: false
 permissions:
   contents: read
 jobs:
@@ -36,6 +39,11 @@ jobs:
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
           LINUX_GPG_FINGERPRINT: ${{ vars.LINUX_GPG_FINGERPRINT }}
         run: node scripts/signing.js linux out/release
+      - name: Sign the release for installed copies
+        env:
+          RELEASE_ED25519_PRIVATE_KEY: ${{ secrets.RELEASE_ED25519_PRIVATE_KEY }}
+          RELEASE_IMAGES: ${{ inputs.images }}
+        run: npm run sign-release -- out/release/release.json
       - uses: actions/upload-artifact@v4
         with:
           name: stack-${{ inputs.version }}

@@ -34,7 +34,7 @@ function el(tag, props = {}, ...children) {
   node.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false))
   return node
 }
-const button = (key, onclick, className = '') => el('button', { type: 'button', className, onclick }, t(key))
+const button = (key, onclick, className = '', vars) => el('button', { type: 'button', className, onclick }, t(key, vars))
 const actions = (...children) => el('div', { className: 'actions' }, ...children)
 const text = (key, vars, className = '') => el('p', { className }, t(key, vars))
 
@@ -66,23 +66,23 @@ function show(draw, step) {
 const heading = (key, vars) => el('h1', {}, t(key, vars))
 
 /** Runs a slow step behind a waiting screen and offers a retry when it fails. */
-async function attempt(work, { step, back, waiting = 'domain.checking' }) {
+async function attempt(work, { step, back, waiting = 'domain.checking', title }) {
   show(() => [
     heading(waiting),
     el('div', { className: 'card wait', role: 'status' }, el('span', { className: 'spinner', ariaHidden: 'true' }), text('status.working')),
   ], step)
   try { return await work() } catch (error) {
-    failure(error, { step, back, retry: () => attempt(work, { step, back, waiting }) })
+    failure(error, { step, back, title, retry: () => attempt(work, { step, back, waiting, title }) })
   }
 }
 
-function failure(error, { step, back, retry }) {
+function failure(error, { step, back, retry, title = 'error.title' }) {
   show(() => [
-    heading('error.title'),
+    heading(title),
     el('div', { className: 'card error', role: 'alert' },
       el('span', { className: 'pill pill-danger' }, t('status.error')),
       el('p', {}, error.message)),
-    actions(button('action.retry', error.code === 'signInFirst' ? signIn : retry, 'primary'), back && button('action.back', back),
+    actions(retry && button('action.retry', error.code === 'signInFirst' ? signIn : retry, 'primary'), back && button('action.back', back),
       error.code === 'dockerMissing' && button('action.getDocker', () => call('open', 'docker')),
       error.code === 'noLicense' && button('action.signUp', () => call('open', 'signUp')),
       button('action.details', () => call('log'), 'quiet')),
@@ -102,9 +102,66 @@ function welcome() {
     heading('welcome.title'), text('welcome.body'), text('welcome.need'),
     actions(button('action.start', signIn, 'primary'),
       info.finished && button('action.showSignIn', async () => finish(await call('result')))),
-    el('div', { className: 'card' }, text('welcome.noAccount'), button('action.signUp', () => call('open', 'signUp'))),
+    info.update ? updateCard() : el('div', { className: 'card' }, text('welcome.noAccount'), button('action.signUp', () => call('open', 'signUp'))),
   ])
 }
+
+/** What is installed, with the way forward and the way back. */
+function updateCard() {
+  const { installed, undo, interrupted } = info.update
+  return el('div', { className: 'card' + (interrupted ? ' error' : '') },
+    interrupted ? text('update.interrupted', { version: undo?.version }) : text('update.installed', { version: installed }),
+    actions(!interrupted && button('update.check', checkUpdate, 'primary'),
+      undo && button('update.undo', confirmUndo, interrupted ? 'primary' : '', { version: undo.version })))
+}
+
+const refreshed = async () => { info = { ...await call('info'), language: info.language } }
+
+const checkUpdate = () => attempt(async () => {
+  const { offered, newer } = await call('checkUpdate')
+  show(() => newer ? [
+    heading('update.available', { version: offered }), text('update.body'),
+    info.update.target === 'on-premise' && text('update.pause'),
+    actions(button('update.install', () => change({ undo: false, title: 'update.progress', done: () => updated(offered) }), 'primary'),
+      button('action.back', welcome)),
+  ] : [
+    heading('update.current'), text('update.installed', { version: info.update.installed }), actions(button('action.back', welcome)),
+  ])
+}, { back: welcome, waiting: 'update.checking', title: 'update.stopped' })
+
+function confirmUndo() {
+  const { version, at } = info.update.undo
+  show(() => [
+    heading('update.undo', { version }), text('update.undoBody', { version, date: new Date(at).toLocaleString(info.language) }),
+    actions(button('update.undo', () => change({ undo: true, title: 'update.undoing', vars: { version }, done: () => undone(version) }),
+      'primary', { version }), button('action.back', welcome)),
+  ])
+}
+
+/** Runs an update or the way back behind the list of its steps. */
+async function change({ undo, title, vars, done }) {
+  state.tasks = {}
+  state.plan = await call('updatePlan', undo)
+  state.running = { title, vars, body: 'update.progressBody' }
+  progress()
+  let problem
+  try { await call(undo ? 'undo' : 'update') } catch (error) { problem = error }
+  state.running = undefined
+  await refreshed()
+  problem ? failure(problem, { back: welcome, title: 'update.stopped' }) : done()
+}
+
+const updated = version => show(() => [
+  heading('update.done', { version }),
+  el('div', { className: 'card success', role: 'status' }, el('span', { className: 'pill pill-success' }, t('status.success')),
+    text('update.doneBody', { previous: info.update.undo.version })),
+  actions(button('action.back', welcome)),
+])
+const undone = version => show(() => [
+  heading('update.undone', { version }),
+  el('div', { className: 'card success', role: 'status' }, el('span', { className: 'pill pill-success' }, t('status.success'))),
+  actions(button('action.back', welcome)),
+])
 
 async function signIn() {
   await attempt(async () => {
@@ -345,12 +402,6 @@ function storage() {
   }, 2)
 }
 
-const change = (key, onclick) => {
-  const node = button('action.change', onclick, 'quiet')
-  node.setAttribute('aria-label', t(key))
-  return node
-}
-
 const review = () => attempt(async () => {
   state.plan = await call('check', state.choice)
   const own = state.choice.database === 'own-mysql' && state.mysql
@@ -379,15 +430,16 @@ const review = () => attempt(async () => {
 }, { step: 2, back: info.saved ? welcome : (state.reviewBack ?? afterPlace) })
 
 function progress() {
+  const { title, vars, body } = state.running ?? { title: 'progress.title', body: 'progress.body' }
   show(() => [
-    heading('progress.title'), text('progress.body'),
+    heading(title, vars), text(body),
     el('div', { className: 'card' }, el('ul', { className: 'list', ariaLive: 'polite' }, state.plan.steps.map(({ id }) => {
       const status = state.tasks[id] ?? 'queued'
       const pill = status === 'done' ? 'pill-success' : status === 'active' ? 'pill-info' : 'pill-queued'
       return el('li', { className: status }, el('span', { className: 'mark', ariaHidden: 'true' }),
         el('span', { className: 'grow' }, taskName(id)), el('span', { className: 'pill ' + pill }, t('status.' + status)))
     }))),
-  ], 2)
+  ], state.running ? undefined : 2)
 }
 function taskName(id) {
   const app = state.plan.apps.find(item => item.id === id)
@@ -427,7 +479,10 @@ function finish(result) {
       return el('li', {}, el('span', { className: 'grow' }, name, el('div', { className: 'url' }, url)), open)
     })), result.commandCenterClosed ? text('finish.commandCenter', {}, 'muted') : ''),
     el('h2', {}, t('finish.node')), text('finish.nodeBody'),
-    actions(button('finish.nodeLink', () => call('open', 'node'), 'primary')),
+    actions(button('finish.nodeLink', () => call('open', 'node'), 'primary'), button('action.back', async () => {
+      await refreshed()
+      welcome()
+    })),
     el('details', {}, el('summary', {}, t('finish.nodeCommand')), el('pre', {}, result.command), actions(copy(result.command))),
   ])
 }
@@ -437,7 +492,10 @@ function ask({ id, name, kind, options: list, price }) {
     call('answer', id, value)
     progress()
   }
-  show(() => name === 'confirm' ? [
+  show(() => name === 'confirm' && kind === 'noUndo' ? [
+    heading('update.progress'), text('update.noUndo'),
+    actions(button('action.agree', () => reply(true), 'primary'), button('action.decline', () => reply(false))),
+  ] : name === 'confirm' ? [
     heading('cost.title'), price ? text('cost.price', { price }) : text('cost.unknown'), text('cost.note'),
     actions(button('action.agree', () => reply(true), 'primary'), button('action.decline', () => reply(false))),
   ] : [
@@ -449,6 +507,11 @@ blasto.onEvent((name, value) => {
   if (name === 'browser') browserScreen(value)
   if (name === 'question') ask(value)
   if (name === 'step') {
+    // Going back after a failed update is a step that no plan starts with.
+    if (state.running && !state.plan.steps.some(({ id }) => id === value.id)) {
+      state.plan.steps = [...state.plan.steps, value]
+      state.tasks = Object.fromEntries(Object.entries(state.tasks).filter(([, status]) => status === 'done'))
+    }
     state.tasks[value.id] = value.status
     progress()
   }

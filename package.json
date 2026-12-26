@@ -21,6 +21,7 @@
     "test:tools": "node --test test/tools/*.test.js",
     "screenshots": "node scripts/screenshots.js",
     "release:stack": "node scripts/build-release.js",
+    "sign-release": "node scripts/sign-release.js",
     "build": "node scripts/bundle-app.js && electron-builder --publish never"
   },
   "dependencies": {

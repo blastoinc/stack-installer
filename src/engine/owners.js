@@ -5,7 +5,7 @@ const { services, heartbeatTokens, ssoPath } = require('./services')
 const clientsPath = '/api/admin/sso/clients'
 const ownerPath = '/api/users/owner'
 // blasto/owners.blasto decides what Core and the apps are told and when they are ready. This file asks them.
-const { signInPaths, checks, heartbeats } = constants()
+const { signInPaths, checks, heartbeats, recoverable } = constants()
 
 const basicAuth = ({ email, password }) => 'Basic ' + Buffer.from(`${email}:${password}`).toString('base64')
 
@@ -186,6 +186,43 @@ class Owners {
         { body: { service }, authorization: 'Bearer ' + tokens[`VIBE_${service.toUpperCase()}_TOKEN`] })
   }
 
+  /** Whether one app answers, reports itself healthy and has finished its setup. `attempts` limits the waiting. */
+  async checkApp(target, app, urls, owner, apps, { coreCookie, attempts } = {}) {
+    const { health, page } = checks[app]
+    const problem = new Stop('verifyFailed', { app })
+    const wait = { ...(attempts && { attempts }) }
+    const healthy = options => this.until(problem, urls[app], health,
+      { ...wait, ...options, ready: (status, data) => status < 300 && data?.safe_mode !== true })
+    if (target === 'on-premise' && app === 'vibe') {
+      // Its container has no accounts and no checklist. The gateway must ask for the password and accept it.
+      await healthy({ authorization: basicAuth(owner) })
+      await this.until(problem, urls[app], health, { ...wait, ready: status => status === 401 })
+      return
+    }
+    if (app !== 'core' && !apps.includes(app)) return void await healthy()
+    coreCookie ??= this.coreCookie ??= await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
+    const cookie = app === 'core' ? coreCookie : await this.enter(app, urls, coreCookie)
+    await healthy({ cookie })
+    await this.until(problem, urls[app], page, { ...wait, cookie, ready: (status, data) => status < 300 && finished(app, data) })
+  }
+
+  /**
+   * Asks an app to note its own state before an update, or to go back to such a note. Only apps with a history of database
+   * versions can. Going back keeps what was saved since. Returns nothing when the app cannot do it.
+   */
+  async recovery(app, urls, owner, snapshot) {
+    if (!recoverable.includes(app)) return
+    try {
+      this.coreCookie ??= await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
+      const cookie = await this.enter(app, urls, this.coreCookie)
+      const { status, data } = await this.request(urls[app], '/api/recovery/' + (snapshot ? 'rollback' : 'snapshots'),
+        { cookie, body: snapshot ? { snapshot_id: snapshot } : { label: 'Before an update' } })
+      const answer = data?.data ?? data
+      const id = answer?.snapshot_id ?? answer?.snapshot?.id ?? answer?.snapshot
+      return status < 300 && typeof id === 'string' ? id : undefined
+    } catch (error) { if (error.code === 'cancelled') throw error }
+  }
+
   /**
    * The last step. Checks that Core knows the desktop and mobile apps as public clients. Signs in to Core once and opens
    * every app with that session. Then asks each app whether it is healthy and has finished its setup. `apps` are the ones
@@ -199,25 +236,7 @@ class Owners {
     await this.askCore(urls, ownerPath, { problem: new Stop('verifyFailed', { app: 'core' }),
       accepts: user => user?.id === 'owner' && user.email?.trim() })
     const coreCookie = await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
-    for (const { id: app } of services) {
-      const { health, page } = checks[app]
-      const problem = new Stop('verifyFailed', { app })
-      const healthy = options => this.until(problem, urls[app], health,
-        { ...options, ready: (status, data) => status < 300 && data?.safe_mode !== true })
-      if (target === 'on-premise' && app === 'vibe') {
-        // Its container has no accounts and no checklist. The gateway must ask for the password and accept it.
-        await healthy({ authorization: basicAuth(owner) })
-        await this.until(problem, urls[app], health, { ready: status => status === 401 })
-        continue
-      }
-      if (app !== 'core' && !apps.includes(app)) {
-        await healthy()
-        continue
-      }
-      const cookie = app === 'core' ? coreCookie : await this.enter(app, urls, coreCookie)
-      await healthy({ cookie })
-      await this.until(problem, urls[app], page, { cookie, ready: (status, data) => status < 300 && finished(app, data) })
-    }
+    for (const { id } of services) await this.checkApp(target, id, urls, owner, apps, { coreCookie })
     // Ends the sessions of the installer in every app. They would also expire by themselves.
     for (const cookie of [coreCookie, this.coreCookie]) if (cookie)
       await this.request(urls.core, '/auth/logout', { method: 'POST', body: {}, cookie }).catch(() => {})

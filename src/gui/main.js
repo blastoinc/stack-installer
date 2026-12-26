@@ -1,4 +1,4 @@
-const { app, BrowserWindow, clipboard, ipcMain, nativeTheme, session, shell } = require('electron')
+const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session, shell } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
@@ -69,12 +69,25 @@ const present = result => result && {
   commandCenterClosed: commandCenterClosed(result),
 }
 
+const taskList = ids => ids.map(id => ({ id, name: taskName(translator(lang), id) }))
+const appList = () => services.map(({ id, name }) => ({ id, name }))
+
 const handlers = {
   info: () => ({
     demo, language: lang, catalogs, version: app.getVersion(), saved: installer.saved, finished: Boolean(installer.result),
-    themePreference,
+    themePreference, update: installer.updateStatus,
   }),
-  language(value) { lang = language(value) },
+  language(value) { installer.language = lang = language(value) },
+  checkUpdate: () => installer.checkUpdate(),
+  updatePlan: undo => ({ steps: taskList(undo ? installer.undoSteps() : installer.updateSteps()), apps: appList() }),
+  async update() {
+    await installer.update()
+    return installer.updateStatus
+  },
+  async undo() {
+    await installer.undo()
+    return installer.updateStatus
+  },
   theme: value => saveTheme(value),
   signIn: () => installer.signIn(lang),
   connectCloudflare: change => installer.connectCloudflare({ change: change === true }),
@@ -85,10 +98,9 @@ const handlers = {
   async check(choice) {
     const defaults = installer.defaults(choice.target)
     const { domain, urls, safetyMode } = await installer.check(choice)
-    const t = translator(lang)
     return {
       domain, safetyMode, apps: services.map(({ id, name }) => ({ id, name, url: urls[id] })),
-      steps: installer.steps(choice.target).map(id => ({ id, name: taskName(t, id) })),
+      steps: taskList(installer.steps(choice.target)),
       database: databaseKey(choice.target, choice.database ?? defaults.database),
       storage: storageKey(installer.chosenStorage(choice.storage, choice.target)),
       email: choice.email?.provider ?? installer.saved?.email?.provider ?? defaults.email,
@@ -118,6 +130,12 @@ function createWindow() {
   })
   window.once('ready-to-show', () => window.show())
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+  window.on('close', event => {
+    // Closing now would leave the apps between two versions.
+    if (!installer.updating) return
+    event.preventDefault()
+    dialog.showMessageBox(window, { type: 'info', message: translator(lang)('update.keepOpen') })
+  })
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.loadFile(page)
 }
@@ -128,6 +146,7 @@ else app.whenReady().then(() => {
   applyNativeTheme(readTheme())
   nativeTheme.on('updated', () => { if (themePreference === 'system') applyNativeTheme('system') })
   installer = demo ? new DemoInstaller({ ui }) : new Installer({ ui })
+  installer.language = lang
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(false))
   ipcMain.on('theme', event => { event.returnValue = themePreference })
   ipcMain.handle('call', async (event, name, ...args) => {

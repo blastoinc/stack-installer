@@ -92,15 +92,28 @@ class PlanetScale {
       this.store.update({ mysqlOrganization: org })
     }
     await this.ready(org)
-    const { stdout } = await this.pscale('password', { org, stamp: String(Date.now()) })
-    const login = parse(stdout)
-    const access = { host: login.access_host_url, user: login.username, password: login.plain_text, database: name }
-    if (!access.host || !access.user || !access.password) throw new Stop('databaseProvider')
-    this.remember(access.password)
+    const access = await this.access(org)
     await this.createBilling(access)
     const id = await cloudflare.saveHyperdrive(accountId, 'blasto-stack', access)
     this.store.update({ hyperdriveId: id })
     return id
+  }
+
+  /** Creates a sign-in for the database. `password` stays valid, `backup` ends by itself. */
+  async access(org, kind = 'password') {
+    const { stdout } = await this.pscale(kind, { org, stamp: String(Date.now()) })
+    const login = parse(stdout)
+    const access = { host: login.access_host_url, user: login.username, password: login.plain_text, database: name }
+    if (!access.host || !access.user || !access.password) throw new Stop('databaseProvider')
+    this.remember(access.password)
+    return access
+  }
+
+  /** Opens the database that this installer created, for a backup or to bring one back. */
+  async open(ui) {
+    await this.signIn(ui)
+    const access = await this.access(this.store.state.mysqlOrganization, 'backup')
+    return this.connect({ ...access, ssl: { minVersion: 'TLSv1.2', verifyIdentity: true } })
   }
 
   async ready(org) {

@@ -20,6 +20,10 @@ class Store {
     this.dir = dir
     this.stateFile = path.join(dir, 'state.json')
     this.secretsFile = path.join(dir, 'secrets.json')
+    this.reload()
+  }
+
+  reload() {
     this.state = read(this.stateFile)
     this.secrets = read(this.secretsFile)
   }

@@ -14,10 +14,12 @@ const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
 const { storages, installDefaults, chosenStorage: storageFor, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
+const { trustedRelease } = require('./release')
+const { Updates, lastSteps } = require('./update')
 const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
-const { targets, databases, artifacts: workers } = constants()
+const { targets, databases, artifacts: workers, releaseKey: pinnedKey } = constants()
 const emailProviders = providers
 const ids = services.map(({ id }) => id)
 
@@ -37,11 +39,13 @@ function normalizeDomain(input) {
  * `ui` has browser(details), choose(kind, options), confirm(kind, details) and step(id, status).
  */
 class Installer {
-  constructor({ ui, dir, env = process.env, fetch = globalThis.fetch, sleep, run, resolverFor, resolver, connect, busy, dial, lookup } = {}) {
+  constructor({ ui, dir, env = process.env, fetch = globalThis.fetch, sleep, run, resolverFor, resolver, connect, busy, dial, lookup,
+    releaseKey = pinnedKey, now } = {}) {
     this.ui = ui
     this.env = env
     this.store = new Store(dir)
-    this.abort = new AbortController()
+    this.releaseKey = releaseKey
+    this.resume()
     this.hidden = new Set()
     this.aiKeys = {}
     for (const name of aiKeyNames) {
@@ -57,7 +61,9 @@ class Installer {
       for (const value of values) text = text.replaceAll(value, '[hidden]')
       return text
     }
-    const signal = this.abort.signal
+    // Reads the current one, because going back after a stop starts a new one.
+    const installer = this
+    const signal = { get aborted() { return installer.abort.signal.aborted } }
     const pause = sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
     const log = text => {
       fs.mkdirSync(this.store.dir, { recursive: true, mode: 0o700 })
@@ -65,7 +71,7 @@ class Installer {
     }
     this.log = log
     this.remember = remember
-    const shared = { run: run ?? createRunner({ log, redact, signal }), fetch, store: this.store, remember }
+    const shared = { run: run ?? createRunner({ log, redact, signal: () => this.abort.signal }), fetch, store: this.store, remember }
     this.shared = shared
     this.account = new Account({ env, fetch, sleep: pause, signal })
     this.cloudflare = new Cloudflare({ ...shared, resolverFor, sleep: pause, signal })
@@ -77,6 +83,7 @@ class Installer {
     this.email = new Email({ store: this.store, hide })
     this.owners = new Owners({ fetch, store: this.store, sleep: pause, signal })
     if (sleep) this.planetscale.sleep = sleep
+    this.updates = new Updates(this, { releaseKey, now })
   }
 
   get logFile() { return this.store.path('install.log') }
@@ -93,6 +100,17 @@ class Installer {
   }
 
   cancel() { this.abort.abort() }
+  resume() { this.abort = new AbortController() }
+
+  /** What is installed, and what the last update can go back to. */
+  get updateStatus() { return this.updates.status }
+  /** Whether an update or a way back runs now. Closing the program then would leave it in the middle. */
+  get updating() { return this.updates.busy === true }
+  checkUpdate() { return this.updates.check() }
+  update(options) { return this.updates.update(options) }
+  undo() { return this.updates.undo() }
+  updateSteps() { return ask('text.updateSteps', '') }
+  undoSteps() { return ask('text.undoSteps', '') }
 
   async signIn(language) {
     this.user = await this.account.signIn(this.ui, language)
@@ -175,9 +193,22 @@ class Installer {
     // Safety is installer policy, so an older saved mode never locks out an upgrade.
     choice.safetyMode = plan.safetyMode
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
-    const grant = await this.account.entitlements(target)
-    const artifacts = target === 'cloudflare' ? grant.release.packages : grant.release.images
+    const grant = this.checked(await this.account.entitlements(target), target)
+    return this.apply(choice, grant, undefined, plan)
+  }
+
+  /** Accepts a release only when Blasto signed it. Installs from a local file and builds without a key skip this. */
+  checked(grant, target, { signed = Boolean(this.releaseKey) && !this.account.grant } = {}) {
+    const release = signed ? trustedRelease(grant.release, target, this.releaseKey) : grant.release
+    const artifacts = target === 'cloudflare' ? release.packages : release.images
     if (!artifacts?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
+    return { ...grant, release }
+  }
+
+  /** Sets up every app from a release. An update passes `steps` to prepare a backup and to check each app before the next one. */
+  async apply(choice, grant, steps, plan) {
+    const { target, database } = choice
+    plan ??= await this.check(choice)
     plan.safety = safetySettings(this.store)
     this.remember(JSON.parse(plan.safety.secrets.SIGNING_JWK).d)
     this.remember(grant.license.key)
@@ -187,15 +218,19 @@ class Installer {
     const begin = () => this.store.update({ install: choice, email, domain: plan.domain, hosts: plan.hosts ?? null })
     const apps = ssoApps(target, plan.urls)
 
-    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin, apps })
-    else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps })
+    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin, apps, steps })
+    else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps, steps })
     await this.step('verify', async () => {
       // On-premise the vibe-heartbeat container sends the first ones when it starts.
       if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe)
       await this.owners.verify(target, plan.urls, owner, apps)
     })
+    // The license lets this copy ask for later releases without a sign-in.
+    const { key, ...license } = grant.license
+    this.store.keep('licenseKey', key)
     // Reusing Hyperdrive can skip begin() on upgrades.
-    this.store.update({ install: choice, result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls } })
+    this.store.update({ install: choice, license,
+      result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls } })
     return this.result
   }
 
@@ -206,7 +241,7 @@ class Installer {
     await this.owners.register(urls, apps)
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers }) {
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, steps }) {
     const { cloudflare } = this
     // Capture ownership before begin() or deploy() records anything from this attempt.
     const { deployed, hosts: previousHosts } = this.store.state
@@ -221,7 +256,10 @@ class Installer {
       }
       return list
     })
-    const databaseId = await this.step('database', async () => {
+    await steps?.prepare({ packs })
+    // An update keeps its databases, so it does not show this step.
+    const step = steps ? (id, work) => work() : (id, work) => this.step(id, work)
+    const databaseId = await step('database', async () => {
       if (database === 'mysql') {
         const id = await this.planetscale.provision(this.ui, cloudflare, accountId, begin)
         return () => id
@@ -270,8 +308,10 @@ class Installer {
       if (id === 'pulse') await this.owners.link(urls, owner)
       if (id === 'vibe')
         await cloudflare.deployCompanion({ id: 'vibe-heartbeat', accountId, settings: settings['vibe-heartbeat'] })
+      await steps?.passed(id)
       if (database === 'd1') await cloudflare.verifyD1(accountId, id, databaseId(id))
     })
+    this.store.update({ storageSteps: Object.fromEntries(Object.entries(packs).map(([id, pack]) => [id, lastSteps(pack)])) })
   }
 
   /** Points Hyperdrive at the customer's own server. Cloudflare signs in once before it accepts the configuration. */
@@ -290,10 +330,11 @@ class Installer {
     return id
   }
 
-  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers }) {
+  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, steps }) {
     const chooseAccount = accounts => accounts.length === 1 ? accounts[0].id
       : this.ui.choose('account', accounts.map(({ id, name }) => ({ value: id, label: name })))
-    const d1 = await this.step('database', async () => {
+    const step = steps ? (id, work) => work() : (id, work) => this.step(id, work)
+    const d1 = await step('database', async () => {
       if (database === 'mysql') return
       if (database === 'own-mysql') {
         begin()
@@ -309,16 +350,28 @@ class Installer {
       this.store.update({ emailAccountId: accountId })
     }
     begin()
-    await this.step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
+    const downloaded = steps && (() => this.ui.step('download', 'done'))
+    if (steps) this.ui.step('download', 'active')
+    await step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined,
       storage: { storage, storageDir, fileServers, env: this.env }, delivery: this.email.current,
-      accountId, aiKeys: this.aiKeys }))
+      accountId, aiKeys: this.aiKeys, before: steps && (stopped => {
+        downloaded()
+        return steps.prepare({ stopped })
+      }) }))
     for (const id of ids) await this.step(id, async () => {
-      if (id === 'core') return this.prepareCore({ urls, grant, owner, apps })
+      if (id === 'core') {
+        await this.prepareCore({ urls, grant, owner, apps })
+        return steps?.passed(id)
+      }
       // Here the gateway asks for the password of Vibe. See ssoApps for the apps without shared sign-in.
-      if (!apps.includes(id)) return this.owners.waitFor(urls[id], id, id === 'vibe' ? { authorization: basicAuth(owner) } : {})
+      if (!apps.includes(id)) {
+        await this.owners.waitFor(urls[id], id, id === 'vibe' ? { authorization: basicAuth(owner) } : {})
+        return steps?.passed(id)
+      }
       await this.owners.open(id, urls, owner)
       if (id === 'pulse') await this.owners.link(urls, owner)
+      await steps?.passed(id)
     })
   }
 }

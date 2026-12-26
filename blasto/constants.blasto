@@ -6,9 +6,10 @@ import { heartbeatServices } from "./settings.blasto";
 import { d1Permission } from "./cloudflare.blasto";
 import { privateNetworks, signInProblems, cloudflareProblems, permissionChecks } from "./mysql.blasto";
 import { managedName, managedSize } from "./planetscale.blasto";
-import { ssoPath, nativeClientsJson, checksJson, signInPathsJson } from "./owners.blasto";
+import { ssoPath, nativeClientsJson, checksJson, signInPathsJson, recoverable } from "./owners.blasto";
 import { accountServer, answerProblems } from "./account.blasto";
 import { requiredArtifacts } from "./install.blasto";
+import { releaseKey, releaseSchema } from "./update.blasto";
 import { demoJson } from "./demo.blasto";
 
 export function names(name: string, items: string[]): string { return field(name, JSON.stringify(items)); }
@@ -20,7 +21,7 @@ export function constants(): string {
         field("companions", companionsJson()), field("d1Tables", d1TablesJson()), names("databaseNames", databaseNames().items),
         textField("mysqlCa", mysqlCa()), textField("dockerHost", dockerHost()), names("aiKeyNames", aiKeyNames().items),
         names("ignoredCredentials", ignoredCredentials().items), names("artifacts", requiredArtifacts().items),
-        textField("accountServer", accountServer()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
+        textField("accountServer", accountServer()), textField("releaseKey", releaseKey()), textField("releaseSchema", releaseSchema()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
     ];
     const storage = [
         names("storages", storages().items), field("fileServerPort", fileServerPort().toString()),
@@ -37,7 +38,7 @@ export function constants(): string {
         textField("managedName", managedName()), textField("managedSize", managedSize()), textField("d1Permission", d1Permission())
     ];
     const signIn = [
-        textField("ssoPath", ssoPath()), field("nativeClients", nativeClientsJson()), field("checks", checksJson()),
+        textField("ssoPath", ssoPath()), field("nativeClients", nativeClientsJson()), field("checks", checksJson()), names("recoverable", recoverable().items),
         field("signInPaths", signInPathsJson())
     ];
     return record([catalog.join(","), storage.join(","), email.join(","), databases.join(","), signIn.join(",")]);

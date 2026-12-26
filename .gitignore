@@ -7,3 +7,4 @@ screenshots/
 *.log
 
 docs/blastospec-drift.md
+release-key.private

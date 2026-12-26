@@ -63,6 +63,10 @@ function terminalUi({ t, input, output, open }) {
     choose: (kind, options) => ui.pick(t('choose.' + kind), options),
     async agree() { return (await ask(t('cli.confirm'))).toLowerCase().startsWith(t('cli.yes')) },
     async confirm(kind, { price }) {
+      if (kind === 'noUndo') {
+        print('\n' + t('update.noUndo'))
+        return ui.agree()
+      }
       print('\n' + t('cost.title'))
       print(price ? t('cost.price', { price }) : t('cost.unknown'))
       print(t('cost.note'))
@@ -226,20 +230,59 @@ async function connectEmail({ ui, t, installer, target, domain, provider }) {
   }
 }
 
+function declined(ui, t) {
+  ui.print(t('cli.stopped'))
+  return 1
+}
+
+/** Moves an installed stack to the newest release, or only says whether there is one. */
+async function update({ ui, t, installer, values }) {
+  const { installed, offered, newer } = await installer.checkUpdate()
+  ui.print('\n' + t('update.installed', { version: installed }))
+  if (!newer) {
+    ui.print(t('update.current') + '.')
+    return 0
+  }
+  ui.print(t('update.available', { version: offered }) + '.')
+  if (values.check) return 0
+  ui.print(t('update.body'))
+  if (installer.updateStatus.target === 'on-premise') ui.print(t('update.pause'))
+  if (!values.yes && !await ui.agree()) return declined(ui, t)
+  ui.print()
+  await installer.update()
+  ui.print(`\n${t('update.done', { version: offered })}. ${t('update.doneBody', { previous: installed })}\n  blasto-stack undo`)
+  return 0
+}
+
+async function undo({ ui, t, installer, values, code }) {
+  const { interrupted, undo: back } = installer.updateStatus
+  if (!back) throw new Stop('undoNothing')
+  const { version } = back
+  if (interrupted) ui.print('\n' + t('update.interrupted', { version }))
+  ui.print('\n' + t('update.undo', { version }) + '. ' + t('update.undoBody', { version, date: new Date(back.at).toLocaleString(code) }))
+  if (!values.yes && !await ui.agree()) return declined(ui, t)
+  ui.print()
+  await installer.undo()
+  ui.print('\n' + t('update.undone', { version }) + '.')
+  return 0
+}
+
 /** Runs the command line and returns the exit code. */
 async function main(args, { input = process.stdin, output = process.stdout, env = process.env, open = openPage, create } = {}) {
-  let t = translator(language(env.LC_ALL || env.LC_MESSAGES || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale))
+  let code = language(env.LC_ALL || env.LC_MESSAGES || env.LANG || Intl.DateTimeFormat().resolvedOptions().locale)
+  let t = translator(code)
   let values, positionals
   try {
     ({ values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       target: { type: 'string' }, domain: { type: 'string' }, local: { type: 'boolean' }, database: { type: 'string' },
       storage: { type: 'string' }, 'storage-dir': { type: 'string' }, 'file-servers': { type: 'string' },
       email: { type: 'string' },
-      language: { type: 'string' }, yes: { type: 'boolean' }, demo: { type: 'boolean' },
+      language: { type: 'string' }, yes: { type: 'boolean' }, check: { type: 'boolean' }, demo: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     } }))
     if (values.language && !['en', 'es'].includes(values.language) || positionals.length > 1 ||
-        !['install', 'show', undefined].includes(positionals[0]) ||
+        !['install', 'show', 'update', 'undo', undefined].includes(positionals[0]) ||
+        values.check && positionals[0] !== 'update' ||
         values.target && !targets.includes(values.target) || values.database && !databases.includes(values.database) ||
         values.storage && !storages.includes(values.storage) ||
         values.email && !emailProviders.includes(values.email) ||
@@ -250,19 +293,29 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     output.write(t('cli.invalid') + '\n')
     return 2
   }
-  if (values.language) t = translator(values.language)
+  if (values.language) t = translator(code = values.language)
   if (values.help) { output.write(t('cli.usage') + '\n'); return 0 }
   if (values.version) { output.write(require('../../package.json').version + '\n'); return 0 }
 
   const ui = terminalUi({ t, input, output, open })
   const installer = create ? create(ui) : values.demo ? new DemoInstaller({ ui }) : new Installer({ ui, env })
-  const stop = () => { installer.cancel(); process.exit(130) }
-  process.once('SIGINT', stop)
+  installer.language = code
+  const stop = () => {
+    const { updating } = installer
+    installer.cancel()
+    // An update first brings the previous version back. The command then ends by itself.
+    if (!updating) process.exit(130)
+  }
+  process.on('SIGINT', stop)
   try {
     if (positionals[0] === 'show') {
       if (!installer.result) { ui.print(t('cli.noResult')); return 1 }
       showResult(ui, t, installer.result)
       return 0
+    }
+    if (['update', 'undo'].includes(positionals[0])) {
+      if (!installer.updateStatus) { ui.print(t('cli.noResult')); return 1 }
+      return await (positionals[0] === 'update' ? update : undo)({ ui, t, installer, values, code })
     }
     ui.print(t('app.name'))
     if (values.demo) ui.print(t('app.demo'))

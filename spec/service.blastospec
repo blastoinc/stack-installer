@@ -62,7 +62,7 @@
   },
   "account": {
     "server": "https://admin.blasto.dev",
-    "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant"],
+    "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant", "/api/v1/installer/updates"],
     "status": "in_review",
     "implementation": "https://github.com/blastoinc/admin/pull/9"
   },
@@ -75,6 +75,20 @@
     "check": "scripts/build-blasto.mjs"
   },
   "packageSchema": "blasto.stack.package.v1",
+  "updates": {
+    "rules": "blasto/update.blasto",
+    "commands": ["update", "update --check", "undo"],
+    "unit": "One release with every app. Apps are never updated one at a time.",
+    "release": { "schema": "blasto.stack.release.v1", "signature": "Ed25519", "publicKey": "releaseKey in blasto/update.blasto",
+      "withoutKey": "updates are refused, installs work as before", "images": "pinned by sha256 digest", "downgrade": "refused" },
+    "steps": ["download", "backup", "core", "admin", "bots", "pulse", "vibe", "command-center", "verify"],
+    "backup": { "cloudflare": ["Worker version IDs", "D1 Time Travel bookmarks", "tables of the apps in MySQL"],
+      "on-premise": ["Compose files", "every data volume while the apps are stopped", "tables of the apps in an own MySQL server"],
+      "apps": "POST /api/recovery/snapshots in Admin, Bots and Pulse", "folder": "backups, readable by this user only", "kept": 1 },
+    "failure": "The previous release comes back by itself. An interrupted update can only go back.",
+    "undo": ["programs", "the note of the app itself", "the backup of the data, only when an app cannot use what is saved now"],
+    "access": "Runs on the computer that installed the stack with the sign-in that is already there. Blasto gets no access."
+  },
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
   "i18n": "spec/i18n.blastospec",
   "theme": "spec/theme.blastospec"
