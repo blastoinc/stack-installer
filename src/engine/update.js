@@ -4,7 +4,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { ask, write, strings } = require('../blasto-runtime')
 const { Stop } = require('./stop')
-const { services, ssoApps, workerName } = require('./services')
+const { retired, services, ssoApps, workerName } = require('./services')
 const { dumpMysql, restoreMysql } = require('./mysql-backup')
 
 const cloudTarget = target => target === 'cloudflare'
@@ -26,7 +26,7 @@ class Updates {
   get status() {
     const { result, update } = this.store.state
     if (!result) return null
-    const undo = update && update.phase !== 'undone' && fs.existsSync(update.backup.dir)
+    const undo = update && update.phase !== 'undone' && !(update.final && update.phase === 'done') && fs.existsSync(update.backup.dir)
     return { installed: result.version, target: result.target, interrupted: ['preparing', 'running'].includes(update?.phase),
       undo: undo ? { version: update.from, at: update.at } : null }
   }
@@ -99,6 +99,7 @@ class Updates {
       may(grant.release.version)
       this.from = state.result.version
       this.to = grant.release.version
+      this.final = false
       if (cloudTarget(target)) await this.installer.connectCloudflare()
       if (database === 'own-mysql') await this.installer.connectMysql({ target })
       // A new version that does not start within three minutes counts as broken.
@@ -137,23 +138,26 @@ class Updates {
       const saved = this.store.state.storageSteps ?? {}
       const fixed = Object.entries(packs).filter(([id, pack]) => saved[id] &&
         !ask('judge.goBack', { installed: saved[id], offered: lastSteps(pack) }))
-      if (fixed.length && !await confirm('noUndo')) throw new Stop('updateNoUndo')
+      // The update removes a Worker that only the oldest version needs, together with its storage.
+      this.final = fixed.length > 0 || this.store.state.deployed[workerName(retired)] === true
+      if (this.final && !await confirm('noUndo')) throw new Stop('updateNoUndo')
     }
     await this.installer.step('backup', async () => {
       const dir = this.store.path('backups', this.now().toISOString().replace(/\W/g, '') + '-' + crypto.randomBytes(3).toString('hex'))
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
       const { update: last, storageSteps } = this.store.state
-      const update = { from: this.from, to: this.to, at: this.now().toISOString(), storageSteps }
+      const update = { from: this.from, to: this.to, at: this.now().toISOString(), storageSteps, ...(this.final && { final: true }) }
       // The apps of a server stop for their backup. A computer that turns off now must know to start them again.
       if (!packs) this.store.update({ update: { ...update, phase: 'preparing', last, backup: { dir } } })
       try {
         const backup = await this.backup(dir)
         this.store.update({ update: { ...update, phase: 'running', backup: { dir, ...backup } } })
       } catch (error) {
+        // Whoever stopped the update still wants the apps to start again. Until they do, the note about it stays.
+        this.installer.resume()
+        if (!packs) await this.onpremise.up()
         this.store.update({ update: last })
         fs.rmSync(dir, { recursive: true, force: true })
-        // Whoever stopped the update still wants the apps to start again.
-        this.installer.resume()
         if (error instanceof Stop) throw error
         this.installer.log(error.stack)
         throw new Stop('backupFailed')
@@ -174,7 +178,7 @@ class Updates {
     const backup = { snapshots, d1: {} }
     if (cloudTarget(target)) {
       backup.workers = {}
-      for (const name of Object.keys(state.deployed)) {
+      for (const name of Object.keys(state.deployed)) if (name !== workerName(retired)) {
         const version = await cloudflare.liveVersion(accountId, name)
         if (!version) throw new Stop('backupFailed')
         backup.workers[name] = version

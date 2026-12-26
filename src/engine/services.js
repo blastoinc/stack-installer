@@ -3,6 +3,8 @@ const { storageRequest } = require('./storage')
 const { mailRequest } = require('./email')
 
 // The apps, their addresses and their settings are defined in blasto/catalog.blasto and blasto/settings.blasto.
+/** The sign-in that an earlier version put in front of Command Center. */
+const retired = 'command-center-identity'
 const { apps: services, companions, d1Tables, databaseNames: databases, mysqlCa, dockerHost, ssoPath, nativeClients } = constants()
 
 const workerName = id => 'blasto-' + id
@@ -34,6 +36,6 @@ const workerSettings = options => ask('make.workerSettings', settingsRequest({ t
 const nodeSettings = options => ask('make.nodeSettings', settingsRequest({ ...options, target: 'on-premise' }))
 
 module.exports = {
-  services, companions, workerName, hostnames, publicUrls, settingsRequest, workerSettings, nodeSettings, heartbeatTokens,
+  retired, services, companions, workerName, hostnames, publicUrls, settingsRequest, workerSettings, nodeSettings, heartbeatTokens,
   d1Tables, databases, mysqlCa, dockerHost, ssoApps, ssoPath, nativeClients,
 }

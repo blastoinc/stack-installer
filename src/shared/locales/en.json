@@ -180,6 +180,7 @@
   "update.progressBody": "Keep this window open until everything is checked.",
   "update.done": "Blasto {version} is installed",
   "update.doneBody": "Every app passed its check. If something is not right, you can go back to version {previous} from this installer.",
+  "update.doneFinal": "Every app passed its check.",
   "update.undo": "Go back to version {version}",
   "update.undoBody": "What you saved since the update stays, unless version {version} cannot read it. In that case the backup from {date} comes back and later changes are lost.",
   "update.undoing": "Going back to version {version}",

@@ -218,7 +218,7 @@ The installer also reports the version once after each install, update and way b
 Limits:
 
 - Nothing in the background has run on a real Mac or Windows computer yet. The tests check the files and commands.
-- Cloudflare cannot go back to a version from before a change of Durable Object classes. The installer compares the `migrations` of the packages and asks for a clear yes first. Avoid such a change, or release it on its own.
+- Cloudflare cannot go back to a version from before a change of Durable Object classes, or to the oldest one that had its own sign-in Worker. The installer notices both and asks for a clear yes first. Avoid such a change, or release it on its own.
 - Files in R2, S3, Azure or Google storage and in a folder that the customer chose are not copied. Apps only add files there.
 - State that an app keeps only in its Durable Object is not in the backup. The committed records of every app are in D1 or MySQL.
 - The copy of a server needs as much free disk space as the data. Only the backup of the last update stays.

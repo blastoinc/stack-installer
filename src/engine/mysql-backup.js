@@ -22,6 +22,32 @@ async function describe(connection, table) {
 
 const append = (file, line) => fs.appendFileSync(file, zlib.gzipSync(JSON.stringify(line) + '\n'), { mode: 0o600 })
 
+const bytes = new Set(['binary', 'varbinary', 'tinyblob', 'blob', 'mediumblob', 'longblob'])
+const texts = new Set(['char', 'varchar', 'tinytext', 'text', 'mediumtext', 'longtext'])
+/** How to read a key so that it can be sent back as it is. Numbers and dates travel as text and MySQL converts them. */
+const readable = ({ name, type }) => bytes.has(type) || texts.has(type) ? quoted(name) : `CAST(${quoted(name)} AS CHAR)`
+
+/** The rows after the given key, in the order of the primary key. MySQL finds the start in the index instead of counting. */
+function after(keys, last) {
+  const parts = keys.map((key, at) => '(' + [...keys.slice(0, at).map(({ name }) => quoted(name) + ' = ?'), quoted(key.name) + ' > ?'].join(' AND ') + ')')
+  return { where: ' WHERE ' + parts.join(' OR '), values: keys.flatMap((key, at) => last.slice(0, at + 1)) }
+}
+
+/** Reads a table in steps, because a hosted database limits how much one query may return. */
+async function* read(connection, table, columns, keys, list) {
+  const key = keys.map(name => columns.find(column => column.name === name))
+  const order = (key.length ? keys : columns.map(({ name }) => name)).map(quoted).join(', ')
+  const fields = [list, ...key.map(readable)].join(', ')
+  for (let start = 0, last; ; start += rowsPerRead) {
+    const { where, values } = last ? after(key, last) : { where: '', values: [] }
+    const [rows] = await connection.query({ rowsAsArray: true,
+      sql: `SELECT ${fields} FROM ${quoted(table)}${where} ORDER BY ${order} LIMIT ${rowsPerRead}` + (key.length || !start ? '' : ` OFFSET ${start}`) }, values)
+    if (key.length && rows.length) last = rows.at(-1).slice(columns.length)
+    if (rows.length) yield rows.map(row => row.slice(0, columns.length))
+    if (rows.length < rowsPerRead) return
+  }
+}
+
 /** Reads the tables of each app in one transaction, so that an app never gets back half of a change. */
 async function dumpMysql(connection, file) {
   fs.writeFileSync(file, '', { mode: 0o600 })
@@ -39,13 +65,7 @@ async function dumpMysql(connection, file) {
         append(file, { app: id, table, columns })
         // MySQL shortens a FLOAT when it becomes text. As a DOUBLE it keeps every digit.
         const list = columns.map(({ name, type }) => `HEX(CAST(${type === 'float' ? `(${quoted(name)} + 0E0)` : quoted(name)} AS BINARY))`).join(', ')
-        const order = (keys.length ? keys : columns.map(({ name }) => name)).map(quoted).join(', ')
-        for (let start = 0; ; start += rowsPerRead) {
-          const [rows] = await connection.query({ sql: `SELECT ${list} FROM ${quoted(table)} ORDER BY ${order} LIMIT ${rowsPerRead} OFFSET ${start}`,
-            rowsAsArray: true })
-          if (rows.length) append(file, { rows })
-          if (rows.length < rowsPerRead) break
-        }
+        for await (const rows of read(connection, table, columns, keys, list)) append(file, { rows })
       }
     } finally { await connection.query('COMMIT') }
     append(file, { end: id })

@@ -110,10 +110,7 @@ class OnPremise {
       const next = this.store.path('next.json')
       writePrivate(next, compose)
       try { await this.pull(registry, next) } finally { fs.rmSync(next, { force: true }) }
-      try { await before() } catch (error) {
-        await this.up()
-        throw error
-      }
+      await before()
     }
     writePrivate(this.store.path('server', 'compose.json'), compose)
     writePrivate(this.store.path('server', 'email.env.example'), template(delivery))

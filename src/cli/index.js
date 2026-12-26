@@ -252,7 +252,8 @@ async function update({ ui, t, installer, values }) {
   if (!values.yes && !await ui.agree()) return declined(ui, t)
   ui.print()
   await installer.update()
-  ui.print(`\n${t('update.done', { version: offered })}. ${t('update.doneBody', { previous: installed })}\n  blasto-stack undo`)
+  const { undo: back } = installer.updateStatus
+  ui.print(`\n${t('update.done', { version: offered })}. ${back ? t('update.doneBody', { previous: installed }) + '\n  blasto-stack undo' : t('update.doneFinal')}`)
   return 0
 }
 
