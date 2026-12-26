@@ -14,6 +14,7 @@ import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { Statement, ReleaseIn, StepsIn, releaseSchema, releaseChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, dataVolumes } from "./update.blasto";
+import { AgentIn, agentAction, agentProblem, versionRefused } from "./agent.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
 
@@ -40,6 +41,8 @@ function plain(op: string, input: string): void {
     if (op === "text.steps") { console.log(JSON.stringify(installSteps(input).items)); }
     if (op === "text.updateSteps") { console.log(JSON.stringify(updateSteps().items)); }
     if (op === "text.undoSteps") { console.log(JSON.stringify(undoSteps().items)); }
+    if (op === "text.agentProblem") { console.log(agentProblem(input)); }
+    if (op === "text.versionRefused") { console.log(versionRefused(input).toString()); }
     if (op === "text.ports") { console.log(gatewayPorts(input === "hosted")); }
     if (op === "text.version") { console.log(versionSupported(input).toString()); }
     if (op === "text.loopback") { console.log(loopback(input).toString()); }
@@ -220,6 +223,10 @@ function judge(op: string, input: string): void {
     if (op === "judge.appTables") {
         const request: Listed = JSON.parse(input);
         console.log(JSON.stringify(appTables(request.name, request.items).items));
+    }
+    if (op === "judge.agent") {
+        const known: AgentIn = JSON.parse(input);
+        console.log(agentAction(known));
     }
     if (op === "judge.volumes") {
         const listed: Names = JSON.parse(input);
@@ -502,6 +509,31 @@ test(undoSteps().items.join(",") === "restore");
 test(appTables("core", ["shop_state", "a_state", "a_health", "a_checkpoints", "orders"]).items.join(",") === "a_state,a_checkpoints,a_health");
 test(appTables("core", ["shop_state"]).items.length === 0);
 test(appTables("bots", ["bots_meta", "bots_old", "bots_kv"]).items.join(",") === "bots_kv,bots_meta");
+function agentDoes(request: string, hour: i64, except: string): string {
+    return agentAction({ interrupted: except === "interrupted", request: request, handled: except === "handled", undo: except !== "undo",
+        newer: except !== "newer", automatic: except !== "automatic", offered: "1.1.0", refused: except === "refused" ? "1.1.0" : "1.0.9",
+        rested: except !== "rested", hour: hour });
+}
+test(agentDoes("update", 12, "") === "update");
+test(agentDoes("undo", 12, "") === "undo");
+test(agentDoes("undo", 12, "undo") === "wait");
+test(agentDoes("check", 12, "") === "check");
+test(agentDoes("delete", 12, "") === "wait");
+test(agentDoes("update", 12, "handled") === "wait");
+test(agentDoes("update", 12, "interrupted") === "restore");
+test(agentDoes("", 1, "") === "wait");
+test(agentDoes("", 2, "") === "update");
+test(agentDoes("", 5, "") === "wait");
+test(agentDoes("", 3, "automatic") === "wait");
+test(agentDoes("", 3, "newer") === "wait");
+test(agentDoes("", 3, "refused") === "wait");
+test(agentDoes("", 3, "rested") === "wait");
+test(agentProblem("mysqlLogin") === "agentSignIn");
+test(agentProblem("updateUndone") === "updateUndone");
+test(agentProblem("toolFailed") === "failed");
+test(agentProblem("") === "");
+test(versionRefused("updateUndone") === true);
+test(versionRefused("dockerStopped") === false);
 test(dataVolumes(["gateway-data", "mysql-data", "core-data"]).items.join(",") === "mysql-data,core-data");
 
 // Core-safety is never optional

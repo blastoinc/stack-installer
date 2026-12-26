@@ -9,7 +9,7 @@
   "surfaces": ["gui", "cli", "errors", "reviewDisclosure", "nodeCommandDisclosure"],
   "serviceErrors": ["error.licenseRefused", "error.serviceUnavailable"],
   "themeLabels": ["app.theme", "theme.system", "theme.light", "theme.dark", "status.working", "status.queued", "status.active", "status.done", "status.error", "status.success"],
-  "updateScreens": ["update.*", "task.backup", "task.restore"],
+  "updateScreens": ["update.*", "remote.*", "task.backup", "task.restore"],
   "catalog": "src/shared/locales/{language}.json",
   "placeholder": "{name}",
   "keyParity": true,

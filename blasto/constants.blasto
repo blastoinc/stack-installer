@@ -10,6 +10,7 @@ import { ssoPath, nativeClientsJson, checksJson, signInPathsJson, recoverable } 
 import { accountServer, answerProblems } from "./account.blasto";
 import { requiredArtifacts } from "./install.blasto";
 import { releaseKey, releaseSchema } from "./update.blasto";
+import { reportSeconds, releaseSeconds } from "./agent.blasto";
 import { demoJson } from "./demo.blasto";
 
 export function names(name: string, items: string[]): string { return field(name, JSON.stringify(items)); }
@@ -21,7 +22,8 @@ export function constants(): string {
         field("companions", companionsJson()), field("d1Tables", d1TablesJson()), names("databaseNames", databaseNames().items),
         textField("mysqlCa", mysqlCa()), textField("dockerHost", dockerHost()), names("aiKeyNames", aiKeyNames().items),
         names("ignoredCredentials", ignoredCredentials().items), names("artifacts", requiredArtifacts().items),
-        textField("accountServer", accountServer()), textField("releaseKey", releaseKey()), textField("releaseSchema", releaseSchema()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
+        textField("accountServer", accountServer()), textField("releaseKey", releaseKey()), textField("releaseSchema", releaseSchema()),
+        field("reportSeconds", reportSeconds().toString()), field("releaseSeconds", releaseSeconds().toString()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
     ];
     const storage = [
         names("storages", storages().items), field("fileServerPort", fileServerPort().toString()),

@@ -4,6 +4,8 @@ const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 const { Installer, services } = require('../engine')
 const { DemoInstaller } = require('../engine/demo')
+const { Agent } = require('../engine/agent')
+const { Background } = require('../engine/background')
 const { catalogs, language, translator, explain, taskName, databaseKey, storageKey, nodeCommand, commandCenterClosed } = require('../shared/i18n')
 
 const demo = process.argv.includes('--demo')
@@ -13,7 +15,7 @@ const pages = {
   docker: 'https://www.docker.com/products/docker-desktop/',
   node: 'https://blasto.dev/node/#add-machine',
 }
-let window, installer, lang, lastPage, themePreference = 'system'
+let window, installer, background, lang, lastPage, themePreference = 'system'
 const waiting = new Map()
 const themeFile = () => path.join(app.getPath('userData'), 'theme_preference.json')
 const themes = new Set(['system', 'light', 'dark'])
@@ -73,10 +75,15 @@ const taskList = ids => ids.map(id => ({ id, name: taskName(translator(lang), id
 const appList = () => services.map(({ id, name }) => ({ id, name }))
 
 const handlers = {
-  info: () => ({
-    demo, language: lang, catalogs, version: app.getVersion(), saved: installer.saved, finished: Boolean(installer.result),
-    themePreference, update: installer.updateStatus,
-  }),
+  info() {
+    // The program in the background may have updated the stack since this window opened.
+    if (!installer.updating) installer.store?.reload()
+    return {
+      demo, language: lang, catalogs, version: app.getVersion(), saved: installer.saved, finished: Boolean(installer.result),
+      themePreference, update: installer.updateStatus, remote: background.on,
+    }
+  },
+  remote: on => on === true ? background.turnOn() : background.turnOff(),
   language(value) { installer.language = lang = language(value) },
   checkUpdate: () => installer.checkUpdate(),
   updatePlan: undo => ({ steps: taskList(undo ? installer.undoSteps() : installer.updateSteps()), apps: appList() }),
@@ -140,13 +147,16 @@ function createWindow() {
   window.loadFile(page)
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
+// Windows starts the app this way for updates from Core. It has no window then.
+if (process.argv.includes('--updates')) app.whenReady().then(() => new Agent().run()).then(() => app.quit())
+else if (!app.requestSingleInstanceLock()) app.quit()
 else app.whenReady().then(() => {
   lang = language(app.getLocale())
   applyNativeTheme(readTheme())
   nativeTheme.on('updated', () => { if (themePreference === 'system') applyNativeTheme('system') })
   installer = demo ? new DemoInstaller({ ui }) : new Installer({ ui })
   installer.language = lang
+  background = installer.background ?? new Background(installer)
   session.defaultSession.setPermissionRequestHandler((contents, permission, done) => done(false))
   ipcMain.on('theme', event => { event.returnValue = themePreference })
   ipcMain.handle('call', async (event, name, ...args) => {

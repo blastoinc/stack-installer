@@ -1,0 +1,44 @@
+/// Updates that Blasto Core asks for. The computer that installed the stack asks Core every half minute, so nothing outside
+/// can reach it. Core can only choose between the actions here, and only a release that Blasto signed is ever installed.
+
+/// What the computer knows when it decides. `request` is what Core asks for and `handled` tells whether it was done before.
+/// `refused` is the last version that did not work, was taken back or needs an answer from a person. `rested` tells whether the
+/// last automatic try is an hour ago, and `hour` is the local time.
+export interface AgentIn {
+    interrupted: boolean; request: string; handled: boolean; undo: boolean; newer: boolean; automatic: boolean;
+    offered: string; refused: string; rested: boolean; hour: i64;
+}
+
+/// "restore", "update", "undo", "check" or "wait". An update that stopped in the middle goes back before anything else happens.
+export function agentAction(input: AgentIn): string {
+    if (input.interrupted) { return "restore"; }
+    if (!input.handled) {
+        if (input.request === "update") { return "update"; }
+        if (input.request === "undo" && input.undo) { return "undo"; }
+        if (input.request === "check") { return "check"; }
+    }
+    if (input.automatic && input.newer && input.offered !== input.refused && input.rested && quietHour(input.hour)) { return "update"; }
+    return "wait";
+}
+
+/// Automatic updates start at night, because the apps can be away for a few minutes.
+export function quietHour(hour: i64): boolean { return hour >= 2 && hour < 5; }
+
+/// How often the computer asks Core, and how often it looks for a release, in seconds.
+export function reportSeconds(): i64 { return 30; }
+export function releaseSeconds(): i64 { return 21600; }
+
+/// The reasons that Core has a sentence for. Everything else is "failed", and the log on the computer has the details.
+export function agentProblem(code: string): string {
+    if (code === "") { return ""; }
+    if (["updateUndone", "updateNoUndo", "undoIncomplete", "updateBusy", "dockerMissing", "dockerStopped"].includes(code)) { return code; }
+    if (["agentSignIn", "cloudflareSignIn", "cloudflareNoAccount", "mysqlLogin", "signInFirst", "licenseRefused", "noLicense"].includes(code)) {
+        return "agentSignIn";
+    }
+    return "failed";
+}
+
+/// After these, the same version is not tried again by itself.
+export function versionRefused(problem: string): boolean {
+    return ["updateUndone", "updateNoUndo", "undoIncomplete"].includes(problem);
+}

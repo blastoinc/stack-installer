@@ -107,8 +107,36 @@ class Installer {
   /** Whether an update or a way back runs now. Closing the program then would leave it in the middle. */
   get updating() { return this.updates.busy === true }
   checkUpdate() { return this.updates.check() }
-  update(options) { return this.updates.update(options) }
-  undo() { return this.updates.undo() }
+  async update(options) {
+    const result = await this.updates.update(options)
+    await this.tellCore()
+    return result
+  }
+
+  async undo() {
+    const result = await this.updates.undo()
+    await this.tellCore()
+    return result
+  }
+
+  /**
+   * Tells Core which version is installed, so that its page can show it, and returns what Core wants done. Only the program in
+   * the background acts on the answer. A Core that is away or too old for this is not a problem.
+   */
+  async tellCore(values = {}) {
+    const { updateStatus: status, result } = this
+    if (!status) return null
+    const { installed, target, undo } = status
+    try {
+      const { status: code, data } = await this.owners.request(result.urls.core, '/api/stack/updates/report', {
+        body: { installed, target, undo: undo?.version ?? '', ...values }, authorization: 'Bearer ' + this.store.secret('coreToken') })
+      return code < 300 ? data : null
+    } catch (error) {
+      this.log('Core: ' + error.message)
+      return null
+    }
+  }
+
   updateSteps() { return ask('text.updateSteps', '') }
   undoSteps() { return ask('text.undoSteps', '') }
 
@@ -194,7 +222,9 @@ class Installer {
     choice.safetyMode = plan.safetyMode
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
     const grant = this.checked(await this.account.entitlements(target), target)
-    return this.apply(choice, grant, undefined, plan)
+    const result = await this.apply(choice, grant, undefined, plan)
+    await this.tellCore()
+    return result
   }
 
   /** Accepts a release only when Blasto signed it. Installs from a local file and builds without a key skip this. */

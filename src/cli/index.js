@@ -5,6 +5,8 @@ const { parseArgs } = require('node:util')
 const { Installer, Stop, services, targets, databases, storages, emailProviders } = require('../engine')
 const { fields, defaults } = require('../engine/email')
 const { DemoInstaller } = require('../engine/demo')
+const { Agent } = require('../engine/agent')
+const { Background } = require('../engine/background')
 const { language, translator, explain, taskName, databaseKey, storageKey, nodeCommand, commandCenterClosed } = require('../shared/i18n')
 
 function openPage(url) {
@@ -280,8 +282,9 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
       language: { type: 'string' }, yes: { type: 'boolean' }, check: { type: 'boolean' }, demo: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     } }))
-    if (values.language && !['en', 'es'].includes(values.language) || positionals.length > 1 ||
-        !['install', 'show', 'update', 'undo', undefined].includes(positionals[0]) ||
+    if (values.language && !['en', 'es'].includes(values.language) || positionals.length > (positionals[0] === 'agent' ? 2 : 1) ||
+        !['on', 'off', undefined].includes(positionals[1]) ||
+        !['install', 'show', 'update', 'undo', 'agent', undefined].includes(positionals[0]) ||
         values.check && positionals[0] !== 'update' ||
         values.target && !targets.includes(values.target) || values.database && !databases.includes(values.database) ||
         values.storage && !storages.includes(values.storage) ||
@@ -297,6 +300,10 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
   if (values.help) { output.write(t('cli.usage') + '\n'); return 0 }
   if (values.version) { output.write(require('../../package.json').version + '\n'); return 0 }
 
+  if (positionals[0] === 'agent' && !positionals[1] && !values.demo) {
+    await new Agent().run()
+    return 0
+  }
   const ui = terminalUi({ t, input, output, open })
   const installer = create ? create(ui) : values.demo ? new DemoInstaller({ ui }) : new Installer({ ui, env })
   installer.language = code
@@ -316,6 +323,12 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     if (['update', 'undo'].includes(positionals[0])) {
       if (!installer.updateStatus) { ui.print(t('cli.noResult')); return 1 }
       return await (positionals[0] === 'update' ? update : undo)({ ui, t, installer, values, code })
+    }
+    if (positionals[0] === 'agent') {
+      const background = installer.background ?? new Background(installer), on = positionals[1] === 'on'
+      await (on ? background.turnOn() : background.turnOff())
+      ui.print(t(on ? 'remote.on' : 'remote.off'))
+      return 0
     }
     ui.print(t('app.name'))
     if (values.demo) ui.print(t('app.demo'))

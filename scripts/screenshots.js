@@ -50,6 +50,8 @@ async function cloudflare() {
   await press('Back')
   await page.getByText('Blasto 1.0.0 is installed.').waitFor()
   await save('17-installed')
+  await press('Allow updates from Core')
+  await page.getByRole('button', { name: 'Stop allowing updates from Core' }).waitFor()
   await press('Check for updates')
   await title('Blasto 1.1.0 is ready to install')
   await save('18-update')

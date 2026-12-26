@@ -82,6 +82,12 @@ class Updates {
     try { return process.kill(pid, 0) } catch (error) { return error.code === 'EPERM' }
   }
 
+  /** Whether another program, such as the open installer or the one in the background, changes the stack right now. */
+  get elsewhere() {
+    const file = this.store.path('update.lock')
+    try { return !this.busy && this.running(file) } catch { return false }
+  }
+
   /** `confirm` is asked before an update that Cloudflare could not take back. */
   update({ confirm = kind => this.installer.ui.confirm(kind, {}) } = {}) {
     return this.locked(async () => {

@@ -257,29 +257,30 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
 
   const queries = []
   const nowhere = { resolve4: () => Promise.reject(Error()), resolve6: () => Promise.reject(Error()), resolveCname: () => Promise.reject(Error()) }
-  const create = (extra = {}) => {
-    const installer = new Installer({
-      dir: path.join(dir, 'state'), env: { BLASTO_STACK_GRANT: grantFile }, fetch, run, sleep: async () => {},
-      resolverFor: async () => nowhere, busy: async () => false,
-      releaseKey,
-      resolver: { resolve4: async () => ['203.0.113.9'], resolve6: () => Promise.reject(Error()) },
-      connect: async options => {
-        const problem = mysql(options)
-        if (problem) throw Object.assign(Error(problem.code), problem)
-        return { query: async sql => { queries.push([options, sql]); return [[{ version: '8.4.0' }]] }, end: async () => {} }
-      },
-      lookup: async host => [{ address: host.endsWith('.internal') ? '10.0.0.5' : '203.0.113.20' }],
-      ui: {
-        browser() {}, step: (id, status) => steps.push(id + ':' + status),
-        async choose(kind) { throw Error('Unexpected question: ' + kind) },
-        async confirm(kind, details) { questions.push([kind, details]); return accept },
-      },
-      ...extra,
-    })
+  const options = (extra = {}) => ({
+    dir: path.join(dir, 'state'), env: { BLASTO_STACK_GRANT: grantFile }, fetch, run, sleep: async () => {},
+    resolverFor: async () => nowhere, busy: async () => false,
+    releaseKey,
+    resolver: { resolve4: async () => ['203.0.113.9'], resolve6: () => Promise.reject(Error()) },
+    connect: async options => {
+      const problem = mysql(options)
+      if (problem) throw Object.assign(Error(problem.code), problem)
+      return { query: async sql => { queries.push([options, sql]); return [[{ version: '8.4.0' }]] }, end: async () => {} }
+    },
+    lookup: async host => [{ address: host.endsWith('.internal') ? '10.0.0.5' : '203.0.113.20' }],
+    ui: {
+      browser() {}, step: (id, status) => steps.push(id + ':' + status),
+      async choose(kind) { throw Error('Unexpected question: ' + kind) },
+      async confirm(kind, details) { questions.push([kind, details]); return accept },
+    },
+    ...extra,
+  })
+  const create = extra => {
+    const installer = new Installer(options(extra))
     installer.planetscale.tool = async () => 'pscale'
     return installer
   }
-  return { dir, create, requests, commands, steps, questions, queries, grantFile, routes, deployed, live, versions, core: shared.core }
+  return { dir, create, options, requests, commands, steps, questions, queries, grantFile, routes, deployed, live, versions, core: shared.core }
 }
 
 module.exports = { world, grant, release, releaseKey, packages, checklist, json, tempDir, ids }

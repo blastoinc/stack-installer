@@ -154,4 +154,8 @@ test('update and undo explain themselves and need a yes', async () => {
   assert.match((await run(['update', '--yes'])).text, /newest version/)
   assert.match((await run(['undo', '--yes'])).text, /later changes are lost[\s\S]*Blasto 1\.0\.0 is back/)
   assert.equal((await run(['undo'])).code, 1)
+  assert.match((await run(['agent', 'on'])).text, /can start updates on this computer/)
+  assert.match((await run(['agent', 'off'])).text, /You can let the System page/)
+  assert.equal((await cli(['agent', 'maybe'])).code, 2)
+  assert.equal((await cli(['show', 'on'])).code, 2)
 })

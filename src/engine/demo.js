@@ -100,6 +100,9 @@ class DemoInstaller {
   update() { return this.play(this.updateSteps(), demo.nextVersion, this.result.version) }
   undo() { return this.play(this.undoSteps(), this.previous) }
 
+  /** Only remembers the choice. Nothing is started on this computer. */
+  background = { on: false, async turnOn() { this.on = true }, async turnOff() { this.on = false } }
+
   cancel() {}
 }
 

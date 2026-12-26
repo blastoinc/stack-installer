@@ -25,7 +25,7 @@ The same download contains the command line. It asks the same questions.
 | Windows | Start menu, **Blasto Stack command line** |
 | Linux | Install the `.deb`, then run `blasto-stack`. This also works on a server without a screen. |
 
-`blasto-stack update` moves every app to the newest version after a backup, and `blasto-stack undo` goes back. The app has the same two buttons. [How updates work](docs/INSTALL.md#update-blasto)
+`blasto-stack update` moves every app to the newest version after a backup, and `blasto-stack undo` goes back. The app has the same two buttons. `blasto-stack agent on` lets Blasto Core start updates on this computer. [How updates work](docs/INSTALL.md#update-blasto)
 
 `blasto-stack show` repeats your addresses and sign-in. `blasto-stack --help` lists the options. `blasto-stack --demo` plays the steps without installing anything.
 
