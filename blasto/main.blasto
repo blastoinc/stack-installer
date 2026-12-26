@@ -11,10 +11,12 @@ import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
 import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
+import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, savedConnection, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
+import { StatusIn, ConnectorIn, TokenPolicyIn } from "./connectors.blasto";
 
 /// src/blasto-runtime.js calls one operation at a time. The answer is JSON, or plain text for files and sentences.
 /// An expected problem comes back as {"problem":"code"}.
@@ -44,6 +46,25 @@ function plain(op: string, input: string): void {
         if (const count = u32(input)) { console.log(JSON.stringify(fileServerIds(count).items)); } else { console.log("[]"); }
     }
     if (op === "text.initSql") { console.log(initSql(input)); }
+    if (op === "text.accountId") { console.log(cloudflareAccountId(input)); }
+    if (op === "text.connectPlan") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(connectPlan(part(request, "wanted") === "true", part(request, "linked") === "true", part(request, "existing") === "true", part(request, "lasting") === "true", part(request, "ours") === "true"));
+    }
+    if (op === "text.lastingSignIn") { console.log(lastingSignIn(input).toString()); }
+    if (op === "text.signInSecret") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(signInSecret(part(request, "kind"), part(request, "token"), part(request, "key")));
+    }
+    if (op === "text.tokenName") { console.log(tokenName()); }
+    if (op === "text.connectorKey") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(connectorKeySource(part(request, "kept") === "true", part(request, "onWorker") === "true", part(request, "coreKey") === "true"));
+    }
+    if (op === "text.connectStatus") {
+        const request: StatusIn = JSON.parse(input);
+        console.log(connectStatus(request.plan, request.saved, request.present, request.scopes));
+    }
 }
 
 /// The input is a set of named texts.
@@ -92,6 +113,9 @@ function ask(op: string, input: string): void {
     if (op === "ask.safety") { console.log(safetySettings(part(request, "key"), part(request, "publicKey"))); }
     if (op === "ask.databaseKey") { console.log(databaseKey(target, part(request, "database"))); }
     if (op === "ask.demoPrice") { console.log(demoAsksPrice(target, part(request, "database")).toString()); }
+    if (op === "ask.connectCore") { console.log(connectCoreWanted(target, part(request, "chosen")).toString()); }
+    if (op === "ask.scopes") { console.log(JSON.stringify(scopeNames().items)); }
+    if (op === "ask.scopeRoute") { console.log(JSON.stringify(scopeRoute(part(request, "name"), part(request, "accountId")))); }
 }
 
 /// The input is a typed document, and so is the answer.
@@ -165,6 +189,18 @@ function make(op: string, input: string): void {
         const request: Named = JSON.parse(input);
         console.log(filledText(request.name, request.values));
     }
+    if (op === "make.connector") {
+        const request: ConnectorIn = JSON.parse(input);
+        console.log(connectorRequest(request.accountId, request.access, request.scopes));
+    }
+    if (op === "make.tokenPolicies") {
+        const request: TokenPolicyIn = JSON.parse(input);
+        console.log(tokenPolicies(request.accountId, request.scopes, request.ids, request.names));
+    }
+    if (op === "make.activeScopes") {
+        const listed: Names = JSON.parse(input);
+        console.log(JSON.stringify(activeScopes(listed.items).items));
+    }
 }
 
 /// The input is a typed document and the answer a decision.
@@ -220,6 +256,14 @@ function judge(op: string, input: string): void {
     if (op === "judge.ssoReturn") {
         const request: LoginIn = JSON.parse(input);
         console.log(ssoReturn(request.login, request.id, request.urls).toString());
+    }
+    if (op === "judge.cloudflare") {
+        const listed: Names = JSON.parse(input);
+        console.log(hasCloudflare(listed.items).toString());
+    }
+    if (op === "judge.savedConnection") {
+        const request: Listed = JSON.parse(input);
+        console.log(savedConnection(request.name, request.items).toString());
     }
 }
 
@@ -470,3 +514,54 @@ test(sentence("Open {app} at {url}.") === "Open {b} at .");
 test(sentence("{a b} {}") === "{a b} {}");
 test(problemApp("website") === "Blasto");
 test(problemApp("core-safety") === "core-safety");
+
+// Cloudflare in Core
+test(connectCoreWanted("cloudflare", "") === true);
+test(connectCoreWanted("cloudflare", "false") === false);
+test(connectCoreWanted("on-premise", "") === false);
+test(cloudflareAccountId("account-1") === "");
+test(cloudflareAccountId("0123456789abcdef0123456789abcdef") === "0123456789abcdef0123456789abcdef");
+test(scopeRoute("workers", "acct") === "/accounts/acct/workers/scripts");
+test(activeScopes(["r2", "accounts", "other"]).items.join(",") === "accounts,r2");
+test(hasCloudflare(["github", "cloudflare"]) === true);
+test(hasCloudflare(["github"]) === false);
+test(connectPlan(true, false, false, false, false) === "connect");
+test(connectPlan(true, true, false, false, false) === "keep");
+test(connectPlan(true, false, true, false, false) === "keep");
+test(connectPlan(true, true, true, true, true) === "keep");
+test(connectPlan(true, true, true, false, true) === "renew");
+test(connectPlan(true, true, true, false, false) === "keep");
+test(connectPlan(false, false, false, false, false) === "skip");
+test(savedConnection("cf-1", ["cf-1"]) === true);
+test(savedConnection("cf-1", ["mine"]) === false);
+test(savedConnection("", ["cf-1"]) === false);
+test(savedConnection("cf-1", ["cf-1", "mine"]) === true);
+test(lastingSignIn("oauth") === false);
+test(lastingSignIn("api_token") === true);
+test(lastingSignIn("api_key") === true);
+test(signInSecret("api_key", "token", "key") === "key");
+test(signInSecret("oauth", "token", "") === "token");
+test(permissionName("r2") === "Workers R2 Storage Write");
+test(tokenPolicies("acct", ["accounts"], ["read"], ["Account Settings Read"]).includes("\"id\":\"read\"") === true);
+test(tokenPolicies("acct", ["accounts"], ["other"], ["D1 Write"]) === "");
+test(tokenName() === "Blasto Core");
+test(connectorRequest("account-1", "secret-value", ["accounts"]).includes("\"account_id\"") === false);
+test(connectorRequest("0123456789abcdef0123456789abcdef", "secret-value", ["accounts"]).includes("\"account_id\":\"0123456789abcdef0123456789abcdef\"") === true);
+test(connectorRequest("account-1", "secret-value", ["accounts"]).includes("\"auth_mode\":\"api_key\"") === true);
+test(connectStatus("connect", true, true, ["accounts"]) === "partial");
+test(connectStatus("connect", true, true, scopeNames().items) === "connected");
+test(connectStatus("connect", false, false, ["accounts"]) === "failed");
+test(connectStatus("keep", false, false, ["accounts"]) === "skipped");
+test(connectStatus("keep", false, true, ["accounts"]) === "partial");
+test(connectStatus("keep", false, true, scopeNames().items) === "connected");
+test(connectStatus("keep", false, true, ["none"].slice(0, 0)) === "connected");
+test(connectStatus("skip", false, false, ["accounts"]) === "skipped");
+test(connectorKeySource(true, true, true) === "worker");
+test(connectorKeySource(false, true, true) === "worker");
+test(connectorKeySource(true, false, true) === "kept");
+test(connectorKeySource(false, false, true) === "core");
+test(connectorKeySource(false, false, false) === "new");
+test(connectorSecret("").size === 0);
+test((connectorSecret("key").get("BLASTO_CONNECTOR_KEY") ?? "") === "key");
+test(node("core", "BLASTO_CONNECTOR_KEY") === "connectorKey$");
+test(workerSettings(settings("cloudflare", "https://core.example.com")).includes("\"BLASTO_CONNECTOR_KEY\":\"connectorKey$\"") === true);
