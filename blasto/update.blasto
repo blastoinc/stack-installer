@@ -10,8 +10,9 @@ import { sha256 } from "./account.blasto";
 export interface Statement { schema: string; version: string; packages: Map<string, string>; images: Map<string, string>; }
 /// `signed` tells whether the signature belongs to the pinned key, and `offered` is the version that the account service named.
 export interface ReleaseIn { signed: boolean; offered: string; target: string; statement: Statement; }
-/// What Cloudflare needs to know about the storage classes of an app. The bridge passes the names of the steps in order.
-export interface StepsIn { installed: string[]; offered: string[]; }
+/// The last change of the storage classes of an app that Cloudflare has carried out, and the last one in a package. Both are
+/// empty for an app without storage classes.
+export interface StepsIn { installed: string; offered: string; }
 
 export function releaseSchema(): string { return "blasto.stack.release.v1"; }
 
@@ -63,7 +64,7 @@ export function versionOrder(installed: string, offered: string): string {
 
 /// Cloudflare refuses to go back to a version from before a change of the storage classes.
 export function canGoBack(input: StepsIn): boolean {
-    return input.installed.length === input.offered.length && input.installed.every(tag => input.offered.includes(tag));
+    return input.installed === input.offered;
 }
 
 /// What is known before an update or a way back. `version` is empty when there is nothing, and `offered` before the release is known.
@@ -75,6 +76,15 @@ export function mayUpdate(input: MayIn): string {
     if (input.interrupted) { return stop("updateInterrupted"); }
     if (input.offered !== "" && versionOrder(input.version, input.offered) !== "newer") { return stop("updateCurrent"); }
     return "true";
+}
+
+/// What a person is told when an update could not go on. The bridge names the event.
+export function updateProblem(event: string): string {
+    if (event === "running") { return stop("updateBusy"); }
+    if (event === "declined") { return stop("updateNoUndo"); }
+    if (event === "backup") { return stop("backupFailed"); }
+    if (event === "undone") { return stop("updateUndone"); }
+    return stop("undoIncomplete");
 }
 
 export function mayUndo(input: MayIn): string { return input.version === "" ? stop("undoNothing") : "true"; }

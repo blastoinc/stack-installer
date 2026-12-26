@@ -15,7 +15,7 @@ const { unpackPackage } = require('./packages')
 const { retired, services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
 const { storages, installDefaults, chosenStorage: storageFor, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { trustedRelease } = require('./release')
-const { Updates, lastSteps } = require('./update')
+const { Updates } = require('./update')
 const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
@@ -105,7 +105,7 @@ class Installer {
   /** What is installed, and what the last update can go back to. */
   get updateStatus() { return this.updates.status }
   /** Whether an update or a way back runs now. Closing the program then would leave it in the middle. */
-  get updating() { return this.updates.busy === true }
+  get updating() { return this.updates.changing === true }
   checkUpdate() { return this.updates.check() }
   async update(options) {
     const result = await this.updates.update(options)
@@ -222,7 +222,7 @@ class Installer {
     choice.safetyMode = plan.safetyMode
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
     const grant = this.checked(await this.account.entitlements(target), target)
-    const result = await this.apply(choice, grant, undefined, plan)
+    const result = await this.updates.install(() => this.apply(choice, grant, undefined, plan))
     await this.tellCore()
     return result
   }
@@ -341,7 +341,6 @@ class Installer {
       await steps?.passed(id)
       if (database === 'd1') await cloudflare.verifyD1(accountId, id, databaseId(id))
     })
-    this.store.update({ storageSteps: Object.fromEntries(Object.entries(packs).map(([id, pack]) => [id, lastSteps(pack)])) })
   }
 
   /** Points Hyperdrive at the customer's own server. Cloudflare signs in once before it accepts the configuration. */

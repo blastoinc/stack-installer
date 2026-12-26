@@ -347,3 +347,45 @@ test('a computer that turned off during the backup only starts the apps again, a
   assert.deepEqual([again.updateStatus.interrupted, again.updateStatus.undo.version], [false, '1.0.0'])
   assert.equal(fs.readdirSync(again.store.path('backups')).length, 1)
 })
+
+test('data that returned only in part returns completely on the next try', async () => {
+  let damaged = false, offline = true
+  const answer = ({ url, live, app }) => {
+    if (app !== 'bots' || url.pathname !== '/api/health') return
+    if (live['blasto-bots'] === 'blasto-bots#2') { damaged = true; return json({}) }
+    return json({ safe_mode: damaged })
+  }
+  const place = await installed(cloud, { answer })
+  await place.installer.update()
+  const restored = []
+  const fetch = async (input, options) => {
+    const [, id] = String(input).match(/bookmark=bookmark-d1-blasto-(\w+)/) ?? []
+    if (String(input).includes('time_travel/restore') && offline && restored.length === 2) return json({ success: false, errors: [{ code: 1 }] }, 500)
+    if (String(input).includes('time_travel/restore')) { restored.push(id); damaged = false }
+    return place.create().shared.fetch(input, options)
+  }
+  await assert.rejects(place.create({ fetch }).undo(), code('undoIncomplete'))
+  offline = false
+  assert.equal(place.create().updateStatus.interrupted, true)
+  // Every app reports that it works now, and still nothing may stay from the newer version.
+  assert.equal((await place.create({ fetch }).undo()).version, '1.0.0')
+  assert.equal(restored.length, 2 + 7)
+})
+
+test('a repair waits for an update, refuses an interrupted one and forgets the way back of another version', async () => {
+  const place = await installed(server)
+  const lock = place.installer.store.path('update.lock')
+  fs.writeFileSync(lock, String(process.ppid))
+  const repair = async () => { const it = place.create(); await it.signIn('en'); return it.install(it.saved) }
+  await assert.rejects(repair(), code('updateBusy'))
+  fs.rmSync(lock)
+  await place.create({ run: keepsCopies(place) }).update()
+  await repair()
+  assert.equal(place.create().updateStatus.undo.version, '1.0.0')
+  await place.offer('1.2.0')
+  await repair()
+  assert.deepEqual([place.create().updateStatus.installed, place.create().updateStatus.undo], ['1.2.0', null])
+  const { store } = place.create()
+  store.update({ update: { phase: 'running', from: '1.1.0', backup: { dir: store.dir } } })
+  await assert.rejects(repair(), code('updateInterrupted'))
+})
