@@ -269,7 +269,8 @@ class Owners {
     await this.askCore(urls, ownerPath, { problem: new Stop('verifyFailed', { app: 'core' }),
       accepts: user => user?.id === 'owner' && user.email?.trim() })
     const coreCookie = this.guest ? undefined : await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
-    for (const { id } of services) await this.checkApp(target, id, urls, owner, apps, { coreCookie, setup })
+    for (const { id } of services) await this.checkApp(target, id, urls, owner, apps,
+      { coreCookie, setup, ...(!setup && { attempts: this.attempts }) })
     // Ends the sessions of the installer in every app. They would also expire by themselves.
     for (const cookie of [coreCookie, this.coreCookie]) if (cookie)
       await this.request(urls.core, '/auth/logout', { method: 'POST', body: {}, cookie }).catch(() => {})

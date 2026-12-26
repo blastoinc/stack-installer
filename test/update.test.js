@@ -458,3 +458,14 @@ test('of several programs that find the same old lock, only one goes on', async 
   }
   assert.equal(create().updates.busy ?? false, false)
 })
+
+test('an app that needs two minutes to get ready does not end an update, and one that needs longer does', async () => {
+  for (const [needed, version] of [[24, '1.1.0'], [60, '1.0.0']]) {
+    let asked = 0
+    const place = await installed(cloud, { answer: ({ url, live, app }) =>
+      app === 'bots' && url.pathname === '/api/health' && live['blasto-bots'] === 'blasto-bots#2' && ++asked < needed ? json({}, 503) : undefined })
+    if (version === '1.1.0') await place.installer.update()
+    else await assert.rejects(place.installer.update(), code('updateUndone'))
+    assert.equal(place.create().updateStatus.installed, version)
+  }
+})
