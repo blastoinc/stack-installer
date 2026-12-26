@@ -924,18 +924,28 @@ test('Cloudflare stays disconnected in Core when no lasting token can be created
   assert.equal(core.connectors.length, 0)
 })
 
+/** Makes the state look like one from when this installer still saved a short-lived sign-in. */
+function shortLived(installer) {
+  const { cloudflareCoreLasting, ...state } = installer.store.state
+  fs.writeFileSync(installer.store.stateFile, JSON.stringify(state))
+}
+
 test('repairs never replace a Cloudflare connection that the customer added in Core', async () => {
-  const { create, core } = await world()
-  const first = create()
-  await first.signIn('en')
-  await first.install({ ...cloud, database: 'd1', connectCore: false })
-  const mine = { id: 'mine', provider: 'cloudflare', status: 'connected', scopes: [], credentials: { api_key: 'customer-key' } }
-  core.connectors = [structuredClone(mine)]
-  for (let repair = 0; repair < 3; repair++) {
-    const next = create()
-    await next.signIn('en')
-    await next.install({ ...next.saved, connectCore: true })
-    assert.deepEqual(core.connectors, [mine])
+  // The installer saved none, or the customer deleted the one it saved.
+  for (const connectCore of [false, true]) {
+    const { create, core } = await world()
+    const first = create()
+    await first.signIn('en')
+    await first.install({ ...cloud, database: 'd1', connectCore })
+    shortLived(first)
+    const mine = { id: 'mine', provider: 'cloudflare', status: 'connected', scopes: [], credentials: { api_key: 'customer-key' } }
+    core.connectors = [structuredClone(mine)]
+    for (let repair = 0; repair < 3; repair++) {
+      const next = create()
+      await next.signIn('en')
+      await next.install({ ...next.saved, connectCore: true })
+      assert.deepEqual(core.connectors, [mine])
+    }
   }
 })
 

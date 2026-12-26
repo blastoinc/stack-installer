@@ -36,9 +36,9 @@ async function connectCloudflareToCore({ owners, cloudflare, store, urls, accoun
   const listed = await coreCall(owners, urls, accountsPath, { token, sleep, signal })
   if (!listed) return finish(store, 'failed', [])
   const existing = ask('judge.cloudflare', { items: providersOf(listed) })
-  // The scopes are recorded only when this installer saves the connection itself.
-  const found = providersOf(listed).filter(name => name === 'cloudflare').length
-  const ours = Array.isArray(store.state.cloudflareCoreScopes) && found === 1
+  // Core named the connection when this installer saved it. Any other one belongs to the customer.
+  const own = store.state.cloudflareCoreId
+  const ours = Boolean(own) && Array.isArray(listed.accounts) && listed.accounts.some(account => account?.provider === 'cloudflare' && account.id === own)
   const plan = write('text.connectPlan', strings({ wanted: true, linked: store.state.cloudflareCoreLinked === true,
     existing, lasting: store.state.cloudflareCoreLasting === true, ours }))
   if (plan !== 'connect' && plan !== 'renew') {
@@ -56,12 +56,12 @@ async function connectCloudflareToCore({ owners, cloudflare, store, urls, accoun
   const access = await cloudflare.lastingAccess(ui, accountId, scopes)
   if (!access) return finish(store, 'failed', scopes)
   const body = ask('make.connector', { accountId: accountId ?? '', access, scopes })
-  const current = (Array.isArray(listed.accounts) ? listed.accounts : []).find(account => account?.provider === 'cloudflare')
-  const saved = plan === 'renew' && current?.id
-    ? await coreCall(owners, urls, accountsPath + '/' + current.id, { token, sleep, signal, body, method: 'PATCH' })
+  const saved = plan === 'renew'
+    ? await coreCall(owners, urls, accountsPath + '/' + encodeURIComponent(own), { token, sleep, signal, body, method: 'PATCH' })
     : await coreCall(owners, urls, accountsPath, { token, sleep, signal, body })
   const present = saved?.account?.provider === 'cloudflare'
-  if (present) store.update({ cloudflareCoreLinked: true, cloudflareCoreScopes: scopes, cloudflareCoreLasting: true })
+  if (present) store.update({ cloudflareCoreLinked: true, cloudflareCoreScopes: scopes, cloudflareCoreLasting: true,
+    cloudflareCoreId: saved.account.id })
   return finish(store, write('text.connectStatus', { plan, saved: present, present, scopes }), scopes)
 }
 
