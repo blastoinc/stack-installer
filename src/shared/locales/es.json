@@ -290,6 +290,7 @@
   "error.updateCurrent": "Ya tiene la versión más reciente de Blasto.",
   "error.updateBusy": "Blasto ya se está actualizando desde esta computadora. Espere a que termine.",
   "error.updateInterrupted": "La última actualización se detuvo a la mitad. Vuelva primero a la versión anterior y después actualice de nuevo.",
+  "error.tablesUnclear": "Otro programa de esta base de datos MySQL tiene tablas que se parecen a las de Blasto Core, así que no se puede hacer una copia segura. Mueva ese programa a su propia base de datos e inténtelo de nuevo. No se cambió nada.",
   "error.updateNoUndo": "Cloudflare no podría volver atrás después de esta actualización, así que no se inició. No se cambió nada.",
   "error.updateUndone": "La actualización no funcionó, así que se recuperó la versión {version}. Blasto funciona como antes. El registro técnico tiene el motivo.",
   "error.agentSignIn": "Esta actualización necesita que inicie sesión. Abra el instalador en esta computadora y actualice desde allí.",

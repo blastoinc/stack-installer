@@ -290,6 +290,7 @@
   "error.updateCurrent": "You already have the newest version of Blasto.",
   "error.updateBusy": "Blasto is already being updated from this computer. Wait until that is finished.",
   "error.updateInterrupted": "The last update stopped in the middle. Go back to the previous version first, then update again.",
+  "error.tablesUnclear": "Another program in this MySQL database has tables that look like the ones of Blasto Core, so a safe backup is not possible. Move that program to its own database and try again. Nothing was changed.",
   "error.updateNoUndo": "Cloudflare could not go back after this update, so it was not started. Nothing was changed.",
   "error.updateUndone": "The update did not work, so version {version} was brought back. Blasto works as before. The technical log has the reason.",
   "error.agentSignIn": "This update needs a sign-in. Open the installer on this computer and update from there.",

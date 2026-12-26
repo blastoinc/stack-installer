@@ -197,7 +197,7 @@ Host, port and database are fixed once an install has started. A changed user or
 | --- | --- | --- |
 | Cloudflare Workers | The ID of the version that runs | A deployment of that version, with its own settings and secrets |
 | D1 | A Time Travel bookmark. Cloudflare keeps the history for 30 days, or 7 on the free plan | Restore to the bookmark |
-| MySQL outside the server | A copy of the tables of the apps in `backups/`. Other tables in the same database are never read | The rows return in one transaction for each app |
+| MySQL outside the server | A copy of the tables of the apps in `backups/`. Other tables in the same database are never read | A table that the new version changed first gets its old definition back. Then the rows return in one transaction for each app |
 | Your own server | The apps stop, then every volume and the Compose files are copied to `backups/` | The Compose files return, and the volumes if needed |
 | Admin, Bots and Pulse | A note in the app itself, `POST /api/recovery/snapshots` | `POST /api/recovery/rollback` |
 

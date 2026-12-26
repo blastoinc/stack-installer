@@ -406,3 +406,25 @@ test('an update of a server keeps keys that only the environment of the install 
   later.log('key sk-kept-1')
   assert.match(fs.readFileSync(later.logFile, 'utf8'), /key \[hidden\]/)
 })
+
+test('only the package variant for the chosen database decides whether an update can be taken back', async () => {
+  const place = await installed(cloud)
+  const { updates } = place.installer
+  const pack = (d1, hyperdrive) => ({ manifest: { variants: { hyperdrive: { config: { migrations: hyperdrive } }, d1: { config: { migrations: d1 } } } } })
+  updates.installer.step = async () => {}
+  for (const [d1, hyperdrive, asked] of [[[{ tag: 'v2' }], [], true], [[], [{ tag: 'v2' }], false]]) {
+    let questions = 0
+    await updates.prepare({ packs: { bots: pack(d1, hyperdrive) } }, async () => { questions++; return true })
+    assert.equal(questions > 0, asked)
+  }
+})
+
+test('an install from before the choices for files and email is updated with the defaults of a repair', async () => {
+  const place = await installed(server)
+  const { store } = place.installer
+  const { storage, storageDir, fileServers, email, safetyMode, ...first } = store.state.install
+  store.update({ install: first, emailDelivery: undefined })
+  assert.equal((await place.create({ run: keepsCopies(place) }).update()).version, '1.1.0')
+  store.reload()
+  assert.deepEqual([store.state.install.storage, store.state.emailDelivery], ['local', { provider: 'later' }])
+})

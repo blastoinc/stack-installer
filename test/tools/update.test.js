@@ -87,6 +87,8 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
     const all = async () => (await db.query(`SELECT *, small + 0E0 AS exact FROM ${table} ORDER BY id`))[0]
     const before = await all(), file = path.join(tempDir(), 'mysql.jsonl.gz')
     assert.equal(before.length, 453)
+    const created = async name => (await db.query('SHOW CREATE TABLE ' + name))[0][0]['Create Table']
+    const definitions = await Promise.all([table, 'pulse_meta'].map(created))
     await dumpMysql(db, file)
     assert.equal(fs.statSync(file).mode & 0o777, 0o600)
 
@@ -94,6 +96,7 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
     await db.query(`UPDATE ${table} SET body = 'changed'`)
     await db.query(insert, [Buffer.from('later'), 'saved after the update', ...Array(10).fill(null)])
     await db.query(`ALTER TABLE ${table} ADD COLUMN added INT NOT NULL DEFAULT 7`)
+    await db.query(`ALTER TABLE ${table} DROP COLUMN amount`)
     await db.query("UPDATE pulse_meta SET value = 'changed' WHERE part > 0")
     await db.query("INSERT INTO shop_orders (note) VALUES ('keep me')")
 
@@ -104,9 +107,15 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
     await assert.rejects(restoreMysql(db, file + '.missing'), { code: 'ENOENT' })
     assert.deepEqual(await all(), changed)
 
+    await db.query('RENAME TABLE pulse_meta TO pulse_meta_new')
     await restoreMysql(db, file)
-    assert.deepEqual((await all()).map(({ added, ...row }) => { assert.equal(added, 7); return row }), before)
+    assert.deepEqual(await all(), before)
     assert.deepEqual(await metas(), metaBefore)
+    assert.deepEqual(await Promise.all([table, 'pulse_meta'].map(created)), definitions)
+    // Again, as after a restore that stopped in the middle, and now without a change to any definition.
+    await db.query(`DELETE FROM ${table} LIMIT 100`)
+    await restoreMysql(db, file)
+    assert.deepEqual(await all(), before)
     assert.equal((await db.query('SELECT note FROM shop_orders'))[0][0].note, 'keep me')
   } finally {
     await db?.end().catch(() => {})

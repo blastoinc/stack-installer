@@ -115,14 +115,23 @@ export function undoSteps(): Names { return { items: ["restore"] }; }
 export function appTables(app: string, names: string[]): Names {
     const known = d1Tables(app).items;
     if (known.every(name => !name.startsWith("_"))) { return { items: known.filter(name => names.includes(name)) }; }
+    let sets: Names[] = [];
     for (const name of names) {
         if (name.endsWith(known[0])) {
             const start = name.stripSuffix(known[0]);
             const found = known.map(ending => start + ending);
-            if (found.every(item => names.includes(item))) { return { items: found }; }
+            if (found.every(item => names.includes(item))) { sets.push({ items: found }); }
         }
     }
-    return { items: [] };
+    return sets.length === 1 ? sets[0] : { items: [] };
+}
+
+/// Whether tables of another program look like the ones of an app. A backup could then copy, and a way back overwrite, the wrong ones.
+export function tablesUnclear(app: string, names: string[]): boolean {
+    const known = d1Tables(app).items;
+    if (known.every(name => !name.startsWith("_"))) { return false; }
+    const starts = names.filter(name => name.endsWith(known[0])).map(name => name.stripSuffix(known[0]));
+    return starts.filter(start => known.every(ending => names.includes(start + ending))).length > 1;
 }
 
 /// The volumes with data. The gateway keeps only certificates, which it can request again.
