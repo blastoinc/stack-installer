@@ -91,5 +91,28 @@
   },
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
   "i18n": "spec/i18n.blastospec",
-  "theme": "spec/theme.blastospec"
+  "theme": "spec/theme.blastospec",
+  "cloudflareCore": {
+    "when": "Cloudflare install, after Core is ready",
+    "optIn": { "default": true, "label": "Also connect Cloudflare to Blasto Core" },
+    "authorization": "CORE_API_TOKEN",
+    "connectorKey": "BLASTO_CONNECTOR_KEY",
+    "connectorKeySource": "created once. An install from before this key uses CORE_SECRET_KEY, so sign-ins saved in Core stay readable. A repair never sends the key again when the Core Worker already has one, because the customer may have changed it",
+    "accountId": "sent only when it is 32 hexadecimal characters",
+    "scopes": "records the Cloudflare permissions this sign-in can use",
+    "existing": "does not replace a lasting Cloudflare connection already in Core, or a connection the customer added",
+    "disconnect": "a repair does not restore a connection the customer removed",
+    "failure": "warn and finish the stack install",
+    "token": "a lasting Cloudflare API token. A Wrangler browser sign-in is not saved, because it expires. A repair replaces a short-lived sign-in that this installer saved earlier, and only when Core still has the same connection ID"
+  },
+  "consumes": [
+    {
+      "service": "core",
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/connectors/accounts" },
+        { "method": "POST", "path": "/api/connectors/accounts" },
+        { "method": "PATCH", "path": "/api/connectors/accounts/:id" }
+      ]
+    }
+  ]
 }

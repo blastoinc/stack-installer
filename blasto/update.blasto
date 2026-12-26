@@ -10,9 +10,6 @@ import { sha256 } from "./account.blasto";
 export interface Statement { schema: string; version: string; packages: Map<string, string>; images: Map<string, string>; }
 /// `signed` tells whether the signature belongs to the pinned key, and `offered` is the version that the account service named.
 export interface ReleaseIn { signed: boolean; offered: string; target: string; statement: Statement; }
-/// The last change of the storage classes of an app that Cloudflare has carried out, and the last one in a package. Both are
-/// empty for an app without storage classes.
-export interface StepsIn { installed: string; offered: string; }
 
 export function releaseSchema(): string { return "blasto.stack.release.v1"; }
 
@@ -62,19 +59,16 @@ export function versionOrder(installed: string, offered: string): string {
     return "same";
 }
 
-/// Cloudflare refuses to go back to a version from before a change of the storage classes.
-export function canGoBack(input: StepsIn): boolean {
-    return input.installed === input.offered;
-}
+/// Cloudflare refuses to go back to a version from before a change of the storage classes. `installed` is the last change that
+/// Cloudflare has carried out, and `offered` the last one in a package. Both are empty for an app without storage classes.
+export function canGoBack(installed: string, offered: string): boolean { return installed === offered; }
 
-/// What is known before an update or a way back. `version` is empty when there is nothing, and `offered` before the release is known.
-export interface MayIn { interrupted: boolean; version: string; offered: string; }
-
-/// An update that stopped in the middle goes back first. Only a newer release may follow.
-export function mayUpdate(input: MayIn): string {
-    if (input.version === "") { return stop("nothingInstalled"); }
-    if (input.interrupted) { return stop("updateInterrupted"); }
-    if (input.offered !== "" && versionOrder(input.version, input.offered) !== "newer") { return stop("updateCurrent"); }
+/// An update that stopped in the middle goes back first. Only a newer release may follow. `version` is empty when nothing is
+/// installed, and `offered` before the release is known.
+export function mayUpdate(interrupted: boolean, version: string, offered: string): string {
+    if (version === "") { return stop("nothingInstalled"); }
+    if (interrupted) { return stop("updateInterrupted"); }
+    if (offered !== "" && versionOrder(version, offered) !== "newer") { return stop("updateCurrent"); }
     return "true";
 }
 
@@ -87,14 +81,13 @@ export function updateProblem(event: string): string {
     return stop("undoIncomplete");
 }
 
-export function mayUndo(input: MayIn): string { return input.version === "" ? stop("undoNothing") : "true"; }
+export function mayUndo(version: string): string { return version === "" ? stop("undoNothing") : "true"; }
 
 /// Whether an app runs and can use its data. An app that asks a stranger to sign in also runs. An app in safe mode found data
 /// that it cannot use.
-export interface HealthIn { status: i64; safe: boolean; open: boolean; }
-export function healthy(input: HealthIn): boolean {
-    if (input.safe) { return false; }
-    return input.status >= 200 && input.status < 300 || input.open && (input.status === 401 || input.status === 403);
+export function healthy(status: u32, safe: boolean, open: boolean): boolean {
+    if (safe) { return false; }
+    return status >= 200 && status < 300 || open && (status === 401 || status === 403);
 }
 
 /// The steps that the front ends show for an update.

@@ -38,7 +38,7 @@ class Updates {
   /** The current release from the account service, with only what Blasto signed. */
   async grant() {
     const { result, license } = this.store.state
-    ask('judge.mayUpdate', { interrupted: false, version: result?.version ?? '', offered: '' })
+    ask('judge.mayUpdate', strings({ interrupted: false, version: result?.version ?? '', offered: '' }))
     const { target, email } = result
     const key = this.store.secrets.licenseKey
     const { account } = this.installer
@@ -90,7 +90,7 @@ class Updates {
   install(work) {
     return this.locked(async () => {
       const { result } = this.store.state
-      ask('judge.mayUpdate', { interrupted: this.status?.interrupted === true, version: result?.version ?? 'new', offered: '' })
+      ask('judge.mayUpdate', strings({ interrupted: this.status?.interrupted === true, version: result?.version ?? 'new', offered: '' }))
       const next = await work()
       // The backup belongs to another version now, so nothing leads back to it any more.
       if (result && result.version !== next.version) this.store.update({ update: undefined })
@@ -102,7 +102,7 @@ class Updates {
   update({ confirm = kind => this.installer.ui.confirm(kind, {}) } = {}) {
     return this.locked(async () => {
       const { state } = this.store
-      const may = offered => ask('judge.mayUpdate', { interrupted: this.status?.interrupted === true, version: state.result?.version ?? '', offered })
+      const may = offered => ask('judge.mayUpdate', strings({ interrupted: this.status?.interrupted === true, version: state.result?.version ?? '', offered }))
       may('')
       const { target, database } = state.install
       const grant = await this.grant()
@@ -135,7 +135,7 @@ class Updates {
   /** Goes back to the release before the last update, or finishes an interrupted one that way. */
   undo() {
     return this.locked(async () => {
-      ask('judge.mayUndo', { interrupted: this.status?.interrupted === true, version: this.status?.undo?.version ?? '', offered: '' })
+      ask('judge.mayUndo', strings({ version: this.status?.undo?.version ?? '' }))
       this.changing = true
       try { await (this.store.state.update.phase === 'preparing' ? this.abandon() : this.restore()) } finally { this.changing = false }
       return this.installer.result
@@ -152,7 +152,7 @@ class Updates {
       this.final = deployed[workerName(retired)] === true
       for (const [id, pack] of Object.entries(packs)) if (deployed[workerName(id)]) {
         const installed = await this.cloudflare.storageTag(install.accountId, workerName(id))
-        if (!ask('judge.goBack', { installed, offered: lastStep(pack, install.database) })) this.final = true
+        if (!ask('judge.goBack', strings({ installed, offered: lastStep(pack, install.database) }))) this.final = true
       }
       if (this.final && !await confirm('noUndo')) throw problem('declined')
     }

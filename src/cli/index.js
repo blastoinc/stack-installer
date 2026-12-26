@@ -84,6 +84,9 @@ function showResult(ui, t, result) {
   ui.print('\n' + t('finish.body'))
   ui.print(`  ${t('finish.user')}: ${email}\n  ${t('finish.password')}: ${password}`)
   ui.print(t('finish.keep'))
+  if (result.cloudflareCore?.status === 'connected' || result.cloudflareCore?.status === 'kept') ui.print('\n' + t('finish.cloudflareCore'))
+  if (result.cloudflareCore?.status === 'partial') ui.print('\n' + t('finish.cloudflarePartial'))
+  if (result.cloudflareCore?.status === 'failed') ui.print('\n' + t('finish.cloudflareFailed'))
   if (commandCenterClosed(result)) ui.print('\n' + t('finish.commandCenter'))
   ui.print('\n' + t('finish.node') + '\n' + t('finish.nodeBody') + '\n  ' + nodeCommand(urls) + '\n  https://blasto.dev/node/')
 }
@@ -140,6 +143,9 @@ async function gather({ ui, t, installer, options }) {
       }
       choice.domain = await ui.pick(t('domain.title') + '\n' + t('domain.body'), domains.map(({ name }) => ({ value: name, label: name })))
     }
+    choice.connectCore = options.yes ? true
+      : ((await ui.ask('\n' + t('connectCore.ask') + ' (' + t('cli.default', { number: t('cli.yes') }) + '):')) || t('cli.yes'))
+        .toLowerCase().startsWith(t('cli.yes'))
   } else if (!choice.domain && !options.local) {
     const local = await ui.pick(t('domain.localTitle'), [
       { value: true, label: t('domain.local'), hint: t('domain.localHint') },
@@ -332,6 +338,8 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     if (choice.storageDir) ui.print(`    ${choice.storageDir}`)
     if (choice.mysql) ui.print(`    ${t('mysql.' + choice.mysql.encryption)}`)
     ui.print(`  ${t('review.email')}: ${t('email.' + (choice.email?.provider ?? 'later'))}`)
+    if (choice.target === 'cloudflare')
+      ui.print(`  ${t('review.connectCore')}: ${t(choice.connectCore === false ? 'review.connectCoreNo' : 'review.connectCoreYes')}`)
     if (safetyMode) ui.print(t('review.safety', { mode: safetyMode }))
     ui.print(`  ${t('review.addresses')}:`)
     for (const { id } of services) ui.print('    ' + urls[id])
