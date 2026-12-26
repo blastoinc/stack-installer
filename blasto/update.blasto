@@ -60,8 +60,11 @@ export function versionOrder(installed: string, offered: string): string {
 }
 
 /// Cloudflare refuses to go back to a version from before a change of the storage classes. `installed` is the last change that
-/// Cloudflare has carried out, and `offered` the last one in a package. Both are empty for an app without storage classes.
-export function canGoBack(installed: string, offered: string): boolean { return installed === offered; }
+/// Cloudflare has carried out, and `offered` the last one in a package. Both are empty for an app without storage classes. An
+/// update removes the sign-in of its own that only the oldest Command Center has, together with its storage.
+export function canGoBack(app: string, installed: string, offered: string): boolean {
+    return app !== "command-center-identity" && installed === offered;
+}
 
 /// An update that stopped in the middle goes back first. Only a newer release may follow. `version` is empty when nothing is
 /// installed, and `offered` before the release is known.

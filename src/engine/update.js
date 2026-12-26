@@ -60,29 +60,45 @@ class Updates {
 
   /** Only one program may change the stack at a time. A lock whose program has ended does not count. */
   async locked(work) {
-    const file = this.store.path('update.lock')
-    fs.mkdirSync(this.store.dir, { recursive: true, mode: 0o700 })
     if (this.busy) throw problem('running')
-    for (let attempt = 0; ; attempt++) {
-      try { fs.writeFileSync(file, String(process.pid), { flag: 'wx', mode: 0o600 }); break } catch (error) {
-        if (error.code !== 'EEXIST') throw error
-        if (attempt || this.running(file)) throw problem('running')
-        fs.rmSync(file, { force: true })
-      }
-    }
-    // Another program may have changed the stack since this one started.
-    this.store.reload()
     this.busy = true
-    try { return await work() } finally {
-      this.busy = false
-      fs.rmSync(file, { force: true })
+    try {
+      const file = this.store.path('update.lock')
+      await this.lock(file)
+      try {
+        // Another program may have changed the stack since this one started.
+        this.store.reload()
+        return await work()
+      } finally { fs.rmSync(file, { force: true }) }
+    } finally { this.busy = false }
+  }
+
+  async lock(file) {
+    fs.mkdirSync(this.store.dir, { recursive: true, mode: 0o700 })
+    const own = String(process.pid)
+    const take = () => {
+      try { fs.writeFileSync(file, own, { flag: 'wx', mode: 0o600 }) } catch (error) {
+        if (error.code === 'EEXIST') return false
+        throw error
+      }
+      return true
     }
+    if (take()) return
+    if (this.running(file)) throw problem('running')
+    fs.rmSync(file, { force: true })
+    if (!take()) throw problem('running')
+    // Two programs can find the same old lock. The second one then removes the new lock of the first.
+    await new Promise(resolve => setTimeout(resolve, 200))
+    if (!fs.existsSync(file) || fs.readFileSync(file, 'utf8') !== own) throw problem('running')
   }
 
   /** Whether the program that wrote a lock still runs. After a restart of the computer the same number means another program. */
   running(file) {
-    const pid = Number(fs.readFileSync(file, 'utf8'))
-    if (!pid || pid === process.pid || fs.statSync(file).mtimeMs < Date.now() - os.uptime() * 1000) return false
+    if (!fs.existsSync(file)) return false
+    const text = fs.readFileSync(file, 'utf8'), { mtimeMs } = fs.statSync(file), pid = Number(text)
+    // A new lock is empty for a moment.
+    if (!text) return mtimeMs > Date.now() - 10000
+    if (!pid || pid === process.pid || mtimeMs < Date.now() - os.uptime() * 1000) return false
     try { return process.kill(pid, 0) } catch (error) { return error.code === 'EPERM' }
   }
 
@@ -154,11 +170,10 @@ class Updates {
   async prepare({ packs }, confirm) {
     if (packs) {
       const { install, deployed } = this.store.state
-      // The update removes a Worker that only the oldest version needs, together with its storage.
-      this.final = deployed[workerName(retired)] === true
+      this.final = deployed[workerName(retired)] === true && !ask('judge.goBack', strings({ app: retired }))
       for (const [id, pack] of Object.entries(packs)) if (deployed[workerName(id)]) {
         const installed = await this.cloudflare.storageTag(install.accountId, workerName(id))
-        if (!ask('judge.goBack', strings({ installed, offered: lastStep(pack, install.database) }))) this.final = true
+        if (!ask('judge.goBack', strings({ app: id, installed, offered: lastStep(pack, install.database) }))) this.final = true
       }
       if (this.final && !await confirm('noUndo')) throw problem('declined')
     }
