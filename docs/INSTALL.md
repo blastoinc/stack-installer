@@ -122,6 +122,16 @@ Files that you keep in a folder you chose, or in R2, S3, Azure or Google storage
 
 Blasto never signs in to your Cloudflare account or your server for an update. Everything runs from your computer.
 
+### Update from Blasto Core
+
+You can also update from the **System** page of Blasto Core. Turn it on once: choose **Allow updates from Core** in the installer, or run `blasto-stack agent on`. It is off until you do.
+
+A small program then starts together with your user account and asks your own Core every half minute whether it should do something. Nobody can connect to your computer through it. It only updates, goes back or looks for a new version, and it only installs releases that Blasto signed. It uses the Cloudflare or Docker access that is already on this computer. **Stop allowing updates from Core**, or `blasto-stack agent off`, ends it.
+
+**Install updates automatically** is a second switch in Core, also off until you turn it on. Updates then start between 2 and 5 in the morning, in the time zone of this computer. The computer has to be on. A version that did not work, or that you went back from, is not installed again by itself. An update that Cloudflare could not take back always waits for you.
+
+On a Mac, the app must be in Applications. On Linux, use the `.deb` file. The AppImage cannot start by itself.
+
 ## If something stops
 
 Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev. Passwords and keys the installer knows are removed from the log.

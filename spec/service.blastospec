@@ -87,6 +87,13 @@
       "apps": "POST /api/recovery/snapshots in Admin, Bots and Pulse", "folder": "backups, readable by this user only", "kept": 1 },
     "failure": "The previous release comes back by itself. An interrupted update can only go back.",
     "undo": ["programs", "the note of the app itself", "the backup of the data, only when an app cannot use what is saved now"],
+    "fromCore": {
+      "rules": "blasto/agent.blasto", "commands": ["agent on", "agent off", "agent"], "default": "off", "reportSeconds": 30, "releaseCheckHours": 6,
+      "report": "POST /api/update/stack/report in Core, with the service token of the install", "actions": ["update", "undo", "check"],
+      "automatic": "A switch in Core, off by default. Starts between 2 and 5 in the morning local time.",
+      "never": ["a version that failed or that somebody went back from", "an update that cannot be taken back", "a step that needs a sign-in"],
+      "startsWith": { "darwin": "launchd", "linux": "systemd", "win32": "Run list of the user" }
+    },
     "access": "Runs on the computer that installed the stack with the sign-in that is already there. Blasto gets no access."
   },
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },

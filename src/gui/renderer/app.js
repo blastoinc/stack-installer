@@ -57,7 +57,7 @@ function show(draw, step) {
       if (index === step) item.setAttribute('aria-current', 'step')
       return item
     }))
-    screen.replaceChildren(...[draw()].flat().filter(Boolean))
+    screen.replaceChildren(...[draw()].flat(Infinity).filter(Boolean))
   }
   render()
   screen.focus()
@@ -102,7 +102,7 @@ function welcome() {
     heading('welcome.title'), text('welcome.body'), text('welcome.need'),
     actions(button('action.start', signIn, 'primary'),
       info.finished && button('action.showSignIn', async () => finish(await call('result')))),
-    info.update ? updateCard() : el('div', { className: 'card' }, text('welcome.noAccount'), button('action.signUp', () => call('open', 'signUp'))),
+    info.update ? [updateCard(), remoteCard()] : el('div', { className: 'card' }, text('welcome.noAccount'), button('action.signUp', () => call('open', 'signUp'))),
   ])
 }
 
@@ -113,6 +113,17 @@ function updateCard() {
     interrupted ? text('update.interrupted', { version: undo?.version }) : text('update.installed', { version: installed }),
     actions(!interrupted && button('update.check', checkUpdate, 'primary'),
       undo && button('update.undo', confirmUndo, interrupted ? 'primary' : '', { version: undo.version })))
+}
+
+/** Whether Core may start updates here. */
+function remoteCard() {
+  const on = info.remote
+  return el('div', { className: 'card' }, el('h2', {}, t('remote.title')), text(on ? 'remote.on' : 'remote.off'),
+    actions(button(on ? 'remote.turnOff' : 'remote.turnOn', () => attempt(async () => {
+      await call('remote', !on)
+      await refreshed()
+      welcome()
+    }, { back: welcome, waiting: 'remote.title' }))))
 }
 
 const refreshed = async () => { info = { ...await call('info'), language: info.language } }

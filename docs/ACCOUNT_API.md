@@ -70,6 +70,29 @@ An installed copy asks for the current release with its own license, so nobody h
 
 The signature is Ed25519 over the exact bytes of `statement`. Admin passes both on without reading them. The installer verifies them with the public key in `blasto/update.blasto`, requires every part for its target, and takes the version, hashes and images only from `statement`. Once that key is set, new installs from the account service need the signature too.
 
+## Updates from Core: `POST /api/update/stack/report`
+
+This one goes to the customer's own Core, not to the account service. The header is `Authorization: Bearer` with the service token that the installer created for that Core.
+
+The installer sends the first three fields after an install, an update and a way back. While the owner allows updates from Core, a program in the background sends all of them every 30 seconds:
+
+```json
+{
+  "installed": "1.0.0", "target": "cloudflare|on-premise", "undo": "version to go back to, or empty",
+  "agent": true, "offered": "1.1.0", "state": "idle|checking|updating|undoing", "step": "core", "problem": "", "handled": "ID of the last request"
+}
+```
+
+- `step` is empty or one of `download`, `backup`, `core`, `admin`, `bots`, `pulse`, `vibe`, `command-center`, `verify` and `restore`.
+- `problem` is empty or one of `updateUndone`, `updateNoUndo`, `undoIncomplete`, `updateBusy`, `dockerMissing`, `dockerStopped`, `agentSignIn` and `failed`.
+- `"agent": false` says that the program was turned off.
+
+```json
+{ "request": { "id": "ID", "action": "update|undo|check" }, "automatic": false }
+```
+
+`request` is `null` when nobody asked for anything. Core sends the same request until `handled` has its ID, and drops it after an hour. `automatic` is the switch in Core. The answer never holds a version, an address or a command. Errors: `400` for unknown values, `401` for a wrong token and `404` from a Core that is too old. The installer goes on without Core in each case.
+
 ## Without the service
 
 Blasto staff can test a full install with a file that holds the `data` of the fetch answer. Packages may use `"file": "/path/core.tgz"` in place of `url`. Keep this file private and never give it to customers.

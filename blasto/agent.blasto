@@ -1,0 +1,70 @@
+/// Updates that Blasto Core asks for. The computer that installed the stack asks Core every half minute, so nothing outside
+/// can reach it. Core can only choose between the actions here, and only a release that Blasto signed is ever installed.
+
+import { stop } from "./json.blasto";
+
+/// What the computer knows when it decides. `request` is what Core asks for and `handled` tells whether it was done before.
+/// `refused` is the last version that did not work or needs an answer from a person, and `takenBack` the
+/// one that somebody went back from. `rested` tells whether the
+/// last automatic try is an hour ago, and `hour` is the local time.
+export interface AgentIn {
+    interrupted: boolean; request: string; handled: boolean; undo: boolean; newer: boolean; automatic: boolean;
+    offered: string; refused: string; takenBack: string; rested: boolean; hour: i64;
+}
+
+/// "restore", "update", "undo", "check" or "wait". An update that stopped in the middle goes back before anything else happens.
+export function agentAction(input: AgentIn): string {
+    if (input.interrupted) { return "restore"; }
+    if (!input.handled) {
+        if (input.request === "update") { return "update"; }
+        // With nothing to go back to, a look for a release still answers the request.
+        if (input.request === "undo") { return input.undo ? "undo" : "check"; }
+        if (input.request === "check") { return "check"; }
+    }
+    // Nobody who went back to an older version wants the newer one again the next night.
+    const wanted = input.offered !== input.refused && input.offered !== input.takenBack;
+    if (input.automatic && input.newer && wanted && input.rested && quietHour(input.hour)) { return "update"; }
+    return "wait";
+}
+
+/// Whether an action answers the request, so that it never runs again. Going back after an interrupted update answers only a
+/// request to go back. Any other request waits for the next round.
+export function requestDone(action: string, request: string): boolean { return action !== "restore" || request === "undo"; }
+
+/// Automatic updates start at night, because the apps can be away for a few minutes.
+export function quietHour(hour: i64): boolean { return hour >= 2 && hour < 5; }
+
+/// How often the computer asks Core, how often it looks for a release and when it looks again after that failed, in seconds.
+export function reportSeconds(): i64 { return 30; }
+export function releaseSeconds(): i64 { return 21600; }
+export function retrySeconds(): i64 { return 600; }
+
+/// The reasons that Core has a sentence for. Everything else is "failed", and the log on the computer has the details.
+export function agentProblem(code: string): string {
+    if (code === "") { return ""; }
+    if (["updateUndone", "updateNoUndo", "undoIncomplete", "updateBusy", "dockerMissing", "dockerStopped"].includes(code)) { return code; }
+    if (["agentSignIn", "cloudflareSignIn", "cloudflareNoAccount", "mysqlLogin", "signInFirst", "licenseRefused", "noLicense"].includes(code)) {
+        return "agentSignIn";
+    }
+    return "failed";
+}
+
+/// The network can be away for a moment, so a look for a release that nobody asked for reports only what needs a person.
+export function lookProblem(code: string): string {
+    const problem = agentProblem(code);
+    return problem === "failed" ? "" : problem;
+}
+
+/// What a person is told when the program could not be turned on, or had to stop for them. The bridge names the event.
+export function agentStop(event: string): string {
+    if (event === "empty") { return stop("nothingInstalled"); }
+    if (event === "running") { return stop("updateBusy"); }
+    if (event === "place") { return stop("agentPlace"); }
+    if (event === "person") { return stop("agentSignIn"); }
+    return stop("agentFailed");
+}
+
+/// After these, the same version is not tried again by itself.
+export function versionRefused(problem: string): boolean {
+    return ["updateUndone", "updateNoUndo", "undoIncomplete"].includes(problem);
+}

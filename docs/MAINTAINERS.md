@@ -203,8 +203,21 @@ Host, port and database are fixed once an install has started. A changed user or
 
 The way back keeps what people saved since the update when it can. First only the programs go back. If every app is healthy, that is all. Otherwise the apps that can go back to their own note. Only if an app still does not run or reports safe mode does the backup of the data return, and changes since then are lost. A refused sign-in or an open checklist never brings it back.
 
+### Updates from Core
+
+`src/engine/agent.js` runs on the computer that installed the stack, when its owner turned that on. It sends `POST /api/update/stack/report` to Core every 30 seconds, with the service token that the installer already has. The answer is `{ "request": { "id", "action" } | null, "automatic": true | false }`, and `blasto/agent.blasto` decides what to do with it. An action is `update`, `undo` or `check`, never a command, an address or a version. A request runs once, because its ID is saved in `agent.json` before the work starts. Only the program writes that file. The choice of the owner is the file `agent.on`, which the program never writes. The program goes back first when an update stopped in the middle. It has no screen, so it stops where a person is needed and reports the reason.
+
+| System | How it starts |
+| --- | --- |
+| macOS | `~/Library/LaunchAgents/dev.blasto.stack.updates.plist` |
+| Linux | `~/.config/systemd/user/blasto-stack-updates.service`, or `/etc/systemd/system` for root |
+| Windows | The `Run` list of the user in the registry. The app runs without a window |
+
+The installer also reports the version once after each install, update and way back, so that Core can show it without the program.
+
 Limits:
 
+- Nothing in the background has run on a real Mac or Windows computer yet. The tests check the files and commands.
 - Cloudflare cannot go back to a version from before a change of Durable Object classes, or to the oldest one that had its own sign-in Worker. The installer compares the last migration that Cloudflare reports with the package, and asks for a clear yes first. Avoid such a change, or release it on its own.
 - Files in R2, S3, Azure or Google storage and in a folder that the customer chose are not copied. Apps only add files there.
 - State that an app keeps only in its Durable Object is not in the backup. The committed records of every app are in D1 or MySQL.
