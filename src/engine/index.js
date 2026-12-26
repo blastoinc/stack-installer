@@ -17,6 +17,7 @@ const { storages, installDefaults, chosenStorage: storageFor, normalizeStorage, 
 const { trustedRelease } = require('./release')
 const { Updates } = require('./update')
 const { Email, providers, publicEmail, template } = require('./email')
+const { wantsConnectCore, prepareConnectorKey, connectCloudflareToCore } = require('./connectors')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
 const { targets, databases, artifacts: workers, releaseKey: pinnedKey, cloudNames } = constants()
@@ -65,6 +66,7 @@ class Installer {
     const installer = this
     const signal = { get aborted() { return installer.abort.signal.aborted } }
     const pause = sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
+    this.sleep = pause
     const log = text => {
       fs.mkdirSync(this.store.dir, { recursive: true, mode: 0o700 })
       fs.appendFileSync(this.logFile, redact(text) + '\n', { mode: 0o600 })
@@ -214,7 +216,7 @@ class Installer {
     return value
   }
 
-  async install({ target, accountId, domain, database, storage, storageDir, fileServers, email: emailChoice }) {
+  async install({ target, accountId, domain, database, storage, storageDir, fileServers, email: emailChoice, connectCore }) {
     database ??= this.defaults(target).database
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
     const files = normalizeStorage({ storage: this.chosenStorage(storage, target), storageDir, fileServers, target })
@@ -222,7 +224,8 @@ class Installer {
     const plan = await this.check({ target, accountId, domain, ...files })
     if (emailChoice) this.connectEmail({ ...emailChoice, target, domain: plan.domain })
     else if (!this.email.current) this.connectEmail({ provider: 'later', target, domain: plan.domain })
-    const choice = { target, accountId: accountId ?? null, domain: plan.domain, database, ...files }
+    const choice = { target, accountId: accountId ?? null, domain: plan.domain, database, ...files,
+      connectCore: wantsConnectCore(target, connectCore) }
     if (this.saved && !ask('judge.sameInstall', { saved: comparable(this.saved), chosen: comparable(choice) }))
       throw new Stop('installDifferent')
     if (files.storage === 'local') prepareLocalDir(files.storageDir)
@@ -257,7 +260,10 @@ class Installer {
     const apps = ssoApps(target, plan.urls)
 
     if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin, apps, steps })
-    else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps, steps })
+    else {
+      this.store.update({ cloudflareCore: { status: 'skipped', scopes: [] } })
+      await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps, steps })
+    }
     await this.step('verify', async () => {
       // On-premise the vibe-heartbeat container sends the first ones when it starts.
       if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe)
@@ -268,7 +274,8 @@ class Installer {
     this.store.keep('licenseKey', key)
     // Reusing Hyperdrive can skip begin() on upgrades.
     this.store.update({ install: choice, license,
-      result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls } })
+      result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls,
+        cloudflareCore: this.store.state.cloudflareCore ?? { status: 'skipped', scopes: [] } } })
     return this.result
   }
 
@@ -279,7 +286,8 @@ class Installer {
     await this.owners.register(urls, apps)
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, steps }) {
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, connectCore,
+    steps }) {
     const { cloudflare } = this
     // Capture ownership before begin() or deploy() records anything from this attempt.
     const { deployed, hosts: previousHosts } = this.store.state
@@ -325,7 +333,9 @@ class Installer {
       await cloudflare.deployCompanion({ id: 'file-server', accountId, module: 'file-server', nodes,
         settings: { vars: { OBJECT_STORAGE_BACKEND: 'node' }, secrets: { FILE_SERVER_TOKEN: this.store.secret('fileServerToken') } } })
     }
-    const settings = workerSettings({ grant, database: binding, urls, secret: name => this.store.secret(name), storage: files,
+    const keySource = prepareConnectorKey(this.store, await cloudflare.secretNames(accountId, 'core'))
+    const secret = name => name === 'connectorKey' && keySource === 'worker' ? '' : this.store.secret(name)
+    const settings = workerSettings({ grant, database: binding, urls, secret, storage: files,
       email: this.email.current, target: 'cloudflare', accountId, aiKeys: this.aiKeys })
     writePrivate(this.store.path('deploy', 'email.env.example'), template(this.email.current ?? { provider: 'later' }))
     Object.assign(settings.core.vars, safety.core)
@@ -337,6 +347,15 @@ class Installer {
         await cloudflare.deploy({ id: 'core-safety', accountId, pack: packs['core-safety'], database: binding, settings: safety })
         await cloudflare.attach(accountId, 'core-safety', hosts.core, zoneId, { migrateCore })
         await this.prepareCore({ urls, grant, owner, apps })
+        // An update keeps the connection as it is, and never creates a token or asks for a sign-in.
+        if (!steps) try {
+          await connectCloudflareToCore({ owners: this.owners, cloudflare, store: this.store, urls, accountId,
+            wanted: connectCore === true, sleep: this.sleep, signal: this.abort.signal, ui: this.ui })
+        } catch (error) {
+          if (error instanceof Stop && error.code === 'cancelled') throw error
+          this.store.update({ cloudflareCore: { status: 'failed', scopes: [] } })
+          this.log('Cloudflare could not be saved in Blasto Core.')
+        }
       } else {
         // An earlier version put its own sign-in in front of Command Center.
         if (id === 'command-center') await cloudflare.retire(accountId, retired, zoneId)

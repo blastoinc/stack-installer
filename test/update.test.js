@@ -428,3 +428,13 @@ test('an install from before the choices for files and email is updated with the
   store.reload()
   assert.deepEqual([store.state.install.storage, store.state.emailDelivery], ['local', { provider: 'later' }])
 })
+
+test('an update leaves the Cloudflare connection in Core alone and creates no token', async () => {
+  const place = await installed(cloud)
+  const before = place.installer.result.cloudflareCore
+  assert.equal(before.status, 'connected')
+  place.requests.length = 0
+  await place.installer.update()
+  assert.deepEqual(place.installer.result.cloudflareCore, before)
+  assert.deepEqual(place.requests.filter(request => JSON.stringify(request).includes('/user/tokens') || JSON.stringify(request).includes('/api/connectors/')), [])
+})

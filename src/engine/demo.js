@@ -5,6 +5,7 @@ const { chosenStorage: storageFor } = require('./storage')
 const { hostnames, publicUrls } = require('./services')
 const { normalizeServer } = require('./mysql')
 const { normalize, publicEmail } = require('./email')
+const { wantsConnectCore } = require('./connectors')
 
 const { demo } = constants()
 
@@ -56,7 +57,7 @@ class DemoInstaller {
 
   steps(target) { return Installer.prototype.steps.call(this, target) }
 
-  async install({ target, domain, database, storage }) {
+  async install({ target, domain, database, storage, connectCore }) {
     const defaults = installDefaults(target)
     database ??= defaults.database
     storage ??= defaults.storage
@@ -68,7 +69,8 @@ class DemoInstaller {
       await this.wait(900)
       this.ui.step(id, 'done')
     }
-    this.result = { target, database, storage, email: this.user.email, password: demo.password, version: demo.version, urls }
+    this.result = { target, database, storage, email: this.user.email, password: demo.password, version: demo.version, urls,
+      cloudflareCore: { status: wantsConnectCore(target, connectCore) ? 'connected' : 'skipped', scopes: [] } }
     return this.result
   }
 

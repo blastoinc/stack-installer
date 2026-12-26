@@ -11,6 +11,7 @@ const { toolEnv } = require('./run')
 const { composeFile, caddyfile, initSql } = require('./compose')
 const { services, hostnames, dockerHost } = require('./services')
 const { template } = require('./email')
+const { prepareConnectorKey } = require('./connectors')
 
 const portInUse = (port, host) => new Promise(resolve => {
   const server = net.createServer()
@@ -108,6 +109,7 @@ class OnPremise {
     const missing = services.find(({ id }) => !grant.release.images?.[id])
     if (missing) throw new Stop('packageMissing', { app: missing.id })
     const { registry } = grant.release
+    prepareConnectorKey(this.store)
     const secret = name => this.store.secret(name)
     if (!this.store.secrets.vibeHash) {
       const { stdout } = await this.run('docker', ['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: password + '\n' })

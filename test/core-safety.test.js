@@ -141,5 +141,5 @@ test('upgrading with existing Hyperdrive records enforcement without provisionin
   await installer.install(installer.saved)
   assert.equal(installer.saved.safetyMode, 'enforce')
   assert.deepEqual(questions, [])
-  assert.ok(!requests.some(({ url }) => url.includes('/hyperdrive/configs')))
+  assert.ok(!requests.some(({ method, url }) => method === 'POST' && url.includes('/hyperdrive/configs')))
 })

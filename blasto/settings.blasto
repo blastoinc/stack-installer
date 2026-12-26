@@ -3,6 +3,7 @@ import { Names, percent, over, filled } from "./text.blasto";
 import { appIds, appPort, linksFor, ssoApps, ssoSecret, underscored, mysqlCa } from "./catalog.blasto";
 import { StorageIn, objectVars, objectSecrets } from "./storage.blasto";
 import { Mail, MailFor, mailVars, mailSecrets, mailBinding } from "./email.blasto";
+import { connectorSecret } from "./connectors.blasto";
 
 /// The customer's own MySQL server. Without an address the install brings its own. `ca` tells that a certificate file comes along.
 export interface Server {
@@ -18,7 +19,7 @@ export interface SettingsIn {
 
 /// The values an install needs from secrets.json. The bridge creates the missing ones once.
 export function secretNames(target: string, core: string, storage: string, ownServer: boolean): Names {
-    let names = ["inviteService", "coreToken", "coreKey", "coreInvite", "vibeWorkerToken", "vibeBotsToken"];
+    let names = ["inviteService", "coreToken", "coreKey", "coreInvite", "connectorKey", "vibeWorkerToken", "vibeBotsToken"];
     if (target === "cloudflare") { names.push("vibeOwner"); }
     if (target === "on-premise" && !ownServer) { names.push("mysql"); }
     if (storage === "node") { names.push("fileServerToken"); }
@@ -84,7 +85,7 @@ export function workerSecrets(id: string, input: SettingsIn): Map<string, string
     if (id === "core") {
         values.set("CORE_SECRET_KEY", secret(input, "coreKey"));
         values.set("BLASTO_INVITE_CODES", secret(input, "coreInvite"));
-        return over(values, input.aiKeys);
+        return over(over(values, connectorSecret(secret(input, "connectorKey"))), input.aiKeys);
     }
     if (id === "vibe") {
         values.set("VIBE_OWNER_KEY", secret(input, "vibeOwner"));
@@ -193,6 +194,7 @@ export function nodeEnvironment(id: string, input: SettingsIn): Map<string, stri
     if (id === "core") {
         env.set("BLASTO_PUBLIC_URL", urls.get("core") ?? "");
         env.set("CORE_SECRET_KEY", secret(input, "coreKey"));
+        env.set("BLASTO_CONNECTOR_KEY", secret(input, "connectorKey"));
         env.set("BLASTO_ENABLE_LOCAL_WORKER", "false");
         env.set("BLASTO_INVITE_CODES", secret(input, "coreInvite"));
         env.set("BLASTO_DATABASE", input.d1.size === 0 ? "hyperdrive_mysql" : "d1");

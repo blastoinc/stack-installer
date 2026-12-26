@@ -203,7 +203,7 @@ class Owners {
   /** Whether an app runs and can use its data. Works without a sign-in, but some apps then only show that they run. */
   async checkHealth(target, app, urls, owner, apps, { attempts } = {}) {
     const answers = options => this.until(new Stop('verifyFailed', { app }), urls[app], checks[app].health, { ...(attempts && { attempts }), ...options,
-      ready: (status, data) => ask('judge.health', { status, safe: data?.safe_mode === true, open: !options.cookie && !options.authorization }) })
+      ready: (status, data) => ask('judge.health', strings({ status, safe: data?.safe_mode === true, open: !options.cookie && !options.authorization })) })
       // An app that asks for a license runs. Neither another version nor older data would change that.
       .catch(error => { if (error.code !== 'licenseRefused') throw error })
     if (target === 'on-premise' && app === 'vibe') return void await answers({ authorization: basicAuth(owner) })
