@@ -12,7 +12,7 @@ const { OwnMysql, cloudflareProblem } = require('./mysql')
 const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
-const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
+const { retired, services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
 const { storages, installDefaults, chosenStorage: storageFor, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { trustedRelease } = require('./release')
 const { Updates, lastSteps } = require('./update')
@@ -301,7 +301,7 @@ class Installer {
         await this.prepareCore({ urls, grant, owner, apps })
       } else {
         // An earlier version put its own sign-in in front of Command Center.
-        if (id === 'command-center') await cloudflare.retire(accountId, 'command-center-identity', zoneId)
+        if (id === 'command-center') await cloudflare.retire(accountId, retired, zoneId)
         await cloudflare.attach(accountId, id, hosts[id], zoneId)
         await this.owners.open(id, urls, owner)
       }

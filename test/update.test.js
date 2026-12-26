@@ -149,6 +149,42 @@ test('an update that Cloudflare cannot take back needs a clear yes', async () =>
   assert.deepEqual(deploys(place), [])
   await place.installer.update()
   assert.deepEqual(place.questions, [['noUndo', {}]])
+  assert.equal(place.create().updateStatus.undo, null)
+  await assert.rejects(place.create().undo(), code('undoNothing'))
+})
+
+test('an update that removes the sign-in Worker of the oldest version needs a clear yes too', async () => {
+  const place = await installed(cloud), name = 'blasto-command-center-identity'
+  const { store } = place.installer
+  store.update({ deployed: { ...store.state.deployed, [name]: true } })
+  place.deployed.push(name)
+  await assert.rejects(place.create().updates.update({ confirm: async () => false }), code('updateNoUndo'))
+  assert.ok(place.deployed.includes(name))
+  await place.create().update()
+  assert.deepEqual([place.questions.length, place.deployed.includes(name), name in place.create().store.state.update.backup.workers], [1, false, false])
+})
+
+test('an expired license does not bring back older data', async () => {
+  let expired = false
+  const place = await installed(cloud, { answer: ({ app, url }) => expired && app === 'bots' && url.pathname === '/api/health' ? json({}, 402) : undefined })
+  await place.installer.update()
+  expired = true
+  assert.equal((await place.create().undo()).version, '1.0.0')
+  assert.ok(!place.requests.some(({ url }) => url.includes('time_travel/restore')))
+})
+
+test('a server that does not start again after a failed backup can still be started later', async () => {
+  const place = await installed(server)
+  const { Stop } = require('../src/engine')
+  const run = async (command, args, options) => {
+    if (args.includes('up') || args.join(' ').includes('core-data')) throw new Stop('toolFailed', { tool: command })
+    return place.create().shared.run(command, args, options)
+  }
+  await assert.rejects(place.create({ run }).update(), code('startFailed'))
+  const again = place.create()
+  assert.equal(again.updateStatus.interrupted, true)
+  await again.undo()
+  assert.deepEqual([compose(place).at(-1), again.updateStatus.interrupted, again.updateStatus.undo], ['up', false, null])
 })
 
 test('an interrupted update can only go back', async () => {

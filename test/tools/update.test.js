@@ -66,7 +66,13 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
       await wait(1)
     }
     const table = 'pulse_kv'
-    await db.query('CREATE TABLE pulse_meta (id INT PRIMARY KEY)')
+    // A key of text and a number, in an order that differs from the bytes, over several steps of the copy.
+    await db.query('CREATE TABLE pulse_meta (name VARCHAR(20) NOT NULL, part BIGINT NOT NULL, at DATETIME(3) NOT NULL, value TEXT, PRIMARY KEY (name, part, at))')
+    const meta = Array.from({ length: 1001 }, (_, i) => [['a', 'B', 'é', 'z', "it's"][i % 5], (BigInt(i % 50) * 1000000000000000000n / 6n).toString(), `2026-01-01 00:00:${String(i % 60).padStart(2, '0')}.${String(i % 1000).padStart(3, '0')}`, 'v' + i])
+    await db.query('INSERT INTO pulse_meta VALUES ?', [meta])
+    const metas = async () => (await db.query('SELECT name, CAST(part AS CHAR) AS part, CAST(at AS CHAR) AS at, value FROM pulse_meta ORDER BY value'))[0]
+    const metaBefore = await metas()
+    assert.equal(metaBefore.length, 1001)
     await db.query(`CREATE TABLE ${table} (id VARBINARY(32) NOT NULL PRIMARY KEY, body LONGTEXT CHARACTER SET utf8mb4, latin VARCHAR(40) CHARACTER SET latin1,
       raw LONGBLOB, data JSON, amount DECIMAL(20,6), ratio DOUBLE, small FLOAT, count BIGINT UNSIGNED, flag BIT(3), day DATE, at TIMESTAMP(6) NULL,
       made TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), token VARCHAR(36) DEFAULT (UUID()),
@@ -88,6 +94,7 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
     await db.query(`UPDATE ${table} SET body = 'changed'`)
     await db.query(insert, [Buffer.from('later'), 'saved after the update', ...Array(10).fill(null)])
     await db.query(`ALTER TABLE ${table} ADD COLUMN added INT NOT NULL DEFAULT 7`)
+    await db.query("UPDATE pulse_meta SET value = 'changed' WHERE part > 0")
     await db.query("INSERT INTO shop_orders (note) VALUES ('keep me')")
 
     // A damaged copy changes nothing.
@@ -99,6 +106,7 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
 
     await restoreMysql(db, file)
     assert.deepEqual((await all()).map(({ added, ...row }) => { assert.equal(added, 7); return row }), before)
+    assert.deepEqual(await metas(), metaBefore)
     assert.equal((await db.query('SELECT note FROM shop_orders'))[0][0].note, 'keep me')
   } finally {
     await db?.end().catch(() => {})

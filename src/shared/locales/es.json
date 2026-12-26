@@ -180,6 +180,7 @@
   "update.progressBody": "Mantenga esta ventana abierta hasta que todo esté comprobado.",
   "update.done": "Blasto {version} está instalado",
   "update.doneBody": "Todas las apps pasaron la comprobación. Si algo no está bien, puede volver a la versión {previous} desde este instalador.",
+  "update.doneFinal": "Todas las apps pasaron la comprobación.",
   "update.undo": "Volver a la versión {version}",
   "update.undoBody": "Lo que guardó desde la actualización se conserva, salvo que la versión {version} no pueda leerlo. En ese caso vuelve la copia de seguridad del {date} y se pierden los cambios posteriores.",
   "update.undoing": "Volviendo a la versión {version}",

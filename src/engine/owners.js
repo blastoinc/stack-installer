@@ -204,6 +204,8 @@ class Owners {
   async checkHealth(target, app, urls, owner, apps, { attempts } = {}) {
     const answers = options => this.until(new Stop('verifyFailed', { app }), urls[app], checks[app].health, { ...(attempts && { attempts }), ...options,
       ready: (status, data) => ask('judge.health', { status, safe: data?.safe_mode === true, open: !options.cookie && !options.authorization }) })
+      // An app that asks for a license runs. Neither another version nor older data would change that.
+      .catch(error => { if (error.code !== 'licenseRefused') throw error })
     if (target === 'on-premise' && app === 'vibe') return void await answers({ authorization: basicAuth(owner) })
     if (app === 'core') return void await answers({ authorization: 'Bearer ' + this.store.secret('coreToken') })
     // The app has to run before it can take part in the shared sign-in.

@@ -154,7 +154,7 @@ async function change({ undo, title, vars, done }) {
 const updated = version => show(() => [
   heading('update.done', { version }),
   el('div', { className: 'card success', role: 'status' }, el('span', { className: 'pill pill-success' }, t('status.success')),
-    text('update.doneBody', { previous: info.update.undo.version })),
+    info.update.undo ? text('update.doneBody', { previous: info.update.undo.version }) : text('update.doneFinal')),
   actions(button('action.back', welcome)),
 ])
 const undone = version => show(() => [
