@@ -188,3 +188,23 @@ test('a look for a release that failed is repeated after ten minutes, and one th
   assert.equal(await after(350), 2)
   assert.equal(await after(10), 3)
 })
+
+test('a request that arrives during an interrupted update runs after the way back', async () => {
+  const place = await background()
+  await place.agent.installer.update()
+  const { store } = place.agent.installer
+  store.update({ update: { ...store.state.update, phase: 'running' } })
+  place.core.answer.request = { id: 'r1', action: 'update' }
+  const agent = place.make()
+  assert.equal(await agent.round(), 'restore')
+  assert.equal(place.core.reports.at(-1).handled, '')
+  assert.equal(await agent.round(), 'update')
+  assert.deepEqual([place.version(), place.core.reports.at(-1).handled], ['1.1.0', 'r1'])
+  // Somebody who asked to go back already has that.
+  store.reload()
+  store.update({ update: { ...store.state.update, phase: 'running' } })
+  place.core.answer.request = { id: 'r2', action: 'undo' }
+  assert.equal(await agent.round(), 'restore')
+  assert.equal(place.core.reports.at(-1).handled, 'r2')
+  assert.equal(await agent.round(), 'wait')
+})

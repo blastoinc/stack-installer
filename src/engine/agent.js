@@ -56,7 +56,7 @@ class Agent {
     const { offered = '', refused = '', handled = '', tried = 0 } = this.memory
     const { update } = installer.store.state
     const id = String(request?.id ?? '')
-    const action = write('judge.agent', {
+    const { action, done } = ask('judge.agent', {
       interrupted: status.interrupted, request: id ? String(request.action) : '', handled: !id || id === handled, undo: Boolean(status.undo),
       newer: offered !== '' && installer.updates.order(status.installed, offered) === 'newer', automatic: automatic === true, offered,
       refused, takenBack: update?.phase === 'undone' ? String(update.to ?? '') : '',
@@ -64,7 +64,7 @@ class Agent {
     })
     if (action === 'wait') return action
     // Kept before the work starts, so that a request never runs twice.
-    background.keep({ ...(id && { handled: id }), problem: '', ...(action === 'update' && { tried: this.now().getTime() }) })
+    background.keep({ ...(id && done && { handled: id }), problem: '', ...(action === 'update' && { tried: this.now().getTime() }) })
     this.state = { restore: 'undoing', undo: 'undoing', update: 'updating' }[action] ?? 'checking'
     installer.resume()
     try {

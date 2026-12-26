@@ -15,7 +15,8 @@ export function agentAction(input: AgentIn): string {
     if (input.interrupted) { return "restore"; }
     if (!input.handled) {
         if (input.request === "update") { return "update"; }
-        if (input.request === "undo" && input.undo) { return "undo"; }
+        // With nothing to go back to, a look for a release still answers the request.
+        if (input.request === "undo") { return input.undo ? "undo" : "check"; }
         if (input.request === "check") { return "check"; }
     }
     // Nobody who went back to an older version wants the newer one again the next night.
@@ -23,6 +24,10 @@ export function agentAction(input: AgentIn): string {
     if (input.automatic && input.newer && wanted && input.rested && quietHour(input.hour)) { return "update"; }
     return "wait";
 }
+
+/// Whether an action answers the request, so that it never runs again. Going back after an interrupted update answers only a
+/// request to go back. Any other request waits for the next round.
+export function requestDone(action: string, request: string): boolean { return action !== "restore" || request === "undo"; }
 
 /// Automatic updates start at night, because the apps can be away for a few minutes.
 export function quietHour(hour: i64): boolean { return hour >= 2 && hour < 5; }
