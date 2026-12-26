@@ -67,5 +67,26 @@
   "packageSchema": "blasto.stack.package.v1",
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
   "i18n": "spec/i18n.blastospec",
-  "theme": "spec/theme.blastospec"
+  "theme": "spec/theme.blastospec",
+  "cloudflareCore": {
+    "when": "Cloudflare install, after Core is ready",
+    "optIn": { "default": true, "label": "Also connect Cloudflare to Blasto Core" },
+    "authorization": "CORE_API_TOKEN",
+    "connectorKey": "BLASTO_CONNECTOR_KEY",
+    "accountId": "sent only when it is 32 hexadecimal characters",
+    "scopes": "records the Cloudflare permissions this sign-in can use",
+    "existing": "does not replace a Cloudflare connection already in Core",
+    "disconnect": "a repair does not restore a connection the customer removed",
+    "failure": "warn and finish the stack install",
+    "token": "the Wrangler sign-in of this install, saved as a Cloudflare key connection"
+  },
+  "consumes": [
+    {
+      "service": "core",
+      "required_endpoints": [
+        { "method": "GET", "path": "/api/connectors/accounts" },
+        { "method": "POST", "path": "/api/connectors/accounts" }
+      ]
+    }
+  ]
 }

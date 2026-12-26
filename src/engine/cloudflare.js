@@ -104,6 +104,11 @@ class Cloudflare {
     return page ? result : result.result
   }
 
+  /** True when this sign-in can read the route. A refusal is not an install problem. */
+  async allows(route) {
+    try { await this.api('GET', route); return true } catch { return false }
+  }
+
   async all(route) {
     const rows = []
     for (let page = 1; ; page++) {

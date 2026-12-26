@@ -10,7 +10,7 @@ Start the **Blasto Stack** app or its command line. The [README](../README.md) s
 
 ## 3. Choose where Blasto runs
 
-**Cloudflare** is the easiest. Your domain must already be active in your Cloudflare account. Sign in to Cloudflare in the browser, then pick your domain from the list.
+**Cloudflare** is the easiest. Your domain must already be active in your Cloudflare account. Sign in to Cloudflare in the browser, then pick your domain from the list. The installer also offers **Also connect Cloudflare to Blasto Core**, already checked, so Vibe and Bots can use Cloudflare without a second sign-in. You can uncheck it, and you can disconnect Cloudflare later in Core.
 
 **This computer or server** keeps your data on your own machine. Install [Docker Desktop](https://www.docker.com/products/docker-desktop/) first and open it once. Then choose:
 

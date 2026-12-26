@@ -62,7 +62,7 @@ const redirect = (location, cookie) =>
 function sharedSignIn(settings, builtin) {
   const core = { owner: null, clients: new Map(builtin.map(client => [client.client_id, client])),
     profile: { id: 'owner', email: null, display_name: null, apps: { core: { role: 'owner' }, vibe: { role: 'admin' } } },
-    codes: new Map(), logouts: 0 }
+    codes: new Map(), logouts: 0, connectors: [], lastConnector: null }
   const coreCookie = 'blasto_core=core-session', appCookie = 'blasto_session=abc'
   const known = ({ username, email, password }) => core.owner && [username, email].includes(core.owner.email) && password === core.owner.password
 
@@ -88,6 +88,25 @@ function sharedSignIn(settings, builtin) {
       if (method === 'POST' && body.public && 'client_secret' in body) return json({}, 400)
       if (method === 'POST') core.clients.set(body.client_id, { ...core.clients.get(body.client_id), ...body })
       return json({ clients: [...core.clients.values()].map(({ client_secret, ...client }) => ({ ...client, has_secret: Boolean(client_secret) })) })
+    }
+    if (url.pathname === '/api/connectors/accounts') {
+      if (headers?.Authorization !== 'Bearer ' + env.CORE_API_TOKEN) return json({}, 401)
+      if (!env.BLASTO_CONNECTOR_KEY) return json({ error: 'hub' }, 400)
+      if (method === 'GET') return json({ accounts: core.connectors.map(({ credentials, ...account }) => account) })
+      if (method === 'POST') {
+        const account = { id: 'cf-' + (core.connectors.length + 1), provider: body.provider, status: 'connected',
+          scopes: body.scopes ?? [], provider_account_id: body.account_id, auth_mode: body.auth_mode, credentials: body.credentials }
+        core.connectors.push(account)
+        core.lastConnector = body
+        const { credentials, ...shown } = account
+        return json({ account: shown })
+      }
+    }
+    if (url.pathname.startsWith('/api/connectors/accounts/') && method === 'DELETE') {
+      if (headers?.Authorization !== 'Bearer ' + env.CORE_API_TOKEN) return json({}, 401)
+      const id = url.pathname.split('/').at(-1)
+      core.connectors = core.connectors.filter(account => account.id !== id)
+      return json({ ok: true })
     }
     if (url.pathname === '/authorize') {
       const { client_id, redirect_uri, state } = Object.fromEntries(url.searchParams)
@@ -137,7 +156,7 @@ function sharedSignIn(settings, builtin) {
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
   mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [],
-  builtin = [] } = {}) {
+  builtin = [], refuseCloudflare = [], refuseConnectors = false } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -158,6 +177,8 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     if (url.hostname === 'api.cloudflare.com') {
       const route = url.pathname.replace('/client/v4', '')
       const reply = result => json({ success: true, result, result_info: { total_pages: 1 } })
+      if (refuseCloudflare.some(part => route.includes(part)))
+        return json({ success: false, errors: [{ code: 10000, message: 'Refused' }] }, 403)
       if (route === '/zones') return reply(domains.map(name => ({ id: 'zone-' + name, name, name_servers: [] })))
       if (route.endsWith('/workers/routes')) return reply(routes)
       const list = route.includes('/workers/routes/') ? routes : route.includes('/workers/scripts/') ? deployed : undefined
@@ -166,7 +187,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
         return reply(list.splice(list.findIndex(item => (item.id ?? item) === name), 1))
       }
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
-      if (route.endsWith('/d1/database')) return reply({ uuid: 'd1-' + body.name })
+      if (route.endsWith('/d1/database')) return reply(method === 'GET' ? [] : { uuid: 'd1-' + body.name })
       if (route.endsWith('/query')) {
         const id = route.split('/').at(-2).replace('d1-blasto-', '')
         const names = d1Tables[id].map(name => name.startsWith('_') ? 'app' + name : name)
@@ -187,6 +208,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     // On-premise the gateway protects Vibe, with or without a domain. On Cloudflare Vibe is a Worker with its own sign-in.
     const id = appOf(url)
     if (id === 'vibe' && !deployed.includes('blasto-vibe')) return json({}, options.headers?.Authorization ? 200 : 401)
+    if (refuseConnectors && url.pathname === '/api/connectors/accounts') return json({ error: 'hub' }, 400)
     const answered = id && shared.answer(id, { url, method, body, headers: options.headers })
     if (answered) return answered
     if (url.pathname === '/api/setup/walkthrough') return json(checklist(url))

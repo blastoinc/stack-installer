@@ -1,0 +1,76 @@
+import { field, record, textField, optionalText, list } from "./json.blasto";
+import { Names, sized, only, digits } from "./text.blasto";
+
+/// Cloudflare in Core is offered only when this install is on Cloudflare. An empty choice means yes.
+export function connectCoreWanted(target: string, chosen: string): boolean {
+    if (target !== "cloudflare") { return false; }
+    return chosen !== "false";
+}
+
+export function hexAccount(value: string): boolean {
+    if (!sized(value, 32, 32)) { return false; }
+    const alphabet = digits() + "abcdefABCDEF";
+    return only(value, alphabet);
+}
+
+/// Core accepts an Account ID of exactly 32 hexadecimal characters. Anything else is left out.
+export function cloudflareAccountId(value: string): string {
+    return hexAccount(value) ? value : "";
+}
+
+export function scopeNames(): Names {
+    return { items: ["accounts", "workers", "zones", "d1", "r2", "hyperdrive"] };
+}
+
+export function scopeRoute(name: string, accountId: string): string {
+    if (name === "accounts") { return "/accounts/" + accountId; }
+    if (name === "workers") { return "/accounts/" + accountId + "/workers/scripts"; }
+    if (name === "zones") { return "/zones?account.id=" + accountId; }
+    if (name === "d1") { return "/accounts/" + accountId + "/d1/database"; }
+    if (name === "r2") { return "/accounts/" + accountId + "/r2/buckets"; }
+    if (name === "hyperdrive") { return "/accounts/" + accountId + "/hyperdrive/configs"; }
+    return "";
+}
+
+/// Keep the known names that the sign-in could use, in a stable order.
+export function activeScopes(ok: string[]): Names {
+    let items: string[] = [];
+    for (const name of scopeNames().items) {
+        if (ok.includes(name)) { items.push(name); }
+    }
+    return { items: items };
+}
+
+export function hasCloudflare(providers: string[]): boolean {
+    return providers.includes("cloudflare");
+}
+
+/// skip: the customer said no. keep: Core already has Cloudflare, or this installer already saved it.
+export function connectPlan(wanted: boolean, linked: boolean, existing: boolean): string {
+    if (!wanted) { return "skip"; }
+    if (linked || existing) { return "keep"; }
+    return "connect";
+}
+
+export function connectorRequest(accountId: string, access: string, scopes: string[]): string {
+    const credentials = record([textField("api_key", access), textField("access_token", access)]);
+    return record([
+        textField("provider", "cloudflare"),
+        textField("auth_mode", "api_key"),
+        textField("account_label", "Cloudflare"),
+        optionalText("account_id", cloudflareAccountId(accountId)),
+        field("scopes", list(scopes.map(name => JSON.stringify(name)))),
+        field("credentials", credentials)
+    ]);
+}
+
+export interface StatusIn { plan: string; saved: boolean; present: boolean; scopes: string[]; }
+export interface ConnectorIn { accountId: string; access: string; scopes: string[]; }
+
+export function connectStatus(plan: string, saved: boolean, present: boolean, scopes: string[]): string {
+    if (plan === "skip") { return "skipped"; }
+    if (plan === "keep") { return present ? "connected" : "skipped"; }
+    if (!saved) { return "failed"; }
+    if (scopes.length < scopeNames().items.length) { return "partial"; }
+    return "connected";
+}

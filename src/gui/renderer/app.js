@@ -158,8 +158,12 @@ const domains = accountId => attempt(async () => {
         state.accounts.map(({ id, name }) => el('option', { value: id, selected: id === accountId }, name)))),
     list.length ? options('domain', list.map(({ name }) => ({ value: name, label: name })), state.choice.domain)
       : el('div', { className: 'card', role: 'alert' }, text('domain.none')),
+    el('label', { className: 'option' },
+      el('input', { type: 'checkbox', id: 'connect-core', checked: state.choice.connectCore !== false }),
+      el('strong', {}, t('connectCore.label')), el('small', {}, t('connectCore.hint'))),
     actions(list.length ? button('action.continue', () => {
       state.choice.domain = picked('domain')
+      state.choice.connectCore = screen.querySelector('#connect-core').checked
       database()
     }, 'primary') : button('action.retry', () => domains(accountId), 'primary'),
     button('action.back', place), button('action.changeCloudflare', () => cloudflare(true), 'quiet')),
@@ -335,7 +339,9 @@ const review = () => attempt(async () => {
         own && el('small', {}, t('mysql.' + own.encryption))),
       el('dt', {}, t('review.storage')), el('dd', {}, t(state.plan.storage),
         state.choice.storageDir && el('small', {}, state.choice.storageDir)),
-      el('dt', {}, t('review.email')), el('dd', {}, t('email.' + (state.choice.email?.provider ?? 'later'))))),
+      el('dt', {}, t('review.email')), el('dd', {}, t('email.' + (state.choice.email?.provider ?? 'later'))),
+      state.choice.target === 'cloudflare' && el('dt', {}, t('review.connectCore')),
+      state.choice.target === 'cloudflare' && el('dd', {}, t(state.choice.connectCore === false ? 'review.connectCoreNo' : 'review.connectCoreYes')))),
     state.plan.safetyMode && el('p', {}, t('review.safety', { mode: state.plan.safetyMode })),
     el('h2', {}, t('review.addresses')),
     el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
@@ -382,6 +388,9 @@ function finish(result) {
   show(() => [
     heading('finish.title'),
     el('div', { className: 'card success', role: 'status' }, el('span', { className: 'pill pill-success' }, t('status.success')), text('finish.body')),
+    result.cloudflareCore?.status === 'connected' || result.cloudflareCore?.status === 'kept' ? text('finish.cloudflareCore') : '',
+    result.cloudflareCore?.status === 'partial' ? el('div', { className: 'card', role: 'status' }, text('finish.cloudflarePartial')) : '',
+    result.cloudflareCore?.status === 'failed' ? el('div', { className: 'card', role: 'status' }, text('finish.cloudflareFailed')) : '',
     el('div', { className: 'card' },
       el('ul', { className: 'list' },
         el('li', {}, el('span', { className: 'grow' }, el('small', {}, t('finish.user')), result.email), copy(result.email)),

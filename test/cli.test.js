@@ -21,7 +21,7 @@ async function cli(args, { answers, create = ui => new DemoInstaller({ ui, speed
 }
 
 test('guided install with default answers uses Cloudflare and MySQL', async () => {
-  const { code, text, answers } = await cli([], { answers: ['', '', '', '', '', '', 'y', 'y'] })
+  const { code, text, answers } = await cli([], { answers: ['', '', '', '', '', '', '', 'y', 'y'] })
   assert.equal(code, 0)
   assert.deepEqual(answers, [])
   assert.match(text, /MySQL with Hyperdrive \(Recommended\)/)
@@ -45,13 +45,13 @@ test('guided on-premise install asks for nothing but the domain', async () => {
 const own = ['db.example.com', '', 'blasto', 'app', 'p@ss:w0rd']
 
 test('the customer\'s own MySQL server is asked for only when chosen', async () => {
-  const { code, text, answers } = await cli([], { answers: ['1', '1', '3', ...own, '', '', '', 'y'] })
+  const { code, text, answers } = await cli([], { answers: ['1', '1', '', '3', ...own, '', '', '', 'y'] })
   assert.equal(code, 0, text)
   assert.deepEqual(answers, [])
   assert.match(text, /3\. Use my own MySQL/)
   assert.match(text, /MySQL at db\.example\.com, port 3306, database blasto/)
   assert.ok(!text.includes('p@ss:w0rd'))
-  assert.doesNotMatch((await cli([], { answers: ['', '', '', '', '', '', 'y', 'y'] })).text, /Server address/)
+  assert.doesNotMatch((await cli([], { answers: ['', '', '', '', '', '', '', 'y', 'y'] })).text, /Server address/)
 })
 
 test('wrong MySQL details can be corrected, and a changed password later too', async () => {

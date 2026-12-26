@@ -49,7 +49,7 @@ class DemoInstaller {
 
   steps(target) { return Installer.prototype.steps.call(this, target) }
 
-  async install({ target, domain, database, storage = 'local' }) {
+  async install({ target, domain, database, storage = 'local', connectCore }) {
     const { urls } = await this.check({ domain })
     if (ask('ask.demoPrice', strings({ target, database })) && !await this.ui.confirm('databaseCost', { price: null, demo: true }))
       throw new Stop('databaseDeclined')
@@ -58,7 +58,8 @@ class DemoInstaller {
       await this.wait(900)
       this.ui.step(id, 'done')
     }
-    this.result = { target, database, storage, email: this.user.email, password: demo.password, version: demo.version, urls }
+    this.result = { target, database, storage, email: this.user.email, password: demo.password, version: demo.version, urls,
+      cloudflareCore: { status: target === 'cloudflare' && connectCore !== false ? 'connected' : 'skipped', scopes: [] } }
     return this.result
   }
 

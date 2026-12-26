@@ -500,7 +500,7 @@ test('a repeated install reuses the databases, the sign-in and the choices', asy
   const count = requests.length
   const second = create()
   await second.signIn('en')
-  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'local', storageDir: null, fileServers: null, safetyMode: 'enforce', email: { provider: 'later' } })
+  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'local', storageDir: null, fileServers: null, connectCore: true, safetyMode: 'enforce', email: { provider: 'later' } })
   await assert.rejects(second.install({ ...cloud, database: 'mysql' }), code('installDifferent'))
   assert.deepEqual(await second.install(second.saved), before)
   const repeated = requests.slice(count)
@@ -865,6 +865,86 @@ test('on-premise Gmail keeps the password in secrets and out of the log', async 
   installer.log('mail gmail-app-password')
   assert.equal(fs.readFileSync(installer.logFile, 'utf8').trim().split('\n').at(-1), 'mail [hidden]')
   assert.equal(installer.saved.email.password, undefined)
+})
+
+test('Cloudflare is also saved in Core when the customer leaves the choice on', async () => {
+  const { create, requests, commands, core } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.equal(result.cloudflareCore.status, 'connected')
+  assert.deepEqual(result.cloudflareCore.scopes, ['accounts', 'workers', 'zones', 'd1', 'r2', 'hyperdrive'])
+  const posted = requests.filter(({ url, method }) => url === 'https://core.example.com/api/connectors/accounts' && method === 'POST')
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].body.provider, 'cloudflare')
+  assert.equal(posted[0].body.auth_mode, 'api_key')
+  assert.equal(posted[0].body.credentials.api_key, 'cloudflare-token')
+  assert.equal(posted[0].body.account_id, undefined)
+  assert.equal(posted[0].headers.Authorization, 'Bearer ' + installer.store.secrets.coreToken)
+  assert.equal(core.connectors.length, 1)
+  assert.equal(core.connectors[0].status, 'connected')
+  const coreDeploy = commands.find(({ config }) => config?.name === 'blasto-core')
+  assert.equal(coreDeploy.secrets.BLASTO_CONNECTOR_KEY, installer.store.secrets.connectorKey)
+  assert.ok(!JSON.stringify([installer.store.state, result]).includes('cloudflare-token'))
+  if (fs.existsSync(installer.logFile)) assert.ok(!fs.readFileSync(installer.logFile, 'utf8').includes('cloudflare-token'))
+})
+
+test('a 32 character Cloudflare account id is saved with the Core connection', async () => {
+  const { create, core } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  const accountId = '0123456789abcdef0123456789abcdef'
+  await installer.install({ ...cloud, accountId, database: 'd1' })
+  assert.equal(core.lastConnector.account_id, accountId)
+})
+
+test('the customer can leave Cloudflare disconnected in Core', async () => {
+  const { create, requests, core } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1', connectCore: false })
+  assert.equal(result.cloudflareCore.status, 'skipped')
+  assert.equal(core.connectors.length, 0)
+  assert.ok(!requests.some(({ url, method }) => url.endsWith('/api/connectors/accounts') && method === 'POST'))
+})
+
+test('a Core connection failure does not stop the install', async () => {
+  const { create } = await world({ refuseConnectors: true })
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.equal(result.urls.core, 'https://core.example.com')
+  assert.equal(result.cloudflareCore.status, 'failed')
+})
+
+test('partial Cloudflare permissions are recorded and the install still finishes', async () => {
+  const { create, core } = await world({ refuseCloudflare: ['/r2/buckets'] })
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.equal(result.cloudflareCore.status, 'partial')
+  assert.ok(!result.cloudflareCore.scopes.includes('r2'))
+  assert.deepEqual(core.lastConnector.scopes, result.cloudflareCore.scopes)
+})
+
+test('a repair keeps an existing Core Cloudflare connection and does not restore one the customer removed', async () => {
+  const { create, requests, core } = await world()
+  const first = create()
+  await first.signIn('en')
+  await first.install({ ...cloud, database: 'd1' })
+  core.connectors[0].account_label = 'Mine'
+  const second = create()
+  await second.signIn('en')
+  await second.install(second.saved)
+  assert.equal(core.connectors.length, 1)
+  assert.equal(core.connectors[0].account_label, 'Mine')
+  core.connectors = []
+  const third = create()
+  await third.signIn('en')
+  const again = await third.install(third.saved)
+  assert.equal(again.cloudflareCore.status, 'skipped')
+  assert.equal(core.connectors.length, 0)
+  assert.equal(requests.filter(({ url, method }) => url.endsWith('/api/connectors/accounts') && method === 'POST').length, 1)
 })
 
 test('domains are accepted the way people type them', () => {
