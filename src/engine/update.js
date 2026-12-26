@@ -8,7 +8,7 @@ const { retired, services, ssoApps, workerName } = require('./services')
 const { dumpMysql, restoreMysql } = require('./mysql-backup')
 
 const cloudTarget = target => target === 'cloudflare'
-const lastStep = pack => String((Object.values(pack.manifest.variants)[0].config.migrations ?? []).at(-1)?.tag ?? '')
+const lastStep = (pack, database) => String((pack.manifest.variants[database === 'd1' ? 'd1' : 'hyperdrive'].config.migrations ?? []).at(-1)?.tag ?? '')
 /** Blasto chooses what a person is told. */
 function problem(event, vars = {}) {
   try { ask('text.updateProblem', event) } catch (error) { return Object.assign(error, { vars }) }
@@ -118,7 +118,7 @@ class Updates {
       const steps = { prepare: work => this.prepare(work, confirm), passed: id => this.passed(id) }
       this.changing = true
       try {
-        const result = await this.installer.apply(state.install, grant, steps)
+        const result = await this.installer.apply(this.installer.completed(state.install), grant, steps)
         this.record({ phase: 'done' })
         this.clean()
         return result
@@ -152,7 +152,7 @@ class Updates {
       this.final = deployed[workerName(retired)] === true
       for (const [id, pack] of Object.entries(packs)) if (deployed[workerName(id)]) {
         const installed = await this.cloudflare.storageTag(install.accountId, workerName(id))
-        if (!ask('judge.goBack', { installed, offered: lastStep(pack) })) this.final = true
+        if (!ask('judge.goBack', { installed, offered: lastStep(pack, install.database) })) this.final = true
       }
       if (this.final && !await confirm('noUndo')) throw problem('declined')
     }

@@ -8,7 +8,7 @@ const rowsPerRead = 200
 const bytesPerWrite = 1 << 20
 const quoted = name => '`' + String(name).replaceAll('`', '``') + '`'
 
-// Copies the tables of the apps out of a MySQL database and back. Every value travels as hex, so that text, numbers and
+// Copies the tables of the apps out of a MySQL database and back, each with its definition. Every value travels as hex, so that text, numbers and
 // binary keys come back exactly as they were. Tables of other programs in the same database are never read or changed.
 
 /** Columns that MySQL calculates itself cannot be written. A column that only has a calculated default can. */
@@ -18,6 +18,12 @@ async function describe(connection, table) {
   const [keys] = await connection.query('SELECT column_name AS name FROM information_schema.key_column_usage ' +
     "WHERE table_schema = DATABASE() AND table_name = ? AND constraint_name = 'PRIMARY' ORDER BY ordinal_position", [table])
   return { columns, keys: keys.map(({ name }) => name) }
+}
+
+/** How MySQL would create the table again. The next number of a table is no part of that, because it changes with every row. */
+async function definition(connection, table) {
+  const [[row]] = await connection.query('SHOW CREATE TABLE ' + quoted(table))
+  return row['Create Table'].replace(/ AUTO_INCREMENT=\d+/, '')
 }
 
 const append = (file, line) => fs.appendFileSync(file, zlib.gzipSync(JSON.stringify(line) + '\n'), { mode: 0o600 })
@@ -62,7 +68,7 @@ async function dumpMysql(connection, file) {
     try {
       for (const table of tables) {
         const { columns, keys } = await describe(connection, table)
-        append(file, { app: id, table, columns })
+        append(file, { app: id, table, columns, create: await definition(connection, table) })
         // MySQL shortens a FLOAT when it becomes text. As a DOUBLE it keeps every digit.
         const list = columns.map(({ name, type }) => `HEX(CAST(${type === 'float' ? `(${quoted(name)} + 0E0)` : quoted(name)} AS BINARY))`).join(', ')
         for await (const rows of read(connection, table, columns, keys, list)) append(file, { rows })
@@ -72,12 +78,52 @@ async function dumpMysql(connection, file) {
   }
 }
 
-/** Puts the saved rows back, one transaction for each app. Columns that a newer version added keep their default. */
-async function restoreMysql(connection, file) {
+function linesOf(file) {
   const unpacked = zlib.createGunzip()
   // pipe() keeps read errors to itself.
   fs.createReadStream(file).on('error', error => unpacked.destroy(error)).pipe(unpacked)
-  const lines = readline.createInterface({ input: unpacked, crlfDelay: Infinity })
+  return readline.createInterface({ input: unpacked, crlfDelay: Infinity })
+}
+
+/** Reads a copy to its end and returns its tables. A file that stops early must not change anything. */
+async function tablesIn(file) {
+  const tables = []
+  let open = false
+  for await (const line of linesOf(file)) {
+    const { table, create, end } = JSON.parse(line)
+    if (table) tables.push({ table, create })
+    open = !end
+  }
+  if (open) throw Error('The backup is incomplete')
+  return tables
+}
+
+/** Tables that a newer version changed, renamed or removed get their old definition back, without rows. */
+async function restoreDefinitions(connection, tables) {
+  const changed = []
+  for (const { table, create } of tables) {
+    const now = await definition(connection, table).catch(error => {
+      if (error.code !== 'ER_NO_SUCH_TABLE') throw error
+    })
+    if (now !== create) changed.push({ table, create })
+  }
+  if (!changed.length) return
+  await connection.query('SET SESSION foreign_key_checks = 0')
+  try {
+    for (const { table, create } of changed) {
+      await connection.query('DROP TABLE IF EXISTS ' + quoted(table))
+      await connection.query(create)
+    }
+  } finally { await connection.query('SET SESSION foreign_key_checks = 1') }
+}
+
+/**
+ * Puts the saved tables back, the rows in one transaction for each app. MySQL cannot take back a changed definition, so a
+ * restore that stops in the middle has to run again.
+ */
+async function restoreMysql(connection, file) {
+  await restoreDefinitions(connection, await tablesIn(file))
+  const lines = linesOf(file)
   let table, insert, values
   let open = false, batch = [], size = 0
   const flush = async () => {
@@ -109,8 +155,6 @@ async function restoreMysql(connection, file) {
         open = false
       }
     }
-    // A file that stops in the middle of an app must not leave half of it behind.
-    if (open) throw Error('The backup is incomplete')
   } catch (error) {
     if (open) await connection.query('ROLLBACK').catch(() => {})
     throw error

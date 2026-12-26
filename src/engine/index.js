@@ -148,6 +148,14 @@ class Installer {
     return storageFor({ storage, target, saved: this.saved?.storage, started: Boolean(this.saved) })
   }
 
+  /** The choices of a finished install. The first versions had none for files and email, and get what a repair gives them. */
+  completed(install) {
+    const { target, domain, storage, storageDir, fileServers } = install
+    if (!this.email.current) this.connectEmail({ provider: 'later', target, domain })
+    return { ...install, ...normalizeStorage({ storage: this.chosenStorage(storage, target), storageDir, fileServers, target }),
+      email: publicEmail(this.email.current) }
+  }
+
   /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
 
   async check({ target, accountId, domain, storage, fileServers }) {
