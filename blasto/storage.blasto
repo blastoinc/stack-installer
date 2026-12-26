@@ -17,7 +17,7 @@ export function serverCount(choice: StorageIn): u32 {
     if (const count = u32(choice.servers)) { return count > maxFileServers() ? 0 : count; } else { return 0; }
 }
 
-/// Fills the optional storage choice. Local disk is the default and needs no cloud account.
+/// Fills the optional storage choice. The front ends pick the default for the place.
 export function storageChoice(choice: StorageIn): string {
     if (!storages().items.includes(choice.storage)) { return stop("choiceInvalid"); }
     const local = choice.storage === "local" && choice.dir !== "";

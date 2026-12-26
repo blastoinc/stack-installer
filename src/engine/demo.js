@@ -1,6 +1,7 @@
 const { ask, strings, constants } = require('../blasto-runtime')
 const { safetyMode } = require('./core-safety')
-const { Installer, Stop, normalizeDomain } = require('./index')
+const { Installer, Stop, normalizeDomain, installDefaults } = require('./index')
+const { chosenStorage: storageFor } = require('./storage')
 const { hostnames, publicUrls } = require('./services')
 const { normalizeServer } = require('./mysql')
 const { normalize, publicEmail } = require('./email')
@@ -41,6 +42,12 @@ class DemoInstaller {
     return { ...server, encryption: 'verified' }
   }
 
+  defaults(target) { return installDefaults(target) }
+
+  chosenStorage(storage, target) {
+    return storageFor({ storage, target, saved: this.saved?.storage, started: Boolean(this.saved) })
+  }
+
   async check({ domain }) {
     if (domain) domain = normalizeDomain(domain)
     const hosts = domain && hostnames(domain)
@@ -49,7 +56,10 @@ class DemoInstaller {
 
   steps(target) { return Installer.prototype.steps.call(this, target) }
 
-  async install({ target, domain, database, storage = 'local' }) {
+  async install({ target, domain, database, storage }) {
+    const defaults = installDefaults(target)
+    database ??= defaults.database
+    storage ??= defaults.storage
     const { urls } = await this.check({ domain })
     if (ask('ask.demoPrice', strings({ target, database })) && !await this.ui.confirm('databaseCost', { price: null, demo: true }))
       throw new Stop('databaseDeclined')

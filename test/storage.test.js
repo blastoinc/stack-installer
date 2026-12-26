@@ -9,15 +9,23 @@ const { grant, tempDir } = require('./helpers')
 const { safetySettings } = require('../src/engine/core-safety')
 const { Store } = require('../src/engine/store')
 const { publicUrls } = require('../src/engine/services')
-const { normalizeStorage } = require('../src/engine/storage')
+const { normalizeStorage, installDefaults, chosenStorage } = require('../src/engine/storage')
 
 const cloud = { target: 'cloudflare', accountId: 'account-1', domain: 'example.com', database: 'd1' }
 const onPremise = { target: 'on-premise', domain: null, database: 'mysql' }
 const secret = name => name + '-secret'
 const code = expected => error => error.code === expected
 
-test('the default storage choice is local disk', () => {
-  assert.deepEqual(normalizeStorage({}), { storage: 'local', storageDir: null, fileServers: null })
+test('the default storage choice is R2 on Cloudflare and local disk on your own server', () => {
+  assert.deepEqual(installDefaults('cloudflare'), { database: 'mysql', storage: 'r2', email: 'later' })
+  assert.deepEqual(installDefaults('on-premise'), { database: 'mysql', storage: 'local', email: 'later' })
+  assert.equal(chosenStorage({ target: 'cloudflare' }), 'r2')
+  assert.equal(chosenStorage({ target: 'on-premise' }), 'local')
+  assert.equal(chosenStorage({ storage: 'local', target: 'cloudflare' }), 'local')
+  assert.equal(chosenStorage({ target: 'cloudflare', started: true }), 'local')
+  assert.equal(chosenStorage({ target: 'cloudflare', saved: 'r2', started: true }), 'r2')
+  assert.deepEqual(normalizeStorage({ target: 'cloudflare' }), { storage: 'r2', storageDir: null, fileServers: null })
+  assert.deepEqual(normalizeStorage({ target: 'on-premise' }), { storage: 'local', storageDir: null, fileServers: null })
   assert.equal(normalizeStorage({ storage: 'node' }).fileServers, 2)
   assert.throws(() => normalizeStorage({ storage: 'disk' }), code('choiceInvalid'))
 })
@@ -61,16 +69,21 @@ test('file_server nodes are load balanced on-premise', async () => {
   assert.ok(!JSON.stringify(services).includes('S3_ACCESS_KEY_ID'))
 })
 
-test('Cloudflare defaults to local disk and can create R2 or file-server Workers', async () => {
+test('Cloudflare defaults to R2 and can keep local disk or file-server Workers', async () => {
+  const r2 = (await world()).create()
+  await r2.signIn('en')
+  await r2.install(cloud)
+  assert.equal(r2.saved.storage, 'r2')
+
   const local = (await world()).create()
   await local.signIn('en')
-  await local.install(cloud)
+  await local.install({ ...cloud, storage: 'local' })
   assert.equal(local.saved.storage, 'local')
 
   const { create, commands, requests } = await world()
-  const r2 = create()
-  await r2.signIn('en')
-  await r2.install({ ...cloud, storage: 'r2' })
+  const chosen = create()
+  await chosen.signIn('en')
+  await chosen.install({ ...cloud, storage: 'r2' })
   assert.ok(requests.some(({ url, method }) => method === 'POST' && url.endsWith('/r2/buckets')))
   const uploaded = commands.find(({ config }) => config?.name === 'blasto-core')
   assert.equal(uploaded.config.vars.OBJECT_STORAGE_BACKEND, 'r2')
@@ -83,6 +96,15 @@ test('Cloudflare defaults to local disk and can create R2 or file-server Workers
   assert.ok(names['blasto-file-server'] && names['blasto-file-server-1'] && names['blasto-file-server-2'])
 })
 
+test('an older Cloudflare install without a file choice keeps local disk', async () => {
+  const { create } = await world()
+  const installer = create()
+  await installer.signIn('en')
+  installer.store.update({ install: cloud, domain: cloud.domain })
+  await installer.install(installer.saved)
+  assert.equal(installer.saved.storage, 'local')
+})
+
 test('a later install cannot change the storage choice', async () => {
   const { create } = await world()
   const first = create()
@@ -90,7 +112,7 @@ test('a later install cannot change the storage choice', async () => {
   await first.install(cloud)
   const second = create()
   await second.signIn('en')
-  await assert.rejects(second.install({ ...cloud, storage: 'r2' }), code('installDifferent'))
+  await assert.rejects(second.install({ ...cloud, storage: 'local' }), code('installDifferent'))
   await second.install(second.saved)
 })
 

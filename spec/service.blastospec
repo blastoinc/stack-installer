@@ -8,15 +8,24 @@
   "platforms": ["macOS", "Windows", "Linux"],
   "modes": ["gui", "cli"],
   "targets": ["cloudflare", "on-premise"],
+  "steps": ["account", "place", "install"],
+  "defaults": {
+    "database": "mysql",
+    "storage": { "cloudflare": "r2", "on-premise": "local" },
+    "email": "later",
+    "change": ["database", "storage", "email"]
+  },
   "databases": {
     "options": ["mysql", "d1", "own-mysql"],
     "recommended": "mysql",
+    "default": "mysql",
+    "chosenOnce": true,
     "ownMysql": { "fields": ["host", "port", "database", "user", "password"], "cloudflare": "hyperdrive", "on-premise": "direct" }
   },
   "storage": {
     "options": ["local", "node", "r2", "s3", "azure_blob", "gcs"],
-    "recommended": "local",
-    "default": "local",
+    "recommended": { "cloudflare": "r2", "on-premise": "local" },
+    "default": { "cloudflare": "r2", "on-premise": "local" },
     "local": { "zeroConfig": true, "optionalDir": true, "path": "/data/objects", "needsCloud": false },
     "node": { "backend": "node", "nodes": "file_server", "defaultCount": 2, "loadBalanced": true, "onPremisePort": 8090 },
     "cloud": ["r2", "s3", "azure_blob", "gcs"],

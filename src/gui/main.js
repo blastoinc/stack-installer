@@ -81,15 +81,17 @@ const handlers = {
   domains: accountId => installer.domains(String(accountId)),
   connectMysql: details => installer.connectMysql(details),
   connectEmail: details => installer.connectEmail(details),
+  defaults: target => installer.defaults(String(target)),
   async check(choice) {
+    const defaults = installer.defaults(choice.target)
     const { domain, urls, safetyMode } = await installer.check(choice)
     const t = translator(lang)
     return {
       domain, safetyMode, apps: services.map(({ id, name }) => ({ id, name, url: urls[id] })),
       steps: installer.steps(choice.target).map(id => ({ id, name: taskName(t, id) })),
-      database: databaseKey(choice.target, choice.database),
-      storage: storageKey(choice.storage ?? 'local'),
-      email: choice.email?.provider ?? installer.saved?.email?.provider ?? 'later',
+      database: databaseKey(choice.target, choice.database ?? defaults.database),
+      storage: storageKey(installer.chosenStorage(choice.storage, choice.target)),
+      email: choice.email?.provider ?? installer.saved?.email?.provider ?? defaults.email,
     }
   },
   install: async choice => present(await installer.install(choice)),
