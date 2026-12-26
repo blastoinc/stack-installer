@@ -120,8 +120,8 @@ class Updates {
     })
   }
 
-  /** `confirm` is asked before an update that Cloudflare could not take back. */
-  update({ confirm = kind => this.installer.ui.confirm(kind, {}) } = {}) {
+  /** `confirm` is asked before an update that Cloudflare could not take back. `accept` can still refuse the release that is offered now. */
+  update({ confirm = kind => this.installer.ui.confirm(kind, {}), accept } = {}) {
     return this.locked(async () => {
       const { state } = this.store
       const may = offered => ask('judge.mayUpdate', strings({ interrupted: this.status?.interrupted === true, version: state.result?.version ?? '', offered }))
@@ -129,6 +129,7 @@ class Updates {
       const { target, database } = state.install
       const grant = await this.grant()
       may(grant.release.version)
+      accept?.(grant.release.version)
       this.from = state.result.version
       this.to = grant.release.version
       this.final = false

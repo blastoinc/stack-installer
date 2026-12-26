@@ -1,10 +1,10 @@
 const { ask, write, constants } = require('../blasto-runtime')
 const { Installer } = require('./index')
 const { Background } = require('./background')
-const { Stop } = require('./stop')
 
 const { reportSeconds, releaseSeconds, retrySeconds } = constants()
 const hour = 3600000
+const skipped = Symbol('skipped')
 
 /**
  * Runs in the background on the computer that installed the stack, when its owner turned that on. It asks Core what to do and
@@ -15,7 +15,7 @@ class Agent {
     const { now = () => new Date(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)) } = options
     Object.assign(this, { now, sleep, state: 'idle', step: '' })
     // Nobody looks at this program. Whatever needs a person ends the attempt, and Core shows what to do.
-    const person = () => { throw new Stop('agentSignIn') }
+    const person = () => ask('text.agentStop', 'person')
     this.installer = new Installer({ ...options, now, ui: {
       browser: person, choose: person, confirm: async () => false,
       step: (id, status) => {
@@ -31,8 +31,8 @@ class Agent {
   get memory() { return this.background.read() }
 
   async report() {
-    const { offered = '', problem = '', handled = '' } = this.memory
-    return this.installer.tellCore({ agent: true, offered, problem, handled, state: this.state, step: this.step })
+    const { offered = '', problem = '', lookProblem = '', handled = '' } = this.memory
+    return this.installer.tellCore({ agent: true, offered, problem: problem || lookProblem, handled, state: this.state, step: this.step })
   }
 
   /** Looks for a release a few times a day, or when somebody asks. */
@@ -41,8 +41,13 @@ class Agent {
     if (!asked && this.now() < look) return
     const later = seconds => this.now().getTime() + seconds * 1000
     this.background.keep({ look: later(retrySeconds) })
-    const { offered } = await this.installer.checkUpdate()
-    this.background.keep({ look: later(releaseSeconds), offered })
+    try {
+      const { offered } = await this.installer.checkUpdate()
+      this.background.keep({ look: later(releaseSeconds), offered, lookProblem: '' })
+    } catch (error) {
+      this.background.keep({ lookProblem: write('text.lookProblem', this.code(error)) })
+      throw error
+    }
   }
 
   /** One round. Returns what was done. */
@@ -56,12 +61,13 @@ class Agent {
     const { offered = '', refused = '', handled = '', tried = 0 } = this.memory
     const { update } = installer.store.state
     const id = String(request?.id ?? '')
-    const { action, done } = ask('judge.agent', {
+    const facts = offered => ({
       interrupted: status.interrupted, request: id ? String(request.action) : '', handled: !id || id === handled, undo: Boolean(status.undo),
       newer: offered !== '' && installer.updates.order(status.installed, offered) === 'newer', automatic: automatic === true, offered,
       refused, takenBack: update?.phase === 'undone' ? String(update.to ?? '') : '',
       rested: this.now() - tried >= hour, hour: this.now().getHours(),
     })
+    const { action, done } = ask('judge.agent', facts(offered))
     if (action === 'wait') return action
     // Kept before the work starts, so that a request never runs twice.
     background.keep({ ...(id && done && { handled: id }), problem: '', ...(action === 'update' && { tried: this.now().getTime() }) })
@@ -69,11 +75,16 @@ class Agent {
     installer.resume()
     try {
       if (action === 'check') await this.look(true)
-      else if (action === 'update') await installer.update()
+      else if (action === 'update') await installer.update({ accept: version => {
+        // A newer release can be out since the last look. Nobody asked for that one, so the rules apply to it as well.
+        const known = facts(version)
+        background.keep({ offered: version })
+        if (known.handled && ask('judge.agent', known).action !== 'update') throw skipped
+      } })
       else await installer.undo()
     } catch (error) {
-      const problem = this.note(error)
-      background.keep({ problem, ...(ask('text.versionRefused', problem) && { refused: offered }) })
+      const problem = error === skipped ? '' : this.note(error)
+      background.keep({ problem, ...(ask('text.versionRefused', problem) && { refused: this.memory.offered }) })
     }
     this.state = 'idle'
     this.step = ''
@@ -83,20 +94,21 @@ class Agent {
 
   note(error) {
     this.installer.log(error.name === 'Stop' ? 'Background: ' + error.code : error.stack)
-    return write('text.agentProblem', error.name === 'Stop' ? error.code : 'failed')
+    return write('text.agentProblem', this.code(error))
   }
+
+  code(error) { return error.name === 'Stop' ? error.code : 'failed' }
 
   /** Works until somebody turns it off or `stopped` says so. */
   async run(stopped = () => false) {
-    // A second copy, for example after the app was installed again, takes over from the first one.
-    const { pid } = process
-    this.background.keep({ pid })
-    while (!stopped() && this.memory.on && this.memory.pid === pid) {
+    const { background } = this, { pid } = process
+    background.claim(pid)
+    while (!stopped() && background.on && background.owns(pid)) {
       // A round that fails must not end the program, because then nobody could update from Core any more.
       try { await this.round() } catch (error) { this.note(error) }
       await this.sleep(reportSeconds * 1000)
     }
-    if (!this.memory.on) await this.installer.tellCore({ agent: false })
+    if (!background.on) await this.installer.tellCore({ agent: false })
   }
 }
 

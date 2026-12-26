@@ -14,7 +14,7 @@ import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall
 import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, savedConnection, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
-import { AgentIn, agentAction, requestDone, agentProblem, versionRefused } from "./agent.blasto";
+import { AgentIn, agentAction, requestDone, agentProblem, lookProblem, agentStop, versionRefused } from "./agent.blasto";
 import { Statement, ReleaseIn, mayUpdate, mayUndo, updateProblem, healthy, releaseSchema, releaseChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes } from "./update.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
@@ -44,6 +44,8 @@ function plain(op: string, input: string): void {
     if (op === "text.updateSteps") { console.log(JSON.stringify(updateSteps().items)); }
     if (op === "text.undoSteps") { console.log(JSON.stringify(undoSteps().items)); }
     if (op === "text.agentProblem") { console.log(agentProblem(input)); }
+    if (op === "text.lookProblem") { console.log(lookProblem(input)); }
+    if (op === "text.agentStop") { console.log(agentStop(input)); }
     if (op === "text.versionRefused") { console.log(versionRefused(input).toString()); }
     if (op === "text.updateProblem") { console.log(updateProblem(input)); }
     if (op === "text.ports") { console.log(gatewayPorts(input === "hosted")); }
@@ -621,6 +623,13 @@ test(agentProblem("mysqlLogin") === "agentSignIn");
 test(agentProblem("updateUndone") === "updateUndone");
 test(agentProblem("toolFailed") === "failed");
 test(agentProblem("") === "");
+test(lookProblem("licenseRefused") === "agentSignIn");
+test(lookProblem("accountOffline") === "");
+test(agentStop("empty") === "{\"problem\":\"nothingInstalled\"}");
+test(agentStop("running") === "{\"problem\":\"updateBusy\"}");
+test(agentStop("place") === "{\"problem\":\"agentPlace\"}");
+test(agentStop("person") === "{\"problem\":\"agentSignIn\"}");
+test(agentStop("refused") === "{\"problem\":\"agentFailed\"}");
 test(versionRefused("updateUndone") === true);
 test(versionRefused("dockerStopped") === false);
 test(dataVolumes(["gateway-data", "mysql-data", "core-data"]).items.join(",") === "mysql-data,core-data");

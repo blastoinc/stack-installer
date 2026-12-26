@@ -5,6 +5,7 @@ const path = require('node:path')
 const { world, release, json, tempDir } = require('./helpers')
 const { Agent } = require('../src/engine/agent')
 const { Background } = require('../src/engine/background')
+const { Stop } = require('../src/engine/stop')
 
 const code = expected => error => error.code === expected
 const choices = { 'on-premise': { target: 'on-premise', database: 'mysql' },
@@ -28,7 +29,7 @@ async function background({ hour = 12, target = 'on-premise', change, answer, ..
   const clock = { now: new Date(2026, 5, 1, hour) }
   const make = extra => new Agent({ ...place.options(extra), now: () => clock.now })
   const agent = make()
-  agent.background.keep({ on: true })
+  agent.background.on = true
   for (const list of [place.commands, place.requests, core.reports]) list.length = 0
   return { ...place, core, clock, agent, make, version: () => agent.installer.updateStatus.installed }
 }
@@ -121,12 +122,12 @@ test('the program leaves another update alone and ends when it is turned off or 
   assert.equal(core.reports.length, 0)
   fs.rmSync(lock)
   let rounds = 0
-  agent.round = async () => { if (++rounds === 2) agent.background.keep({ on: false }); throw Error('A round may fail') }
+  agent.round = async () => { if (++rounds === 2) agent.background.on = false; throw Error('A round may fail') }
   await agent.run()
   assert.equal(rounds, 2)
   assert.equal(core.reports.at(-1).agent, false)
-  agent.background.keep({ on: true })
-  agent.round = async () => { rounds++; agent.background.keep({ pid: 1 }) }
+  agent.background.on = true
+  agent.round = async () => { rounds++; agent.background.claim(1) }
   await agent.run()
   assert.equal(rounds, 3)
 })
@@ -138,7 +139,7 @@ for (const [platform, uid] of [['darwin', 501], ['linux', 1000], ['linux', 0], [
     const file = '/Apps/A & B 100% $HOME/Blasto', args = ['/Apps/cli.js', 'agent']
     const it = new Background(installer, { platform, uid, home, systemDir: path.join(home, 'system'), launch: (...call) => launched.push(call),
       program: () => ({ file, args, window: platform === 'win32' }) })
-    it.keep({ on: false })
+    it.on = false
     await it.turnOn()
     assert.equal(it.on, true)
     const lines = place.commands.map(({ name, args }) => [name, ...args].join(' '))
@@ -165,7 +166,7 @@ test('it turns on only with a finished install, and stays off when the system re
   await assert.rejects(new Background(empty, { platform: 'linux' }).turnOn(), code('nothingInstalled'))
   const place = await background()
   const it = new Background(place.agent.installer, { platform: 'linux', uid: 1000, home: tempDir() })
-  it.run = async () => { throw new (require('../src/engine/stop').Stop)('toolFailed') }
+  it.run = async () => { throw new Stop('toolFailed') }
   await assert.rejects(it.turnOn(), code('agentFailed'))
   assert.equal(it.on, false)
 })
@@ -207,4 +208,48 @@ test('a request that arrives during an interrupted update runs after the way bac
   assert.equal(await agent.round(), 'restore')
   assert.equal(place.core.reports.at(-1).handled, 'r2')
   assert.equal(await agent.round(), 'wait')
+})
+
+test('an automatic update never installs a newer release that somebody went back from, also when an older one was on offer', async () => {
+  const place = await background()
+  const { agent, core, clock } = place
+  await agent.round()
+  assert.equal(agent.memory.offered, '1.1.0')
+  const grant = JSON.parse(fs.readFileSync(place.grantFile, 'utf8'))
+  fs.writeFileSync(place.grantFile, JSON.stringify({ ...grant, release: await release(place.dir, '1.2.0') }))
+  await place.create().update()
+  await place.create().undo()
+  agent.background.keep({ look: clock.now.getTime() + 30 * 3600000 })
+  clock.now = new Date(2026, 5, 2, 3)
+  core.answer.automatic = true
+  await agent.round()
+  assert.equal(place.version(), '1.0.0')
+  assert.deepEqual([core.reports.at(-1).problem, agent.memory.offered], ['', '1.2.0'])
+  // A person may still ask for it.
+  core.answer.request = { id: 'r1', action: 'update' }
+  assert.equal(await agent.round(), 'update')
+  assert.equal(place.version(), '1.2.0')
+})
+
+test('Core hears that a look for a release needs a person, until one works again', async () => {
+  const { agent, core, clock } = await background()
+  const check = agent.installer.checkUpdate
+  const fail = code => async () => { throw new Stop(code) }
+  const next = async () => { clock.now = new Date(clock.now.getTime() + 11 * 60000); await agent.round(); return core.reports.at(-1).problem }
+  agent.installer.checkUpdate = fail('licenseRefused')
+  assert.equal(await next(), 'agentSignIn')
+  agent.installer.checkUpdate = fail('accountOffline')
+  assert.equal(await next(), '')
+  agent.installer.checkUpdate = fail('licenseRefused')
+  assert.equal(await next(), 'agentSignIn')
+  agent.installer.checkUpdate = check
+  assert.equal(await next(), '')
+})
+
+test('progress that the program saves never turns updates from Core on again', async () => {
+  const { agent } = await background()
+  const { read } = agent.background
+  agent.background.read = function () { const values = read.call(this); this.on = false; return values }
+  agent.background.keep({ offered: '1.1.0' })
+  assert.equal(agent.background.on, false)
 })

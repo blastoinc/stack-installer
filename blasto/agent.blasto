@@ -1,6 +1,8 @@
 /// Updates that Blasto Core asks for. The computer that installed the stack asks Core every half minute, so nothing outside
 /// can reach it. Core can only choose between the actions here, and only a release that Blasto signed is ever installed.
 
+import { stop } from "./json.blasto";
+
 /// What the computer knows when it decides. `request` is what Core asks for and `handled` tells whether it was done before.
 /// `refused` is the last version that did not work or needs an answer from a person, and `takenBack` the
 /// one that somebody went back from. `rested` tells whether the
@@ -45,6 +47,21 @@ export function agentProblem(code: string): string {
         return "agentSignIn";
     }
     return "failed";
+}
+
+/// The network can be away for a moment, so a look for a release that nobody asked for reports only what needs a person.
+export function lookProblem(code: string): string {
+    const problem = agentProblem(code);
+    return problem === "failed" ? "" : problem;
+}
+
+/// What a person is told when the program could not be turned on, or had to stop for them. The bridge names the event.
+export function agentStop(event: string): string {
+    if (event === "empty") { return stop("nothingInstalled"); }
+    if (event === "running") { return stop("updateBusy"); }
+    if (event === "place") { return stop("agentPlace"); }
+    if (event === "person") { return stop("agentSignIn"); }
+    return stop("agentFailed");
 }
 
 /// After these, the same version is not tried again by itself.
