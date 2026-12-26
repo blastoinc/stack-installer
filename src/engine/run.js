@@ -44,7 +44,12 @@ function createRunner({ log = () => {}, redact = text => text, signal } = {}) {
         child[name].setEncoding('utf8')
         child[name].on('data', text => {
           output[name] += text
-          onOutput?.(text)
+          // A reader that gives up ends the tool. An error thrown from here would end the whole program instead.
+          try { onOutput?.(text) } catch (error) {
+            onOutput = undefined
+            child.kill()
+            reject(error)
+          }
         })
       }
       child.on('error', error => reject(error.name === 'AbortError' ? new Stop('cancelled')

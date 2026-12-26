@@ -89,7 +89,6 @@ test('a version that does not work comes back by itself and is not tried again a
 test('an update that cannot be taken back or needs a sign-in waits for a person', async () => {
   const change = id => id === 'bots' ? { migrations: [{ tag: 'v2', new_sqlite_classes: ['New'] }] } : {}
   const place = await background({ target: 'cloudflare', change })
-  place.agent.installer.store.update({ storageSteps: { bots: ['v1'] } })
   place.core.answer.request = { id: 'r1', action: 'update' }
   assert.equal(await place.agent.round(), 'update')
   assert.equal(place.core.reports.at(-1).problem, 'updateNoUndo')
@@ -169,4 +168,23 @@ test('it turns on only with a finished install, and stays off when the system re
   it.run = async () => { throw new (require('../src/engine/stop').Stop)('toolFailed') }
   await assert.rejects(it.turnOn(), code('agentFailed'))
   assert.equal(it.on, false)
+})
+
+test('a look for a release that failed is repeated after ten minutes, and one that worked after six hours', async () => {
+  const { agent, clock } = await background()
+  let looks = 0, offline = true
+  const check = agent.installer.checkUpdate.bind(agent.installer)
+  agent.installer.checkUpdate = async () => {
+    looks++
+    if (offline) throw Object.assign(Error('fetch failed'))
+    return check()
+  }
+  const after = async minutes => { clock.now = new Date(clock.now.getTime() + minutes * 60000); await agent.round(); return looks }
+  assert.equal(await after(0), 1)
+  assert.equal(await after(5), 1)
+  offline = false
+  assert.equal(await after(5), 2)
+  assert.equal(agent.memory.offered, '1.1.0')
+  assert.equal(await after(350), 2)
+  assert.equal(await after(10), 3)
 })

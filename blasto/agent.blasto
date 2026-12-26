@@ -2,11 +2,12 @@
 /// can reach it. Core can only choose between the actions here, and only a release that Blasto signed is ever installed.
 
 /// What the computer knows when it decides. `request` is what Core asks for and `handled` tells whether it was done before.
-/// `refused` is the last version that did not work, was taken back or needs an answer from a person. `rested` tells whether the
+/// `refused` is the last version that did not work or needs an answer from a person, and `takenBack` the
+/// one that somebody went back from. `rested` tells whether the
 /// last automatic try is an hour ago, and `hour` is the local time.
 export interface AgentIn {
     interrupted: boolean; request: string; handled: boolean; undo: boolean; newer: boolean; automatic: boolean;
-    offered: string; refused: string; rested: boolean; hour: i64;
+    offered: string; refused: string; takenBack: string; rested: boolean; hour: i64;
 }
 
 /// "restore", "update", "undo", "check" or "wait". An update that stopped in the middle goes back before anything else happens.
@@ -17,16 +18,19 @@ export function agentAction(input: AgentIn): string {
         if (input.request === "undo" && input.undo) { return "undo"; }
         if (input.request === "check") { return "check"; }
     }
-    if (input.automatic && input.newer && input.offered !== input.refused && input.rested && quietHour(input.hour)) { return "update"; }
+    // Nobody who went back to an older version wants the newer one again the next night.
+    const wanted = input.offered !== input.refused && input.offered !== input.takenBack;
+    if (input.automatic && input.newer && wanted && input.rested && quietHour(input.hour)) { return "update"; }
     return "wait";
 }
 
 /// Automatic updates start at night, because the apps can be away for a few minutes.
 export function quietHour(hour: i64): boolean { return hour >= 2 && hour < 5; }
 
-/// How often the computer asks Core, and how often it looks for a release, in seconds.
+/// How often the computer asks Core, how often it looks for a release and when it looks again after that failed, in seconds.
 export function reportSeconds(): i64 { return 30; }
 export function releaseSeconds(): i64 { return 21600; }
+export function retrySeconds(): i64 { return 600; }
 
 /// The reasons that Core has a sentence for. Everything else is "failed", and the log on the computer has the details.
 export function agentProblem(code: string): string {

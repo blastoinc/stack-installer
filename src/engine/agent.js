@@ -3,7 +3,7 @@ const { Installer } = require('./index')
 const { Background } = require('./background')
 const { Stop } = require('./stop')
 
-const { reportSeconds, releaseSeconds } = constants()
+const { reportSeconds, releaseSeconds, retrySeconds } = constants()
 const hour = 3600000
 
 /**
@@ -37,11 +37,12 @@ class Agent {
 
   /** Looks for a release a few times a day, or when somebody asks. */
   async look(asked) {
-    const { checked = 0 } = this.memory
-    if (!asked && this.now() - checked < releaseSeconds * 1000) return
-    this.background.keep({ checked: this.now().getTime() })
+    const { look = 0 } = this.memory
+    if (!asked && this.now() < look) return
+    const later = seconds => this.now().getTime() + seconds * 1000
+    this.background.keep({ look: later(retrySeconds) })
     const { offered } = await this.installer.checkUpdate()
-    this.background.keep({ offered })
+    this.background.keep({ look: later(releaseSeconds), offered })
   }
 
   /** One round. Returns what was done. */
@@ -58,8 +59,7 @@ class Agent {
     const action = write('judge.agent', {
       interrupted: status.interrupted, request: id ? String(request.action) : '', handled: !id || id === handled, undo: Boolean(status.undo),
       newer: offered !== '' && installer.updates.order(status.installed, offered) === 'newer', automatic: automatic === true, offered,
-      // Nobody who went back to an older version wants the newer one again the next night.
-      refused: update?.phase === 'undone' && update.to === offered ? offered : refused,
+      refused, takenBack: update?.phase === 'undone' ? String(update.to ?? '') : '',
       rested: this.now() - tried >= hour, hour: this.now().getHours(),
     })
     if (action === 'wait') return action

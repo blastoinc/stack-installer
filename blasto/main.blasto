@@ -540,7 +540,7 @@ test(appTables("bots", ["bots_meta", "bots_old", "bots_kv"]).items.join(",") ===
 function agentDoes(request: string, hour: i64, except: string): string {
     return agentAction({ interrupted: except === "interrupted", request: request, handled: except === "handled", undo: except !== "undo",
         newer: except !== "newer", automatic: except !== "automatic", offered: "1.1.0", refused: except === "refused" ? "1.1.0" : "1.0.9",
-        rested: except !== "rested", hour: hour });
+        takenBack: except === "takenBack" ? "1.1.0" : "", rested: except !== "rested", hour: hour });
 }
 test(agentDoes("update", 12, "") === "update");
 test(agentDoes("undo", 12, "") === "undo");
@@ -555,6 +555,8 @@ test(agentDoes("", 5, "") === "wait");
 test(agentDoes("", 3, "automatic") === "wait");
 test(agentDoes("", 3, "newer") === "wait");
 test(agentDoes("", 3, "refused") === "wait");
+test(agentDoes("", 3, "takenBack") === "wait");
+test(agentDoes("update", 3, "takenBack") === "update");
 test(agentDoes("", 3, "rested") === "wait");
 test(agentProblem("mysqlLogin") === "agentSignIn");
 test(agentProblem("updateUndone") === "updateUndone");

@@ -57,7 +57,7 @@ function show(draw, step) {
       if (index === step) item.setAttribute('aria-current', 'step')
       return item
     }))
-    screen.replaceChildren(...[draw()].flat().filter(Boolean))
+    screen.replaceChildren(...[draw()].flat(Infinity).filter(Boolean))
   }
   render()
   screen.focus()

@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const { createRunner, toolEnv } = require('../src/engine/run')
+const { Stop } = require('../src/engine/stop')
 
 test('command-line tools do not inherit AI provider keys', () => {
   for (const name of ['XAI_API_KEY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY']) {
@@ -27,6 +28,14 @@ test('tools get their input privately and the log is redacted', async () => {
   assert.ok(lines.includes('[hidden]'))
   assert.ok(!lines.join().includes('hunter22'))
   await assert.rejects(run('blasto-no-such-tool', []), error => error.code === 'toolMissing')
+})
+
+test('a reader that gives up ends the tool and the call, not the program', async () => {
+  const run = createRunner()
+  const started = Date.now()
+  await assert.rejects(run(process.execPath, ['-e', 'console.log("sign in"); setTimeout(() => {}, 30000)'],
+    { onOutput() { throw new Stop('agentSignIn') } }), error => error.code === 'agentSignIn')
+  assert.ok(Date.now() - started < 20000)
 })
 
 test('bundled command-line tools start', async () => {
