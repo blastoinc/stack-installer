@@ -4,6 +4,7 @@ const { Installer, Stop, normalizeDomain } = require('./index')
 const { hostnames, publicUrls } = require('./services')
 const { normalizeServer } = require('./mysql')
 const { normalize, publicEmail } = require('./email')
+const { wantsConnectCore } = require('./connectors')
 
 const { demo } = constants()
 
@@ -59,7 +60,7 @@ class DemoInstaller {
       this.ui.step(id, 'done')
     }
     this.result = { target, database, storage, email: this.user.email, password: demo.password, version: demo.version, urls,
-      cloudflareCore: { status: target === 'cloudflare' && connectCore !== false ? 'connected' : 'skipped', scopes: [] } }
+      cloudflareCore: { status: wantsConnectCore(target, connectCore) ? 'connected' : 'skipped', scopes: [] } }
     return this.result
   }
 

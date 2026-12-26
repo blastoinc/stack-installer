@@ -27,6 +27,7 @@ test('guided install with default answers uses Cloudflare and MySQL', async () =
   assert.match(text, /MySQL with Hyperdrive \(Recommended\)/)
   assert.match(text, /Local disk \(Recommended\)/)
   assert.match(text, /Blasto is ready/)
+  assert.match(text, /Cloudflare is also connected in Blasto Core/)
   assert.match(text, /https:\/\/core\.example\.com/)
   assert.match(text, /https:\/\/command\.example\.com\n/)
   assert.match(text, /Check every app/)

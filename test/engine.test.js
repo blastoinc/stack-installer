@@ -925,6 +925,12 @@ test('partial Cloudflare permissions are recorded and the install still finishes
   assert.equal(result.cloudflareCore.status, 'partial')
   assert.ok(!result.cloudflareCore.scopes.includes('r2'))
   assert.deepEqual(core.lastConnector.scopes, result.cloudflareCore.scopes)
+  const second = create()
+  await second.signIn('en')
+  const again = await second.install(second.saved)
+  assert.equal(again.cloudflareCore.status, 'partial')
+  assert.deepEqual(again.cloudflareCore.scopes, result.cloudflareCore.scopes)
+  assert.equal(core.connectors.length, 1)
 })
 
 test('a repair keeps an existing Core Cloudflare connection and does not restore one the customer removed', async () => {

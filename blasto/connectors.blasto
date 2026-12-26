@@ -69,7 +69,11 @@ export interface ConnectorIn { accountId: string; access: string; scopes: string
 
 export function connectStatus(plan: string, saved: boolean, present: boolean, scopes: string[]): string {
     if (plan === "skip") { return "skipped"; }
-    if (plan === "keep") { return present ? "connected" : "skipped"; }
+    if (plan === "keep") {
+        if (!present) { return "skipped"; }
+        if (scopes.length > 0 && scopes.length < scopeNames().items.length) { return "partial"; }
+        return "connected";
+    }
     if (!saved) { return "failed"; }
     if (scopes.length < scopeNames().items.length) { return "partial"; }
     return "connected";
