@@ -128,7 +128,7 @@ class Installer {
     if (!status) return null
     const { installed, target, undo } = status
     try {
-      const { status: code, data } = await this.owners.request(result.urls.core, '/api/stack/updates/report', {
+      const { status: code, data } = await this.owners.request(result.urls.core, '/api/update/stack/report', {
         body: { installed, target, undo: undo?.version ?? '', ...values }, authorization: 'Bearer ' + this.store.secret('coreToken') })
       return code < 300 ? data : null
     } catch (error) {

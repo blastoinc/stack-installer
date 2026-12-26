@@ -205,7 +205,7 @@ The way back keeps what people saved since the update when it can. First only th
 
 ### Updates from Core
 
-`src/engine/agent.js` runs on the computer that installed the stack, when its owner turned that on. It sends `POST /api/stack/updates/report` to Core every 30 seconds, with the service token that the installer already has. The answer is `{ "request": { "id", "action" } | null, "automatic": true | false }`, and `blasto/agent.blasto` decides what to do with it. An action is `update`, `undo` or `check`, never a command, an address or a version. A request runs once, because its ID is saved in `agent.json` before the work starts. The program goes back first when an update stopped in the middle. It has no screen, so it stops where a person is needed and reports the reason.
+`src/engine/agent.js` runs on the computer that installed the stack, when its owner turned that on. It sends `POST /api/update/stack/report` to Core every 30 seconds, with the service token that the installer already has. The answer is `{ "request": { "id", "action" } | null, "automatic": true | false }`, and `blasto/agent.blasto` decides what to do with it. An action is `update`, `undo` or `check`, never a command, an address or a version. A request runs once, because its ID is saved in `agent.json` before the work starts. The program goes back first when an update stopped in the middle. It has no screen, so it stops where a person is needed and reports the reason.
 
 | System | How it starts |
 | --- | --- |

@@ -14,7 +14,7 @@ const choices = { 'on-premise': { target: 'on-premise', database: 'mysql' },
 async function background({ hour = 12, target = 'on-premise', change, answer, ...rest } = {}) {
   const core = { answer: { request: null, automatic: false }, reports: [] }
   const place = await world({ ...rest, answer: details => {
-    if (details.url.pathname !== '/api/stack/updates/report') return answer?.(details)
+    if (details.url.pathname !== '/api/update/stack/report') return answer?.(details)
     core.reports.push(details.body)
     assert.match(details.headers.Authorization, /^Bearer \w{64}$/)
     return core.answer ? json(core.answer) : json({}, 404)
