@@ -223,7 +223,7 @@ class Installer {
     await this.step('verify', async () => {
       // On-premise the vibe-heartbeat container sends the first ones when it starts.
       if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe)
-      await this.owners.verify(target, plan.urls, owner, apps)
+      await this.owners.verify(target, plan.urls, owner, apps, { setup: !steps })
     })
     // The license lets this copy ask for later releases without a sign-in.
     const { key, ...license } = grant.license
@@ -355,9 +355,9 @@ class Installer {
     await step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined,
       storage: { storage, storageDir, fileServers, env: this.env }, delivery: this.email.current,
-      accountId, aiKeys: this.aiKeys, before: steps && (stopped => {
+      accountId, aiKeys: this.aiKeys, before: steps && (() => {
         downloaded()
-        return steps.prepare({ stopped })
+        return steps.prepare({})
       }) }))
     for (const id of ids) await this.step(id, async () => {
       if (id === 'core') {

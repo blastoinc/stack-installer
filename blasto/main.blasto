@@ -13,7 +13,7 @@ import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, gr
 import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
-import { Statement, ReleaseIn, StepsIn, releaseSchema, releaseChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, dataVolumes } from "./update.blasto";
+import { Statement, ReleaseIn, StepsIn, MayIn, HealthIn, mayUpdate, mayUndo, healthy, releaseSchema, releaseChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, dataVolumes } from "./update.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
 
@@ -212,6 +212,14 @@ function judge(op: string, input: string): void {
     if (op === "judge.release") {
         const release: ReleaseIn = JSON.parse(input);
         console.log(releaseChecked(release));
+    }
+    if (op === "judge.mayUpdate" || op === "judge.mayUndo") {
+        const known: MayIn = JSON.parse(input);
+        console.log(op === "judge.mayUpdate" ? mayUpdate(known) : mayUndo(known));
+    }
+    if (op === "judge.health") {
+        const app: HealthIn = JSON.parse(input);
+        console.log(healthy(app).toString());
     }
     if (op === "judge.goBack") {
         const steps: StepsIn = JSON.parse(input);
@@ -497,6 +505,18 @@ test(versionOrder("2.0.0", "1.10.0") === "older");
 test(versionOrder("1.2.3", "1.2.3") === "same");
 test(canGoBack({ installed: ["v1"], offered: ["v1"] }) === true);
 test(canGoBack({ installed: ["v1"], offered: ["v1", "v2"] }) === false);
+test(mayUpdate({ interrupted: false, version: "", offered: "" }) === "{\"problem\":\"nothingInstalled\"}");
+test(mayUpdate({ interrupted: true, version: "1.0.0", offered: "" }) === "{\"problem\":\"updateInterrupted\"}");
+test(mayUpdate({ interrupted: false, version: "1.0.0", offered: "" }) === "true");
+test(mayUpdate({ interrupted: false, version: "1.0.0", offered: "1.0.1" }) === "true");
+test(mayUpdate({ interrupted: false, version: "1.0.0", offered: "1.0.0" }) === "{\"problem\":\"updateCurrent\"}");
+test(mayUndo({ interrupted: false, version: "", offered: "" }) === "{\"problem\":\"undoNothing\"}");
+test(mayUndo({ interrupted: true, version: "1.0.0", offered: "" }) === "true");
+test(healthy({ status: 200, safe: false, open: false }) === true);
+test(healthy({ status: 200, safe: true, open: false }) === false);
+test(healthy({ status: 401, safe: false, open: true }) === true);
+test(healthy({ status: 401, safe: false, open: false }) === false);
+test(healthy({ status: 503, safe: false, open: true }) === false);
 test(updateSteps().items.join(",") === "download,backup,core,admin,bots,pulse,vibe,command-center,verify");
 test(undoSteps().items.join(",") === "restore");
 test(appTables("core", ["shop_state", "a_state", "a_health", "a_checkpoints", "orders"]).items.join(",") === "a_state,a_checkpoints,a_health");

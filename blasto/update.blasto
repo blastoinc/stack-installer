@@ -66,6 +66,27 @@ export function canGoBack(input: StepsIn): boolean {
     return input.installed.length === input.offered.length && input.installed.every(tag => input.offered.includes(tag));
 }
 
+/// What is known before an update or a way back. `version` is empty when there is nothing, and `offered` before the release is known.
+export interface MayIn { interrupted: boolean; version: string; offered: string; }
+
+/// An update that stopped in the middle goes back first. Only a newer release may follow.
+export function mayUpdate(input: MayIn): string {
+    if (input.version === "") { return stop("nothingInstalled"); }
+    if (input.interrupted) { return stop("updateInterrupted"); }
+    if (input.offered !== "" && versionOrder(input.version, input.offered) !== "newer") { return stop("updateCurrent"); }
+    return "true";
+}
+
+export function mayUndo(input: MayIn): string { return input.version === "" ? stop("undoNothing") : "true"; }
+
+/// Whether an app runs and can use its data. An app that asks a stranger to sign in also runs. An app in safe mode found data
+/// that it cannot use.
+export interface HealthIn { status: i64; safe: boolean; open: boolean; }
+export function healthy(input: HealthIn): boolean {
+    if (input.safe) { return false; }
+    return input.status >= 200 && input.status < 300 || input.open && (input.status === 401 || input.status === 403);
+}
+
 /// The steps that the front ends show for an update.
 export function updateSteps(): Names {
     let steps: string[] = [];

@@ -67,6 +67,20 @@ class Owners {
     return cookies
   }
 
+  /** Starts a new session for updates. An owner who changed the password or uses a second step has none, which is fine. */
+  async greet(urls, owner) {
+    this.guest = false
+    this.coreCookie = undefined
+    const { status, cookies } = await this.until(new Stop('verifyFailed', { app: 'core' }), urls.core, signInPaths.core,
+      { body: { username: owner.email, ...owner }, ready: status => status < 500 }).catch(error => {
+      if (error.code === 'cancelled') throw error
+      return {}
+    })
+    // No answer means that Core does not run. Its own check finds that.
+    if (status < 300 && cookies) this.coreCookie = cookies
+    else this.guest = true
+  }
+
   /** Creates the owner in Core. Admin cannot issue an invite yet, so Core accepts a generated code together with its token. */
   async claim(url, { email, password }) {
     const { store } = this, { claimed } = store.state
@@ -186,8 +200,25 @@ class Owners {
         { body: { service }, authorization: 'Bearer ' + tokens[`VIBE_${service.toUpperCase()}_TOKEN`] })
   }
 
-  /** Whether one app answers, reports itself healthy and has finished its setup. `attempts` limits the waiting. */
-  async checkApp(target, app, urls, owner, apps, { coreCookie, attempts } = {}) {
+  /** Whether an app runs and can use its data. Works without a sign-in, but some apps then only show that they run. */
+  async checkHealth(target, app, urls, owner, apps, { attempts } = {}) {
+    const answers = options => this.until(new Stop('verifyFailed', { app }), urls[app], checks[app].health, { ...(attempts && { attempts }), ...options,
+      ready: (status, data) => ask('judge.health', { status, safe: data?.safe_mode === true, open: !options.cookie && !options.authorization }) })
+    if (target === 'on-premise' && app === 'vibe') return void await answers({ authorization: basicAuth(owner) })
+    if (app === 'core') return void await answers({ authorization: 'Bearer ' + this.store.secret('coreToken') })
+    // The app has to run before it can take part in the shared sign-in.
+    await answers({})
+    if (this.guest || !this.coreCookie || !apps.includes(app)) return
+    const cookie = await this.enter(app, urls, this.coreCookie).catch(error => { if (error.code === 'cancelled') throw error })
+    if (cookie) await answers({ cookie })
+  }
+
+  /**
+   * Whether one app answers, reports itself healthy and has finished its setup. `attempts` limits the waiting. Without
+   * `setup`, as in an update, the checklist of the owner does not count.
+   */
+  async checkApp(target, app, urls, owner, apps, { coreCookie, attempts, setup = true } = {}) {
+    if (this.guest) return this.checkHealth(target, app, urls, owner, apps, { attempts })
     const { health, page } = checks[app]
     const problem = new Stop('verifyFailed', { app })
     const wait = { ...(attempts && { attempts }) }
@@ -203,7 +234,7 @@ class Owners {
     coreCookie ??= this.coreCookie ??= await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
     const cookie = app === 'core' ? coreCookie : await this.enter(app, urls, coreCookie)
     await healthy({ cookie })
-    await this.until(problem, urls[app], page, { ...wait, cookie, ready: (status, data) => status < 300 && finished(app, data) })
+    if (setup) await this.until(problem, urls[app], page, { ...wait, cookie, ready: (status, data) => status < 300 && finished(app, data) })
   }
 
   /**
@@ -211,7 +242,7 @@ class Owners {
    * versions can. Going back keeps what was saved since. Returns nothing when the app cannot do it.
    */
   async recovery(app, urls, owner, snapshot) {
-    if (!recoverable.includes(app)) return
+    if (!recoverable.includes(app) || this.guest) return
     try {
       this.coreCookie ??= await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
       const cookie = await this.enter(app, urls, this.coreCookie)
@@ -228,15 +259,15 @@ class Owners {
    * every app with that session. Then asks each app whether it is healthy and has finished its setup. `apps` are the ones
    * that sign in through Core.
    */
-  async verify(target, urls, owner, apps) {
+  async verify(target, urls, owner, apps, { setup = true } = {}) {
     await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, '/.well-known/openid-configuration', { ready: (status, data) =>
       status < 300 && data?.issuer === urls.core && data.authorization_endpoint === urls.core + '/authorize' })
     await this.askCore(urls, clientsPath, { accepts: data => ask('judge.clients',
       { items: (data?.clients ?? []).filter(client => client.public === true).map(client => String(client.client_id)) }) })
     await this.askCore(urls, ownerPath, { problem: new Stop('verifyFailed', { app: 'core' }),
       accepts: user => user?.id === 'owner' && user.email?.trim() })
-    const coreCookie = await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
-    for (const { id } of services) await this.checkApp(target, id, urls, owner, apps, { coreCookie })
+    const coreCookie = this.guest ? undefined : await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
+    for (const { id } of services) await this.checkApp(target, id, urls, owner, apps, { coreCookie, setup })
     // Ends the sessions of the installer in every app. They would also expire by themselves.
     for (const cookie of [coreCookie, this.coreCookie]) if (cookie)
       await this.request(urls.core, '/auth/logout', { method: 'POST', body: {}, cookie }).catch(() => {})

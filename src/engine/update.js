@@ -27,14 +27,14 @@ class Updates {
     const { result, update } = this.store.state
     if (!result) return null
     const undo = update && update.phase !== 'undone' && fs.existsSync(update.backup.dir)
-    return { installed: result.version, target: result.target, interrupted: update?.phase === 'running',
+    return { installed: result.version, target: result.target, interrupted: ['preparing', 'running'].includes(update?.phase),
       undo: undo ? { version: update.from, at: update.at } : null }
   }
 
   /** The current release from the account service, with only what Blasto signed. */
   async grant() {
     const { result, license } = this.store.state
-    if (!result) throw new Stop('nothingInstalled')
+    ask('judge.mayUpdate', { interrupted: false, version: result?.version ?? '', offered: '' })
     const { target, email } = result
     const key = this.store.secrets.licenseKey
     const { account } = this.installer
@@ -86,16 +86,18 @@ class Updates {
   update({ confirm = kind => this.installer.ui.confirm(kind, {}) } = {}) {
     return this.locked(async () => {
       const { state } = this.store
-      if (state.update?.phase === 'running') throw new Stop('updateInterrupted')
+      const may = offered => ask('judge.mayUpdate', { interrupted: this.status?.interrupted === true, version: state.result?.version ?? '', offered })
+      may('')
       const { target, database } = state.install
       const grant = await this.grant()
-      if (this.order(state.result.version, grant.release.version) !== 'newer') throw new Stop('updateCurrent')
+      may(grant.release.version)
       this.from = state.result.version
       this.to = grant.release.version
       if (cloudTarget(target)) await this.installer.connectCloudflare()
       if (database === 'own-mysql') await this.installer.connectMysql({ target })
       // A new version that does not start within three minutes counts as broken.
       this.owners.attempts = 36
+      await this.greet()
       const steps = { prepare: work => this.prepare(work, confirm), passed: id => this.passed(id) }
       try {
         const result = await this.installer.apply(state.install, grant, steps)
@@ -115,8 +117,8 @@ class Updates {
   /** Goes back to the release before the last update, or finishes an interrupted one that way. */
   undo() {
     return this.locked(async () => {
-      if (!this.status?.undo) throw new Stop('undoNothing')
-      await this.restore()
+      ask('judge.mayUndo', { interrupted: this.status?.interrupted === true, version: this.status?.undo?.version ?? '', offered: '' })
+      await (this.store.state.update.phase === 'preparing' ? this.abandon() : this.restore())
       return this.installer.result
     })
   }
@@ -124,7 +126,7 @@ class Updates {
   record(values) { this.store.update({ update: { ...this.store.state.update, ...values } }) }
 
   /** The last moment before something changes. `work` holds the unpacked packages on Cloudflare. */
-  async prepare({ packs, stopped }, confirm) {
+  async prepare({ packs }, confirm) {
     if (packs) {
       const saved = this.store.state.storageSteps ?? {}
       const fixed = Object.entries(packs).filter(([id, pack]) => saved[id] &&
@@ -134,12 +136,18 @@ class Updates {
     await this.installer.step('backup', async () => {
       const dir = this.store.path('backups', this.now().toISOString().replace(/\W/g, '') + '-' + crypto.randomBytes(3).toString('hex'))
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+      const { update: last, storageSteps } = this.store.state
+      const update = { from: this.from, to: this.to, at: this.now().toISOString(), storageSteps }
+      // The apps of a server stop for their backup. A computer that turns off now must know to start them again.
+      if (!packs) this.store.update({ update: { ...update, phase: 'preparing', last, backup: { dir } } })
       try {
-        const backup = await this.backup(dir, stopped)
-        this.store.update({ update: { phase: 'running', from: this.from, to: this.to, at: this.now().toISOString(),
-          storageSteps: this.store.state.storageSteps, backup: { dir, ...backup } } })
+        const backup = await this.backup(dir)
+        this.store.update({ update: { ...update, phase: 'running', backup: { dir, ...backup } } })
       } catch (error) {
+        this.store.update({ update: last })
         fs.rmSync(dir, { recursive: true, force: true })
+        // Whoever stopped the update still wants the apps to start again.
+        this.installer.resume()
         if (error instanceof Stop) throw error
         this.installer.log(error.stack)
         throw new Stop('backupFailed')
@@ -148,7 +156,7 @@ class Updates {
   }
 
   /** Copies the data and notes which programs run now. */
-  async backup(dir, stopped) {
+  async backup(dir) {
     const { store, cloudflare } = this
     const { state } = store
     const { target, database, accountId } = state.install
@@ -169,7 +177,7 @@ class Updates {
     } else {
       const { coreD1 } = state
       if (database === 'd1') backup.d1[coreD1.id] = await cloudflare.bookmarkD1(coreD1.accountId, coreD1.id, { token: store.secrets.d1Token })
-      backup.volumes = await this.onpremise.saveVolumes(dir, stopped)
+      backup.volumes = await this.onpremise.saveVolumes(dir)
     }
     if (this.separateMysql) {
       backup.mysql = 'mysql.jsonl.gz'
@@ -199,24 +207,39 @@ class Updates {
       apps: ssoApps(result.target, result.urls) }
   }
 
+  /**
+   * Signs in once with the password from the install. Most owners change it, and then the apps are checked without a sign-in.
+   */
+  greet() { return this.owners.greet(this.context.urls, this.context.owner) }
+
   /** Called after each app of a new release. The next one only starts when this one works. */
   passed(id) {
     const { target, urls, owner, apps } = this.context
-    return this.owners.checkApp(target, id, urls, owner, apps)
+    return this.owners.checkApp(target, id, urls, owner, apps, { setup: false })
   }
 
+  /** The apps that do not run or cannot use their data. Nothing else, such as a sign-in, may bring back a backup of the data. */
   async unhealthy(attempts) {
     const { target, urls, owner, apps } = this.context
     const failed = []
-    this.owners.coreCookie = undefined
+    await this.greet()
     for (const { id } of services) {
-      try { await this.owners.checkApp(target, id, urls, owner, apps, { attempts }) } catch (error) {
+      try { await this.owners.checkHealth(target, id, urls, owner, apps, { attempts }) } catch (error) {
         if (cancelled(error)) throw error
         this.installer.log(`${id}: ${error.message}`)
         failed.push(id)
       }
     }
     return failed
+  }
+
+  /** Ends an update that stopped before its backup was complete. Only the apps need to start again. */
+  async abandon() {
+    this.installer.resume()
+    const { backup, last } = this.store.state.update
+    await this.installer.step('restore', () => this.onpremise.up())
+    this.store.update({ update: last })
+    fs.rmSync(backup.dir, { recursive: true, force: true })
   }
 
   /**

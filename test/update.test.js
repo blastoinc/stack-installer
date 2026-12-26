@@ -195,7 +195,7 @@ test('an installed copy asks the account service with its license and without a 
 const keepsCopies = place => {
   const { run } = place.create().shared
   return async (command, args, options) => {
-    const copy = args.join(' ').match(/source=([\w/.-]+),target=\/backup .*-cf \/backup\/(\S+)/)
+    const copy = args.join(' ').match(/source=([^,]+),target=\/backup .*-cf \/backup\/(\S+)/)
     if (copy) fs.writeFileSync(path.join(copy[1], copy[2]), 'copy')
     return run(command, args, options)
   }
@@ -211,7 +211,7 @@ test('a server stops, copies its data and starts the next release', async () => 
   assert.deepEqual(volumes(place, '-cf'), names)
   assert.match(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8'), /core@sha256:/)
   const { dir } = installer.store.state.update.backup
-  assert.equal(fs.statSync(dir).mode & 0o777, 0o700)
+  if (process.platform !== 'win32') assert.equal(fs.statSync(dir).mode & 0o777, 0o700)
   assert.equal(fs.readFileSync(path.join(dir, 'server', 'compose.json'), 'utf8'), before)
 
   place.commands.length = 0
@@ -258,4 +258,56 @@ test('a server keeps running when the download or the backup fails', async () =>
   assert.equal(fs.readFileSync(file, 'utf8'), before)
   assert.deepEqual(fs.readdirSync(place.installer.store.path('backups')), [])
   assert.equal(place.create().updateStatus.interrupted, false)
+})
+
+test('an owner who changed the password can update and go back, and nothing saved since is lost', async () => {
+  for (const choice of [cloud, server]) {
+    const place = await installed(choice)
+    place.core.owner.password = 'changed by the customer'
+    const installer = place.create({ run: keepsCopies(place) })
+    assert.equal((await installer.update()).version, '1.1.0')
+    // One refused sign-in for the whole update, because more would lock the account.
+    assert.equal(place.requests.filter(({ url }) => url.endsWith('/auth/login')).length, 1)
+    assert.equal((await place.create().undo()).version, '1.0.0')
+    assert.equal(place.requests.some(({ url }) => url.includes('/time_travel/restore')), false)
+    assert.deepEqual(volumes(place, '-xf'), [])
+  }
+})
+
+test('stopping an update during the backup starts the apps of a server again', async () => {
+  const place = await installed(server)
+  const { Stop } = require('../src/engine')
+  const run = async (command, args, options) => {
+    if (installer.abort.signal.aborted) throw new Stop('cancelled')
+    if (args.join(' ').includes('core-data')) { installer.cancel(); throw new Stop('cancelled') }
+    return place.create().shared.run(command, args, options)
+  }
+  const installer = place.create({ run })
+  await assert.rejects(installer.update(), code('cancelled'))
+  assert.deepEqual(compose(place), ['pull', 'stop', 'up'])
+  assert.deepEqual(installer.updateStatus, { installed: '1.0.0', target: 'on-premise', interrupted: false, undo: null })
+})
+
+test('a computer that turned off during the backup only starts the apps again, and an older way back stays', async () => {
+  const place = await installed(server)
+  await place.create({ run: keepsCopies(place) }).update()
+  await place.offer('1.2.0')
+  const never = place.create()
+  const { run } = never.shared
+  let stopped
+  const reached = new Promise(resolve => { stopped = resolve })
+  const halfway = place.create({ run: (command, args, options) => args.join(' ').includes('core-data') ? (stopped(), new Promise(() => {}))
+    : run(command, args, options) })
+  halfway.update()
+  await reached
+  // The program is gone, and so is its lock.
+  fs.rmSync(halfway.store.path('update.lock'))
+  const again = place.create()
+  assert.deepEqual([again.updateStatus.interrupted, again.updateStatus.undo.version], [true, '1.1.0'])
+  await assert.rejects(again.update(), code('updateInterrupted'))
+  place.commands.length = 0
+  assert.equal((await again.undo()).version, '1.1.0')
+  assert.deepEqual(compose(place), ['up'])
+  assert.deepEqual([again.updateStatus.interrupted, again.updateStatus.undo.version], [false, '1.0.0'])
+  assert.equal(fs.readdirSync(again.store.path('backups')).length, 1)
 })

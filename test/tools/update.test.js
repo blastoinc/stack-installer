@@ -34,7 +34,7 @@ test('volumes and Compose files return exactly after a new version changed them'
     inside('mkdir -p /core/deep/er; head -c 300000 /dev/urandom > /core/binary; echo secret > /core/deep/er/.hidden; ' +
       'chown -R 10001:10001 /core/deep; chmod 600 /core/deep/er/.hidden; ln -s binary /core/link; echo mine > /admin/note')
     const before = listing()
-    const names = await onpremise.saveVolumes(dir, onpremise.serverFiles())
+    const names = await onpremise.saveVolumes(dir)
     assert.deepEqual(names.sort(), ['blasto-update-test_admin-data', 'blasto-update-test_core-data'])
     assert.equal(fs.readdirSync(dir).filter(name => name.endsWith('.tar')).length, 2)
 
@@ -69,6 +69,7 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
     await db.query('CREATE TABLE pulse_meta (id INT PRIMARY KEY)')
     await db.query(`CREATE TABLE ${table} (id VARBINARY(32) NOT NULL PRIMARY KEY, body LONGTEXT CHARACTER SET utf8mb4, latin VARCHAR(40) CHARACTER SET latin1,
       raw LONGBLOB, data JSON, amount DECIMAL(20,6), ratio DOUBLE, small FLOAT, count BIGINT UNSIGNED, flag BIT(3), day DATE, at TIMESTAMP(6) NULL,
+      made TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), token VARCHAR(36) DEFAULT (UUID()),
       doubled BIGINT UNSIGNED GENERATED ALWAYS AS (count + 1) STORED)`)
     await db.query('CREATE TABLE shop_orders (id INT AUTO_INCREMENT PRIMARY KEY, note TEXT)')
     const insert = `INSERT INTO ${table} (id, body, latin, raw, data, amount, ratio, small, count, flag, day, at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`
@@ -93,6 +94,7 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
     const changed = await all(), half = file + '.half'
     fs.writeFileSync(half, fs.readFileSync(file).subarray(0, -200))
     await assert.rejects(restoreMysql(db, half))
+    await assert.rejects(restoreMysql(db, file + '.missing'), { code: 'ENOENT' })
     assert.deepEqual(await all(), changed)
 
     await restoreMysql(db, file)

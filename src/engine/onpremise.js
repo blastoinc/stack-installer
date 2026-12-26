@@ -89,8 +89,8 @@ class OnPremise {
     return hosts
   }
 
-  compose(args, options) {
-    return this.run('docker', ['compose', '--file', this.store.path('server', 'compose.json'), ...args], options)
+  compose(args, options, file = this.store.path('server', 'compose.json')) {
+    return this.run('docker', ['compose', '--file', file, ...args], options)
   }
 
   async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, before }) {
@@ -104,10 +104,18 @@ class OnPremise {
       if (!hash) throw new Stop('toolFailed', { tool: 'docker' })
       this.store.secret('vibeHash', () => hash)
     }
-    // An update that cannot download the new images leaves the running files as they were.
-    const saved = before && this.serverFiles()
-    writePrivate(this.store.path('server', 'compose.json'), composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage,
-      email: delivery, accountId, aiKeys }))
+    const compose = composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage, email: delivery, accountId, aiKeys })
+    if (before) {
+      // The running files stay as they are until every image is here and the backup is complete.
+      const next = this.store.path('next.json')
+      writePrivate(next, compose)
+      try { await this.pull(registry, next) } finally { fs.rmSync(next, { force: true }) }
+      try { await before() } catch (error) {
+        await this.up()
+        throw error
+      }
+    }
+    writePrivate(this.store.path('server', 'compose.json'), compose)
     writePrivate(this.store.path('server', 'email.env.example'), template(delivery))
     writePrivate(this.store.path('server', 'Caddyfile'), caddyfile({ hosts, email, passwordHash: this.store.secrets.vibeHash, storage }))
     // Containers read these as another user. They hold no secrets.
@@ -118,24 +126,21 @@ class OnPremise {
     }
     if (!mysql) publish('init.sql', initSql())
     if (mysql?.ca) publish('mysql-ca.pem', mysql.ca)
+    if (!before) await this.pull(registry)
+    this.store.update({ started: true })
+    await this.up()
+  }
 
+  async pull(registry, file) {
     if (registry) {
       this.remember(registry.password)
       await this.run('docker', ['login', registry.host, '--username', registry.username, '--password-stdin'], { input: registry.password })
     }
     try {
-      await this.compose(['pull', '--quiet'])
+      await this.compose(['pull', '--quiet'], undefined, file)
     } catch (error) {
-      saved?.restore()
       throw error.code === 'toolFailed' ? new Stop('downloadFailed') : error
     } finally { if (registry) await this.run('docker', ['logout', registry.host], { allowFailure: true }) }
-    this.store.update({ started: true })
-    if (before) try { await before(saved) } catch (error) {
-      saved.restore()
-      await this.up()
-      throw error
-    }
-    await this.up()
   }
 
   async up() {
@@ -146,23 +151,19 @@ class OnPremise {
 
   stop() { return this.compose(['stop']) }
 
-  /** The files that the containers were started with, kept in memory until they are part of a backup. */
-  serverFiles() {
-    const dir = this.store.path('server')
-    const files = fs.readdirSync(dir).map(name => [name, fs.readFileSync(path.join(dir, name)), fs.statSync(path.join(dir, name)).mode])
-    const write = to => {
-      fs.mkdirSync(to, { recursive: true, mode: 0o700 })
-      for (const [name, data, mode] of files) {
-        fs.writeFileSync(path.join(to, name), data, { mode })
-        fs.chmodSync(path.join(to, name), mode)
-      }
+  /** The files that the containers are started with. Containers read some of them as another user, so the modes stay. */
+  copyFiles(from, to) {
+    fs.mkdirSync(to, { recursive: true, mode: 0o700 })
+    for (const name of fs.readdirSync(from)) {
+      const file = path.join(to, name)
+      fs.copyFileSync(path.join(from, name), file)
+      fs.chmodSync(file, fs.statSync(path.join(from, name)).mode)
     }
-    return { restore: () => write(dir), copy: write }
   }
 
   /** Stops the apps and copies every volume with data. They are not running then, so the copies belong together. */
-  async saveVolumes(dir, saved) {
-    saved.copy(path.join(dir, 'server'))
+  async saveVolumes(dir) {
+    this.copyFiles(this.store.path('server'), path.join(dir, 'server'))
     const { name, volumes } = JSON.parse(fs.readFileSync(path.join(dir, 'server', 'compose.json'), 'utf8'))
     const names = ask('judge.volumes', { items: Object.keys(volumes) }).map(volume => name + '_' + volume)
     await this.stop()
@@ -186,12 +187,7 @@ class OnPremise {
 
   /** Starts the containers again with the files from a backup. */
   async startSaved(dir) {
-    const from = path.join(dir, 'server')
-    for (const name of fs.readdirSync(from)) {
-      const file = this.store.path('server', name)
-      fs.copyFileSync(path.join(from, name), file)
-      fs.chmodSync(file, fs.statSync(path.join(from, name)).mode)
-    }
+    this.copyFiles(path.join(dir, 'server'), this.store.path('server'))
     await this.up()
   }
 
