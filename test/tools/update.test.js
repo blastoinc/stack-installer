@@ -113,3 +113,89 @@ test('MySQL rows return exactly, and tables of other programs stay as they are',
     docker(['rm', '--force', '--volumes', name])
   }
 })
+
+/** Stands in for every app: notes each start in its volume, and refuses data that a newer version changed. */
+const standIn = `const fs = require('fs'), { VERSION } = process.env, schema = '/data/schema'
+fs.appendFileSync('/data/log', VERSION + '\\n')
+if (VERSION === '1.2.0') fs.writeFileSync(schema, '2')
+const usable = VERSION === '1.2.0' || !fs.existsSync(schema)
+fs.writeFileSync('/data/status', JSON.stringify({ version: VERSION, usable }))
+setInterval(() => {}, 1 << 30); process.on('SIGTERM', () => process.exit())`
+
+test('a whole server is updated and goes back with real containers, volumes and MySQL', dockerOptions, async () => {
+  const { world, release, json, ids } = require('../helpers')
+  const project = 'blasto-update-full-test', image = 'blasto-update-test-app', versions = ['1.0.0', '1.1.0', '1.2.0']
+  const build = tempDir()
+  fs.writeFileSync(path.join(build, 'app.js'), standIn)
+  fs.writeFileSync(path.join(build, 'Dockerfile'), 'FROM node:22-alpine\nARG VERSION\nENV VERSION=$VERSION\nCOPY app.js /app.js\nENTRYPOINT ["node", "/app.js"]\n')
+  for (const version of versions) docker(['build', '--quiet', '--build-arg', 'VERSION=' + version, '--tag', `${image}:${version}`, build])
+  let broken = false
+  const status = app => JSON.parse(docker(['exec', `${project}-${app}-1`, 'cat', '/data/status']))
+  const place = await world({ answer: ({ url, app }) => {
+    if (url.pathname !== '/api/health' || !['bots', 'pulse'].includes(app)) return
+    const { version, usable } = status(app)
+    if (app === 'pulse') return json({}, broken && version === '1.2.0' ? 500 : 200)
+    return json({ safe_mode: !usable })
+  } })
+  const real = createRunner({ log: () => {} })
+  const digests = new Map(ids.flatMap(id => versions.map(version => [require('node:crypto').createHash('sha256').update(id + version).digest('hex'), version])))
+  /** The images come from this computer, no port is opened, and the names cannot meet a real install. */
+  const run = async (command, args, options) => {
+    if (command !== 'docker' || ['login', 'logout', 'info'].includes(args[0])) return place.create().shared.run(command, args, options)
+    if (args.at(-2) === 'pull') return { code: 0, stdout: '', stderr: '' }
+    args = args.map(value => value.replaceAll('source=blasto-stack_', `source=${project}_`))
+    if (args[1] === '--file') {
+      const file = args[2], text = fs.readFileSync(file, 'utf8')
+      const config = JSON.parse(text.replace(/registry\.blasto\.dev\/[\w-]+(?::([\d.]+)|@sha256:(\w+))/g, (_, tag, digest) => `${image}:${tag ?? digests.get(digest)}`))
+      config.name = project
+      for (const service of Object.values(config.services)) { delete service.ports; service.stop_grace_period = service.image.startsWith('mysql') ? '20s' : '2s' }
+      const copy = path.join(build, 'compose.json')
+      fs.writeFileSync(copy, JSON.stringify(config))
+      args = ['compose', '--project-directory', path.dirname(file), '--file', copy, ...args.slice(3)]
+    }
+    return real(command, args, options)
+  }
+  const create = () => place.create({ run, sleep: ms => wait(Math.min(ms, 500) / 1000) })
+  const offer = async version => {
+    const grant = JSON.parse(fs.readFileSync(place.grantFile, 'utf8'))
+    fs.writeFileSync(place.grantFile, JSON.stringify({ ...grant, release: await release(place.dir, version) }))
+  }
+  const sql = async text => {
+    for (let attempt = 0; ; attempt++) try {
+      return docker(['exec', project + '-mysql-1', 'sh', '-c', 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -h127.0.0.1 -ublasto -N -e "$1"', 'mysql', text], { stdio: 'pipe' }).trim()
+    } catch (error) {
+      if (attempt === 60) throw error
+      await wait(0.5)
+    }
+  }
+  const running = () => ['core', 'admin', 'bots', 'pulse', 'vibe', 'command-center'].map(app => status(app).version)
+  const all = version => Array(6).fill(version)
+  try {
+    const installer = create()
+    await installer.signIn('en')
+    await installer.install({ target: 'on-premise', database: 'mysql' })
+    assert.deepEqual(running(), all('1.0.0'))
+    await sql("CREATE TABLE core.notes (note VARCHAR(80)); INSERT INTO core.notes VALUES ('before')")
+
+    await offer('1.1.0')
+    assert.equal((await create().update()).version, '1.1.0')
+    assert.deepEqual(running(), all('1.1.0'))
+    await sql("INSERT INTO core.notes VALUES ('after the update')")
+    assert.equal((await create().undo()).version, '1.0.0')
+    assert.deepEqual(running(), all('1.0.0'))
+    assert.equal(await sql('SELECT note FROM core.notes'), 'before\nafter the update')
+
+    // Bots changes its data and Pulse does not start, so the old release and the data from before come back.
+    await offer('1.2.0')
+    broken = true
+    await assert.rejects(create().update(), error => error.code === 'updateUndone' && error.vars.app === 'pulse')
+    assert.deepEqual(running(), all('1.0.0'))
+    assert.equal(status('bots').usable, true)
+    assert.equal(create().store.state.update.data, true)
+    assert.equal(await sql('SELECT note FROM core.notes'), 'before\nafter the update')
+  } finally {
+    const names = kind => docker([kind, 'ls', '--quiet', '--filter', 'label=com.docker.compose.project=' + project, ...(kind === 'container' ? ['--all'] : [])]).split('\n').filter(Boolean)
+    for (const kind of ['container', 'volume', 'network']) { const found = names(kind); if (found.length) docker([kind, 'rm', ...(kind === 'network' ? [] : ['--force']), ...found]) }
+    for (const version of versions) docker(['image', 'rm', '--force', `${image}:${version}`])
+  }
+})

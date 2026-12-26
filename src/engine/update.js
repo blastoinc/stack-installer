@@ -298,6 +298,7 @@ class Updates {
     const { store, cloudflare } = this
     const { target, accountId } = store.state.install
     const cloud = cloudTarget(target)
+    if (!cloud && !this.onpremise.hasVolumes(dir, volumes) || mysql && !fs.existsSync(path.join(dir, mysql))) throw new Stop('backupFailed')
     if (!cloud) await this.onpremise.stop()
     if (mysql) await this.withMysql(connection => restoreMysql(connection, path.join(dir, mysql)))
     for (const [id, bookmark] of Object.entries(d1))
