@@ -52,7 +52,7 @@ xcrun stapler staple "$app"
 # electron-builder wrote the ZIP and DMG before the ticket was stapled. Rebuild both from the stapled app.
 appdir=$(dirname "$app")
 rm -f dist/*.zip dist/*.dmg dist/*.blockmap
-npm run build -- --mac dmg zip --prepackaged "$appdir" -c.forceCodeSigning=true -c.mac.notarize=false
+bash "$(dirname "$0")/build-mac.sh" --mac dmg zip --prepackaged "$appdir" -c.forceCodeSigning=true -c.mac.notarize=false
 
 dmg=$(echo dist/*.dmg)
 archive=$(echo dist/*.zip)
@@ -71,7 +71,9 @@ extracted="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/stapled-zip"
 rm -rf "$extracted"
 mkdir -p "$extracted"
 ditto -x -k "$archive" "$extracted"
-zipped=$(echo "$extracted"/*.app)
-[[ -d "$zipped" ]] || { echo "The rebuilt ZIP does not contain the app." >&2; exit 1; }
+echo "Contents of the extracted rebuilt ZIP:"
+find "$extracted" -maxdepth 2 -print
+zipped=$(find "$extracted" -maxdepth 2 -name '*.app' -type d | sed -n '1p')
+[[ -n "$zipped" && -d "$zipped" ]] || { echo "The rebuilt ZIP does not contain the app." >&2; exit 1; }
 codesign --verify --deep --strict --verbose=2 "$zipped"
 xcrun stapler validate "$zipped"
