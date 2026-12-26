@@ -56,7 +56,7 @@ gh variable set APPLE_TEAM_ID --body "YOUR_TEAM_ID"
 
 Each command without a file asks for the value. Then move `certificate.p12` and the `.p8` file to a safe place outside the repository.
 
-The signed job checks `codesign --verify --deep --strict`, `xcrun stapler validate` on the `.app` and the `.dmg`, and `spctl --assess`.
+The signed job retries the Mac build up to three times when Apple's timestamp server does not answer. After stapling it extracts the rebuilt ZIP, logs the contents and checks that the archive contains the app. It then checks `codesign --verify --deep --strict`, `xcrun stapler validate` on the `.app` and the `.dmg`, and `spctl --assess`.
 
 ## Linux: GPG key
 
