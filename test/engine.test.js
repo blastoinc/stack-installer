@@ -500,7 +500,7 @@ test('a repeated install reuses the databases, the sign-in and the choices', asy
   const count = requests.length
   const second = create()
   await second.signIn('en')
-  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'local', storageDir: null, fileServers: null, safetyMode: 'enforce', email: { provider: 'later' } })
+  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'r2', storageDir: null, fileServers: null, safetyMode: 'enforce', email: { provider: 'later' } })
   await assert.rejects(second.install({ ...cloud, database: 'mysql' }), code('installDifferent'))
   assert.deepEqual(await second.install(second.saved), before)
   const repeated = requests.slice(count)

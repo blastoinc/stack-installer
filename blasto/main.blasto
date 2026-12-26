@@ -10,7 +10,7 @@ import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSup
 import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
-import { domainChoice, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
+import { domainChoice, installDefaults, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { constants } from "./constants.blasto";
@@ -59,6 +59,7 @@ function ask(op: string, input: string): void {
         console.log(JSON.stringify(names.items));
     }
     if (op === "ask.mailDefaults") { console.log(mailDefaults(target, part(request, "domain"), part(request, "owner"))); }
+    if (op === "ask.installDefaults") { console.log(installDefaults(target)); }
     if (op === "ask.mailFields") {
         console.log(JSON.stringify(mailFields(part(request, "provider"), part(request, "microsoft")).items));
     }
@@ -244,6 +245,10 @@ test(tablesReady("core", ["x_state", "x_checkpoints"]) === false);
 test(tablesReady("vibe", ["my_vibe_documents", "vibe_document_parts"]) === false);
 
 // File storage
+test(installDefaults("cloudflare") === "{\"database\":\"mysql\",\"storage\":\"r2\",\"email\":\"later\"}");
+test(installDefaults("on-premise") === "{\"database\":\"mysql\",\"storage\":\"local\",\"email\":\"later\"}");
+test(mailDefaults("cloudflare", "example.com", "").includes("\"provider\":\"later\"") === true);
+test(mailDefaults("on-premise", "", "you@example.com").includes("\"provider\":\"later\"") === true);
 test(storageChoice({ storage: "local", dir: "", servers: "" }) === "{\"storage\":\"local\",\"storageDir\":null,\"fileServers\":null}");
 test(storageChoice({ storage: "node", dir: "", servers: "" }).includes("\"fileServers\":2") === true);
 test(storageChoice({ storage: "node", dir: "", servers: "9" }) === "{\"problem\":\"choiceInvalid\"}");

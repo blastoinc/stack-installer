@@ -143,28 +143,61 @@ async function gather({ ui, t, installer, options }) {
     ])
     if (!local) choice.domain = await ui.ask('\n' + t('domain.label') + ':')
   }
-  choice.database = options.database ?? await ui.pick(t('database.title'), databases.map((value, index) => ({
-    value, label: t(databaseKey(target, value)) + (index ? '' : ` (${t('place.recommended')})`), hint: t(databaseKey(target, value) + 'Hint'),
-  })))
+  const defaults = installer.defaults(target)
+  choice.database = options.database ?? defaults.database
   if (choice.database === 'own-mysql') choice.mysql = await connectMysql({ ui, t, installer, target })
-  choice.storage = options.storage ?? (options.yes ? 'local' : await ui.pick(t('storage.title'), storages.map((value, index) => ({
-    value, label: t(storageKey(value)) + (index ? '' : ` (${t('place.recommended')})`), hint: t(storageKey(value) + 'Hint'),
-  }))))
-  if (choice.storage === 'local') {
-    const folder = options.storageDir ?? (options.yes ? '' : await ui.ask('\n' + t('storage.folder') + ' (' + t('cli.default', { number: t('storage.folderDefault') }) + '):'))
-    if (folder) choice.storageDir = folder
-  }
+  choice.storage = options.storage ?? defaults.storage
+  if (choice.storage === 'local' && options.storageDir) choice.storageDir = options.storageDir
   if (choice.storage === 'node') choice.fileServers = Number(options.fileServers ?? 2)
-  choice.email = options.yes && !options.email
-    ? installer.connectEmail({ provider: 'later', target, domain: choice.domain })
-    : await connectEmail({ ui, t, installer, target, domain: choice.domain, provider: options.email })
+  choice.email = options.email
+    ? await connectEmail({ ui, t, installer, target, domain: choice.domain, provider: options.email })
+    : installer.connectEmail({ provider: defaults.email, target, domain: choice.domain })
+  if (!options.yes) await revise({ ui, t, installer, choice, target })
   return choice
+}
+
+/** Lets the command line change a default before the review, the same way the window does. */
+async function revise({ ui, t, installer, choice, target }) {
+  const defaults = installer.defaults(target)
+  for (;;) {
+    const next = await ui.pick(t('review.keepOrChange'), [
+      { value: 'keep', label: t('review.keep') },
+      { value: 'database', label: t('review.changeDatabase') },
+      { value: 'storage', label: t('review.changeStorage') },
+      { value: 'email', label: t('review.changeEmail') },
+    ])
+    if (next === 'keep') return
+    if (next === 'database') {
+      choice.database = await ui.pick(t('database.title'), databases.map(value => ({
+        value, label: t(databaseKey(target, value)) + (value === defaults.database ? ` (${t('place.recommended')})` : ''),
+        hint: t(databaseKey(target, value) + 'Hint'),
+      })))
+      if (choice.database === 'own-mysql') choice.mysql = await connectMysql({ ui, t, installer, target })
+      else delete choice.mysql
+    }
+    if (next === 'storage') {
+      const names = defaults.storage === 'r2' ? ['r2', ...storages.filter(value => value !== 'r2')] : storages
+      choice.storage = await ui.pick(t('storage.title'), names.map(value => ({
+        value, label: t(storageKey(value)) + (value === defaults.storage ? ` (${t('place.recommended')})` : ''),
+        hint: t(storageKey(value) + 'Hint'),
+      })))
+      delete choice.storageDir
+      delete choice.fileServers
+      if (choice.storage === 'local') {
+        const folder = await ui.ask('\n' + t('storage.folder') + ' (' + t('cli.default', { number: t('storage.folderDefault') }) + '):')
+        if (folder) choice.storageDir = folder
+      }
+      if (choice.storage === 'node') choice.fileServers = 2
+    }
+    if (next === 'email')
+      choice.email = await connectEmail({ ui, t, installer, target, domain: choice.domain })
+  }
 }
 
 async function connectEmail({ ui, t, installer, target, domain, provider }) {
   const suggested = defaults({ target, domain, ownerEmail: installer.user?.email })
   const chosen = provider ?? await ui.pick(t('email.title') + '\n' + t('email.body'), emailProviders.map(value => ({
-    value, label: t('email.' + value) + (value === suggested.provider ? ` (${t('place.recommended')})` : ''),
+    value, label: t('email.' + value) + (value === 'later' ? ` (${t('place.recommended')})` : ''),
     hint: t('email.' + value + 'Hint'),
   })))
   if (chosen === 'later') return installer.connectEmail({ provider: 'later', target, domain })
@@ -241,7 +274,7 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     ui.print('\n' + t('review.title'))
     ui.print(`  ${t('review.place')}: ${t('place.' + choice.target)}`)
     ui.print(`  ${t('review.database')}: ${choice.mysql ? t('review.mysql', choice.mysql) : t(databaseKey(choice.target, choice.database))}`)
-    ui.print(`  ${t('review.storage')}: ${t(storageKey(choice.storage ?? 'local'))}`)
+    ui.print(`  ${t('review.storage')}: ${t(storageKey(installer.chosenStorage(choice.storage, choice.target)))}`)
     if (choice.storageDir) ui.print(`    ${choice.storageDir}`)
     if (choice.mysql) ui.print(`    ${t('mysql.' + choice.mysql.encryption)}`)
     ui.print(`  ${t('review.email')}: ${t('email.' + (choice.email?.provider ?? 'later'))}`)

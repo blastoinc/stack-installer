@@ -52,7 +52,7 @@ function show(draw, step) {
     languages.setAttribute('aria-label', t('app.language'))
     applyTheme()
     stepper.hidden = step === undefined
-    stepper.replaceChildren(...['account', 'place', 'database', 'storage', 'email', 'install'].map((name, index) => {
+    stepper.replaceChildren(...['account', 'place', 'install'].map((name, index) => {
       const item = el('li', { className: index < step ? 'past' : '' }, t('step.' + name))
       if (index === step) item.setAttribute('aria-current', 'step')
       return item
@@ -125,7 +125,7 @@ function browserScreen({ service, code, canOpen }) {
     code && el('div', { className: 'card' }, text('browser.code'), el('p', { className: 'code' }, code)),
     text('browser.wait', {}, 'muted'),
     canOpen && actions(button('action.openAgain', () => call('open', 'browser'))),
-  ], service === 'blasto' ? 0 : state.installing ? 5 : 1)
+  ], service === 'blasto' ? 0 : state.installing ? 2 : 1)
 }
 
 function place() {
@@ -160,7 +160,7 @@ const domains = accountId => attempt(async () => {
       : el('div', { className: 'card', role: 'alert' }, text('domain.none')),
     actions(list.length ? button('action.continue', () => {
       state.choice.domain = picked('domain')
-      database()
+      finishPlace()
     }, 'primary') : button('action.retry', () => domains(accountId), 'primary'),
     button('action.back', place), button('action.changeCloudflare', () => cloudflare(true), 'quiet')),
   ], 1)
@@ -181,12 +181,26 @@ function audience() {
     const next = () => {
       state.choice.domain = picked('audience') === 'public' ? field.querySelector('input').value : null
       if (state.choice.domain === '') return field.querySelector('input').focus()
-      database()
+      finishPlace()
     }
     field.onkeydown = event => { if (event.key === 'Enter') next() }
     return [heading('domain.localTitle'), choices, field, actions(button('action.continue', next, 'primary'), button('action.back', place))]
   }, 1)
 }
+
+const afterPlace = () => state.choice.target === 'cloudflare' ? domains(state.choice.accountId) : audience()
+
+const finishPlace = () => attempt(async () => {
+  const defaults = await call('defaults', state.choice.target)
+  state.choice.database ??= defaults.database
+  state.choice.storage ??= defaults.storage
+  if (!state.choice.email) {
+    state.choice.email = await call('connectEmail', {
+      provider: defaults.email, target: state.choice.target, domain: state.choice.domain,
+    })
+  }
+  await review()
+}, { step: 2, back: afterPlace })
 
 function database() {
   const cloud = state.choice.target === 'cloudflare'
@@ -201,16 +215,15 @@ function database() {
     ], state.choice.database),
     actions(button('action.continue', () => {
       state.choice.database = picked('database')
-      return state.choice.database === 'own-mysql' ? mysqlForm() : storage()
-    }, 'primary'), button('action.back', () => cloud ? domains(state.choice.accountId) : audience())),
+      return state.choice.database === 'own-mysql' ? mysqlForm() : review()
+    }, 'primary'), button('action.back', review)),
   ], 2)
 }
 
 function emailChoices() {
-  const cloud = state.choice.target === 'cloudflare'
   return [
-    { value: 'later', label: t('email.later'), hint: t('email.laterHint') },
-    { value: 'cloudflare', label: t('email.cloudflare'), hint: t('email.cloudflareHint'), tag: cloud ? t('place.recommended') : undefined },
+    { value: 'later', label: t('email.later'), hint: t('email.laterHint'), tag: t('place.recommended') },
+    { value: 'cloudflare', label: t('email.cloudflare'), hint: t('email.cloudflareHint') },
     { value: 'gmail', label: t('email.gmail'), hint: t('email.gmailHint') },
     { value: 'microsoft', label: t('email.microsoft'), hint: t('email.microsoftHint') },
     { value: 'icloud', label: t('email.icloud'), hint: t('email.icloudHint') },
@@ -226,8 +239,8 @@ function email() {
       const provider = picked('email')
       state.choice.email = { provider }
       return provider === 'later' ? saveEmail({ provider: 'later' }) : emailForm()
-    }, 'primary'), button('action.back', storage)),
-  ], 4)
+    }, 'primary'), button('action.back', review)),
+  ], 2)
 }
 
 function emailForm() {
@@ -263,13 +276,13 @@ function emailForm() {
         ...Object.fromEntries(inputs.map(({ name, value }) => [name, value])) })
     }
     return [heading('email.details'), text('email.' + provider + 'Hint'), microsoft, form]
-  }, 4)
+  }, 2)
 }
 
 const saveEmail = details => attempt(async () => {
   state.choice.email = await call('connectEmail', { ...details, target: state.choice.target, domain: state.choice.domain })
   await review()
-}, { step: 4, back: details.provider === 'later' ? email : emailForm, waiting: 'email.saving' })
+}, { step: 2, back: details.provider === 'later' ? email : emailForm, waiting: 'email.saving' })
 
 /** The customer's own MySQL server. After an install has started only its sign-in can change, because the data is there. */
 function mysqlForm() {
@@ -296,19 +309,21 @@ function mysqlForm() {
 
 const testMysql = details => attempt(async () => {
   state.mysql = await call('connectMysql', { ...details, target: state.choice.target })
-  return info.saved ? review() : storage()
+  return review()
 }, { step: 2, back: mysqlForm, waiting: 'mysql.testing' })
 
 function storage() {
-  const names = ['local', 'node', 'r2', 's3', 'azure_blob', 'gcs']
+  const recommended = state.choice.target === 'cloudflare' ? 'r2' : 'local'
+  const names = recommended === 'r2' ? ['r2', 'local', 'node', 's3', 'azure_blob', 'gcs'] : ['local', 'node', 'r2', 's3', 'azure_blob', 'gcs']
   show(() => {
-    const folder = el('label', { className: 'field', hidden: (state.choice.storage ?? 'local') !== 'local' }, t('storage.folder'),
+    const folder = el('label', { className: 'field', hidden: (state.choice.storage ?? recommended) !== 'local' }, t('storage.folder'),
       el('input', { id: 'storage-dir', placeholder: t('storage.folderDefault'), autocomplete: 'off', spellcheck: false,
         value: state.choice.storageDir ?? '' }))
     const nodes = el('label', { className: 'field', hidden: state.choice.storage !== 'node' }, t('storage.nodes'),
       el('input', { id: 'file-servers', inputMode: 'numeric', value: String(state.choice.fileServers ?? 2) }))
-    const choices = options('storage', names.map((value, index) => ({
-      value, label: t('storage.' + value), hint: t('storage.' + value + 'Hint'), tag: index ? undefined : t('place.recommended'),
+    const choices = options('storage', names.map(value => ({
+      value, label: t('storage.' + value), hint: t('storage.' + value + 'Hint'),
+      tag: value === recommended ? t('place.recommended') : undefined,
     })), state.choice.storage)
     choices.onchange = () => {
       folder.hidden = picked('storage') !== 'local'
@@ -319,30 +334,41 @@ function storage() {
         state.choice.storage = picked('storage')
         state.choice.storageDir = state.choice.storage === 'local' ? folder.querySelector('input').value.trim() || undefined : undefined
         state.choice.fileServers = state.choice.storage === 'node' ? Number(nodes.querySelector('input').value) : undefined
-        email()
-      }, 'primary'), button('action.back', () => state.choice.database === 'own-mysql' ? mysqlForm() : database()))]
-  }, 3)
+        review()
+      }, 'primary'), button('action.back', review))]
+  }, 2)
+}
+
+const change = (key, onclick) => {
+  const node = button('action.change', onclick, 'quiet')
+  node.setAttribute('aria-label', t(key))
+  return node
 }
 
 const review = () => attempt(async () => {
   state.plan = await call('check', state.choice)
   const own = state.choice.database === 'own-mysql' && state.mysql
   show(() => [
-    heading('review.title'), info.saved && text('review.resume'),
+    heading('review.title'), info.saved && text('review.resume'), text('review.defaults'),
     el('div', { className: 'card' }, el('dl', {},
       el('dt', {}, t('review.place')), el('dd', {}, t('place.' + state.choice.target)),
-      el('dt', {}, t('review.database')), el('dd', {}, own ? t('review.mysql', own) : t(state.plan.database),
-        own && el('small', {}, t('mysql.' + own.encryption))),
-      el('dt', {}, t('review.storage')), el('dd', {}, t(state.plan.storage),
-        state.choice.storageDir && el('small', {}, state.choice.storageDir)),
-      el('dt', {}, t('review.email')), el('dd', {}, t('email.' + (state.choice.email?.provider ?? 'later'))))),
+      el('dt', {}, t('review.database')), el('dd', { className: 'choice' },
+        el('span', {}, own ? t('review.mysql', own) : t(state.plan.database),
+          own && el('small', {}, t('mysql.' + own.encryption))),
+        !info.saved && change('review.changeDatabase', database)),
+      el('dt', {}, t('review.storage')), el('dd', { className: 'choice' },
+        el('span', {}, t(state.plan.storage), state.choice.storageDir && el('small', {}, state.choice.storageDir)),
+        !info.saved && change('review.changeStorage', storage)),
+      el('dt', {}, t('review.email')), el('dd', { className: 'choice' },
+        el('span', {}, t('email.' + (state.choice.email?.provider ?? 'later'))),
+        !info.saved && change('review.changeEmail', email)))),
     state.plan.safetyMode && el('p', {}, t('review.safety', { mode: state.plan.safetyMode })),
     el('h2', {}, t('review.addresses')),
     el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
       el('li', {}, el('span', { className: 'grow' }, name), el('span', { className: 'url' }, url))))),
-    actions(button('action.install', install, 'primary'), !info.saved && button('action.back', email)),
-  ], 5)
-}, { step: 5, back: info.saved ? welcome : email })
+    actions(button('action.install', install, 'primary'), !info.saved && button('action.back', afterPlace)),
+  ], 2)
+}, { step: 2, back: info.saved ? welcome : afterPlace })
 
 function progress() {
   show(() => [
@@ -353,7 +379,7 @@ function progress() {
       return el('li', { className: status }, el('span', { className: 'mark', ariaHidden: 'true' }),
         el('span', { className: 'grow' }, taskName(id)), el('span', { className: 'pill ' + pill }, t('status.' + status)))
     }))),
-  ], 5)
+  ], 2)
 }
 function taskName(id) {
   const app = state.plan.apps.find(item => item.id === id)
@@ -367,7 +393,7 @@ async function install() {
   try { finish(await call('install', state.choice)) } catch (error) {
     // Something may have been created, which fixes the choices for the next try.
     info = { ...await call('info'), language: info.language }
-    failure(error, { step: 5, retry: install, back: info.saved ? undefined : email })
+    failure(error, { step: 2, retry: install, back: info.saved ? undefined : review })
   } finally { state.installing = false }
 }
 
@@ -407,7 +433,7 @@ function ask({ id, name, kind, options: list, price }) {
     actions(button('action.agree', () => reply(true), 'primary'), button('action.decline', () => reply(false))),
   ] : [
     heading('choose.' + kind), options('answer', list), actions(button('action.continue', () => reply(picked('answer')), 'primary')),
-  ], 5)
+  ], 2)
 }
 
 blasto.onEvent((name, value) => {

@@ -14,6 +14,15 @@ export function domainChoice(typed: string): string {
     return record([textField("domain", host)]);
 }
 
+/// The database, files and email a new install uses until someone changes them.
+export function installDefaults(target: string): string {
+    return record([
+        textField("database", "mysql"),
+        textField("storage", target === "cloudflare" ? "r2" : "local"),
+        textField("email", "later")
+    ]);
+}
+
 /// The steps that the front ends show, in order.
 export function installSteps(target: string): Names {
     const cloud = target === "cloudflare";
