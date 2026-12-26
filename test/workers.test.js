@@ -18,6 +18,17 @@ test('the scheduled Worker sends one heartbeat per service and reports a refusal
   await assert.rejects(worker.scheduled({}, tokens), /403 for worker/)
 })
 
+test('the scheduled Worker skips a service that has no token', async t => {
+  const { default: worker } = await import('../src/engine/workers/vibe-heartbeat.mjs')
+  const sent = []
+  t.mock.method(globalThis, 'fetch', async (url, { body }) => {
+    sent.push(JSON.parse(body).service)
+    return new Response(null)
+  })
+  await worker.scheduled({}, { VIBE_URL: 'https://vibe.example.com', VIBE_WORKER_TOKEN: 'one', VIBE_CORE_TOKEN: 'two' })
+  assert.deepEqual(sent, ['worker', 'core'])
+})
+
 test('the scheduled Worker reaches Vibe through its service binding', async t => {
   const { default: worker } = await import('../src/engine/workers/vibe-heartbeat.mjs')
   const publicFetch = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 500 }))

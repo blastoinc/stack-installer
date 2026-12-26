@@ -1,6 +1,6 @@
 import { stop, field, textField, record, list } from "./json.blasto";
 import { Names, controlled, units } from "./text.blasto";
-import { appIds, appName, ssoSecret, underscored } from "./catalog.blasto";
+import { appIds, appIdsFor, appName, ssoSecret, underscored } from "./catalog.blasto";
 
 export function serviceStatus(status: string): string {
     if (status === "402") { return stop("licenseRefused"); }
@@ -19,7 +19,7 @@ export interface RegisterIn { apps: string[]; urls: Map<string, string>; saved: 
 
 /// The owner as Core knows it. `roles` has the role of every app that already has one, and `names` the names of the account.
 export interface OwnerIn {
-    email: string; displayName: string; login: string; names: string[]; roles: Map<string, string>; tenant: string; savedTenant: string;
+    email: string; displayName: string; login: string; names: string[]; roles: Map<string, string>; tenant: string; savedTenant: string; plan: string;
 }
 /// What an app reported about its setup: finished steps, and points of the checklist that are true.
 export interface Progress { app: string; steps: string[]; checklist: string[]; authenticated: boolean; answered: boolean; }
@@ -126,7 +126,7 @@ export function displayName(names: string[], email: string): string {
 export function ownerUpdate(input: OwnerIn): string {
     const email = input.email === "" ? input.login : input.email;
     const roles = new Map<string, string>();
-    for (const id of appIds().items) {
+    for (const id of appIdsFor(input.plan).items) {
         const app = underscored(id);
         if ((input.roles.get(app) ?? "") === "") { roles.set(app, ownerRole(app)); }
     }

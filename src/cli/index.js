@@ -76,7 +76,7 @@ function terminalUi({ t, input, output, open }) {
 function showResult(ui, t, result) {
   const { urls, email, password } = result
   ui.print('\n' + t('finish.title') + '\n')
-  for (const { id, name } of services) ui.print(`  ${name.padEnd(24)}${urls[id]}`)
+  for (const { id, name } of services.filter(({ id }) => urls[id])) ui.print(`  ${name.padEnd(24)}${urls[id]}`)
   ui.print('\n' + t('finish.body'))
   ui.print(`  ${t('finish.user')}: ${email}\n  ${t('finish.password')}: ${password}`)
   ui.print(t('finish.keep'))
@@ -237,8 +237,9 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     const { email } = await installer.signIn(language(values.language ?? env.LANG))
     ui.print('\n' + t('place.signedIn', { email }))
     const choice = await gather({ ui, t, installer, options: values })
-    const { urls, safetyMode } = await installer.check(choice)
+    const { urls, safetyMode, plan } = await installer.check(choice)
     ui.print('\n' + t('review.title'))
+    if (plan === 'free') ui.print(`  ${t('review.plan')}: ${t('plan.free')}. ${t('plan.freeHint')}`)
     ui.print(`  ${t('review.place')}: ${t('place.' + choice.target)}`)
     ui.print(`  ${t('review.database')}: ${choice.mysql ? t('review.mysql', choice.mysql) : t(databaseKey(choice.target, choice.database))}`)
     ui.print(`  ${t('review.storage')}: ${t(storageKey(choice.storage ?? 'local'))}`)
@@ -247,7 +248,7 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     ui.print(`  ${t('review.email')}: ${t('email.' + (choice.email?.provider ?? 'later'))}`)
     if (safetyMode) ui.print(t('review.safety', { mode: safetyMode }))
     ui.print(`  ${t('review.addresses')}:`)
-    for (const { id } of services) ui.print('    ' + urls[id])
+    for (const { id } of services.filter(({ id }) => urls[id])) ui.print('    ' + urls[id])
     if (!values.yes && !await ui.agree()) { ui.print(t('cli.stopped')); return 1 }
     ui.print('\n' + t('progress.title') + '. ' + t('progress.body'))
     showResult(ui, t, await installer.install(choice))

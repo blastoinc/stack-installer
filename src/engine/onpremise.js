@@ -9,7 +9,7 @@ const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
 const { toolEnv } = require('./run')
 const { composeFile, caddyfile, initSql } = require('./compose')
-const { services, hostnames, dockerHost } = require('./services')
+const { hostnames, dockerHost, appsFor } = require('./services')
 const { template } = require('./email')
 
 const portInUse = (port, host) => new Promise(resolve => {
@@ -72,8 +72,8 @@ class OnPremise {
   }
 
   /** Checks that the domain points here and that nothing else uses the needed ports. */
-  async plan(domain) {
-    const hosts = domain && hostnames(domain)
+  async plan(domain, licensePlan = '') {
+    const hosts = domain && hostnames(domain, '', licensePlan)
     if (hosts) {
       const address = await this.publicAddress()
       if (!address) throw new Stop('serverOffline')
@@ -83,7 +83,7 @@ class OnPremise {
       if (!pointed) throw new Stop('domainNotPointed', { domain, address, type })
     }
     if (!this.store.state.started) {
-      for (const port of ask('text.ports', hosts ? 'hosted' : ''))
+      for (const port of ask('ask.ports', { hosted: hosts ? 'true' : '', plan: licensePlan }))
         if (await this.busy(port, hosts ? '0.0.0.0' : '127.0.0.1')) throw new Stop('portBusy', { port })
     }
     return hosts
@@ -93,9 +93,10 @@ class OnPremise {
     return this.run('docker', ['compose', '--file', this.store.path('server', 'compose.json'), ...args], options)
   }
 
-  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys }) {
-    const missing = services.find(({ id }) => !grant.release.images?.[id])
-    if (missing) throw new Stop('packageMissing', { app: missing.id })
+  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, ids, licensePlan }) {
+    const missing = (ids ?? appsFor(licensePlan ?? grant.license?.plan ?? '').map(({ id }) => id)).find(id => !grant.release.images?.[id])
+    if (missing) throw new Stop('packageMissing', { app: missing })
+    if (!grant.release.images?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
     const { registry } = grant.release
     const secret = name => this.store.secret(name)
     if (!this.store.secrets.vibeHash) {
@@ -107,14 +108,14 @@ class OnPremise {
     writePrivate(this.store.path('server', 'compose.json'), composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage,
       email: delivery, accountId, aiKeys }))
     writePrivate(this.store.path('server', 'email.env.example'), template(delivery))
-    writePrivate(this.store.path('server', 'Caddyfile'), caddyfile({ hosts, email, passwordHash: this.store.secrets.vibeHash, storage }))
+    writePrivate(this.store.path('server', 'Caddyfile'), caddyfile({ hosts, email, passwordHash: this.store.secrets.vibeHash, storage, plan: licensePlan ?? grant.license?.plan ?? '' }))
     // Containers read these as another user. They hold no secrets.
     const publish = (name, text) => {
       const file = this.store.path('server', name)
       fs.writeFileSync(file, text)
       fs.chmodSync(file, 0o644)
     }
-    if (!mysql) publish('init.sql', initSql())
+    if (!mysql) publish('init.sql', initSql(licensePlan ?? grant.license?.plan ?? ''))
     if (mysql?.ca) publish('mysql-ca.pem', mysql.ca)
 
     if (registry) {

@@ -1,6 +1,6 @@
 import { field, textField, optionalText, record } from "./json.blasto";
 import { over } from "./text.blasto";
-import { apps, appIds, appPort, databaseNames, dockerHost, mysqlCa } from "./catalog.blasto";
+import { appsFor, appIdsFor, appPort, databaseNames, dockerHost, mysqlCa } from "./catalog.blasto";
 import { StorageIn, fileServerIds, fileServerPort, objectPath, serverCount } from "./storage.blasto";
 import { SettingsIn, heartbeatTokens, nodeEnvironment } from "./settings.blasto";
 
@@ -10,7 +10,7 @@ export interface ComposeIn {
     settings: SettingsIn; images: Map<string, string>; hosts: Map<string, string>;
     safetyCore: Map<string, string>; safety: Map<string, string>; scripts: Map<string, string>;
 }
-export interface GatewayIn { hosts: Map<string, string>; email: string; passwordHash: string; storage: StorageIn; }
+export interface GatewayIn { hosts: Map<string, string>; email: string; passwordHash: string; storage: StorageIn; plan: string; }
 
 /// Core listens here. Only core-safety may reach it.
 export function corePort(): string { return "8766"; }
@@ -31,7 +31,7 @@ export function ownServer(input: ComposeIn): boolean { return input.settings.mys
 export function gateway(input: ComposeIn): string {
     let ports: string[] = [];
     let aliases: string[] = [];
-    for (const app of apps().items) {
+    for (const app of appsFor(input.settings.plan).items) {
         if (input.hosts.size === 0) { ports.push(`127.0.0.1:${app.port}:${app.port}`); }
         else { aliases.push(input.hosts.get(app.id) ?? ""); }
     }
@@ -104,7 +104,7 @@ export function helper(input: ComposeIn, script: string, start: string, env: Map
 
 /// Speaks to Vibe behind the gateway's password.
 export function heartbeats(input: ComposeIn): string {
-    const env = heartbeatTokens(input.settings.secrets);
+    const env = heartbeatTokens(input.settings.secrets, input.settings.plan);
     env.set("VIBE_URL", "http://127.0.0.1:3000");
     return helper(input, "heartbeat", "vibe", env, "");
 }
@@ -123,7 +123,7 @@ export function volumes(input: ComposeIn): string {
     let names: string[] = [];
     names.push("gateway-data");
     if (!ownServer(input)) { names.push("mysql-data"); }
-    for (const id of appIds().items) { names.push(id + "-data"); }
+    for (const id of appIdsFor(input.settings.plan).items) { names.push(id + "-data"); }
     if (localDisk(storage) && storage.dir === "") { names.push("objects-data"); }
     for (const id of fileServerIds(serverCount(storage)).items) { if (storage.dir === "") { names.push(id + "-data"); } }
     return record(names.map(name => field(name, "{}")));
@@ -136,7 +136,7 @@ export function composeFile(input: ComposeIn): string {
     services.push(field("gateway", gateway(input)));
     if (!ownServer(input)) { services.push(field("mysql", database(input))); }
     services.push(field("core-safety", coreSafety(input)));
-    for (const id of appIds().items) { services.push(field(id, application(id, input))); }
+    for (const id of appIdsFor(input.settings.plan).items) { services.push(field(id, application(id, input))); }
     services.push(field("vibe-heartbeat", heartbeats(input)));
     let port = fileServerPort();
     for (const id of fileServerIds(serverCount(input.settings.storage)).items) {
@@ -171,7 +171,7 @@ export function caddyfile(input: GatewayIn): string {
         return "{\n	auto_https off\n	admin off\n}\n:" + appPort("vibe") + " {\n" + vibe + "\n}\n" + files;
     }
     let sites: string[] = [];
-    for (const id of appIds().items) {
+    for (const id of appIdsFor(input.plan).items) {
         const body = id === "vibe" ? vibe : "	reverse_proxy 127.0.0.1:" + appPort(id);
         sites.push((input.hosts.get(id) ?? "") + " {\n" + body + "\n}\n");
     }
@@ -179,9 +179,9 @@ export function caddyfile(input: GatewayIn): string {
 }
 
 /// Creates one database per app and the billing table of the website.
-export function initSql(billing: string): string {
+export function initSql(billing: string, plan: string): string {
     let lines: string[] = [];
-    for (const name of databaseNames().items) {
+    for (const name of databaseNames(plan).items) {
         lines.push(`CREATE DATABASE IF NOT EXISTS ${name};\nGRANT ALL PRIVILEGES ON ${name}.* TO 'blasto'@'%';\n`);
     }
     return lines.join("") + "USE website;\n" + billing;

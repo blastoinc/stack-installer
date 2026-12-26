@@ -1,6 +1,6 @@
 import { field, textField, record, stop } from "./json.blasto";
 import { Names, digits, only, sized, hostLike } from "./text.blasto";
-import { apps, appIds } from "./catalog.blasto";
+import { appsFor, appIdsFor } from "./catalog.blasto";
 
 /// Checks a hostname that a person typed or copied. The bridge has already taken it out of the address.
 export function domainChoice(typed: string): string {
@@ -15,20 +15,20 @@ export function domainChoice(typed: string): string {
 }
 
 /// The steps that the front ends show, in order.
-export function installSteps(target: string): Names {
+export function installSteps(target: string, plan: string): Names {
     const cloud = target === "cloudflare";
     let steps: string[] = [];
     steps.push(cloud ? "download" : "database");
     steps.push(cloud ? "database" : "start");
-    for (const id of appIds().items) { steps.push(id); }
+    for (const id of appIdsFor(plan).items) { steps.push(id); }
     steps.push("verify");
     return { items: steps };
 }
 
 /// Every app and the gate in front of Core.
-export function requiredArtifacts(): Names {
+export function requiredArtifacts(plan: string): Names {
     let ids: string[] = [];
-    for (const id of appIds().items) { ids.push(id); }
+    for (const id of appIdsFor(plan).items) { ids.push(id); }
     ids.push("core-safety");
     return { items: ids };
 }
@@ -39,9 +39,9 @@ export function sameInstall(saved: Map<string, string>, choice: Map<string, stri
 }
 
 /// The ports that must be free. A domain needs the two public ones.
-export function gatewayPorts(hosted: boolean): string {
+export function gatewayPorts(hosted: boolean, plan: string): string {
     if (hosted) { return "[80,443]"; }
-    return JSON.stringify(apps().items.map(app => app.port));
+    return JSON.stringify(appsFor(plan).items.map(app => app.port));
 }
 
 /// Whether every address of the domain leads to this server. Each answer holds the addresses of one name, separated by spaces.

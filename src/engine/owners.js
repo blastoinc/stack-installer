@@ -1,11 +1,11 @@
 const { Stop } = require('./stop')
 const { ask, strings, constants } = require('../blasto-runtime')
-const { services, heartbeatTokens, ssoPath } = require('./services')
+const { services, heartbeatTokens, ssoPath, appsFor } = require('./services')
 
 const clientsPath = '/api/admin/sso/clients'
 const ownerPath = '/api/users/owner'
 // blasto/owners.blasto decides what Core and the apps are told and when they are ready. This file asks them.
-const { signInPaths, checks, heartbeats } = constants()
+const { signInPaths, checks } = constants()
 
 const basicAuth = ({ email, password }) => 'Basic ' + Buffer.from(`${email}:${password}`).toString('base64')
 
@@ -87,7 +87,7 @@ class Owners {
   }
 
   /** Setup saves the login separately. Fill gaps in the Core user without resetting an existing role or profile. */
-  async completeOwner(urls, email, account, tenant) {
+  async completeOwner(urls, email, account, tenant, plan = '') {
     const problem = new Stop('ownerFailed', { app: 'core' })
     const user = await this.askCore(urls, ownerPath, { problem, accepts: data => data?.id === 'owner' &&
       (data.email == null || typeof data.email === 'string') && (data.display_name == null || typeof data.display_name === 'string') &&
@@ -97,6 +97,7 @@ class Owners {
       email: user.email?.trim() ?? '', displayName: user.display_name?.trim() ?? '', login: email,
       names: texts([account.display_name, account.name]), tenant: tenant ?? '', savedTenant: String(saved.command_center?.scopes?.tenant_id ?? ''),
       roles: Object.fromEntries(Object.entries(saved).map(([app, value]) => [app, String(value?.role || '')])),
+      plan,
     })
     const body = { ...(login && { email: login }), ...(display_name && { display_name }) }
     // Core replaces the whole apps map on PATCH. Keep custom apps, permissions and scopes.
@@ -179,9 +180,9 @@ class Owners {
   }
 
   /** Sends the first heartbeats, because a new schedule can take several minutes to start. */
-  async heartbeat(url) {
-    const tokens = heartbeatTokens(name => this.store.secret(name))
-    for (const service of heartbeats)
+  async heartbeat(url, plan = '') {
+    const tokens = heartbeatTokens(name => this.store.secret(name), plan)
+    for (const service of ask('ask.heartbeatsFor', { plan }))
       await this.until(new Stop('heartbeatFailed'), url, '/api/setup/heartbeat',
         { body: { service }, authorization: 'Bearer ' + tokens[`VIBE_${service.toUpperCase()}_TOKEN`] })
   }
@@ -191,7 +192,7 @@ class Owners {
    * every app with that session. Then asks each app whether it is healthy and has finished its setup. `apps` are the ones
    * that sign in through Core.
    */
-  async verify(target, urls, owner, apps) {
+  async verify(target, urls, owner, apps, ids) {
     await this.until(new Stop('ssoFailed', { app: 'core' }), urls.core, '/.well-known/openid-configuration', { ready: (status, data) =>
       status < 300 && data?.issuer === urls.core && data.authorization_endpoint === urls.core + '/authorize' })
     await this.askCore(urls, clientsPath, { accepts: data => ask('judge.clients',
@@ -199,7 +200,7 @@ class Owners {
     await this.askCore(urls, ownerPath, { problem: new Stop('verifyFailed', { app: 'core' }),
       accepts: user => user?.id === 'owner' && user.email?.trim() })
     const coreCookie = await this.signInCore(urls, owner, new Stop('verifyFailed', { app: 'core' }))
-    for (const { id: app } of services) {
+    for (const app of ids ?? services.map(({ id }) => id)) {
       const { health, page } = checks[app]
       const problem = new Stop('verifyFailed', { app })
       const healthy = options => this.until(problem, urls[app], health,

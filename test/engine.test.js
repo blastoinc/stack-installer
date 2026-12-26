@@ -867,6 +867,40 @@ test('on-premise Gmail keeps the password in secrets and out of the log', async 
   assert.equal(installer.saved.email.password, undefined)
 })
 
+test('Blasto Free installs Vibe and Core on Cloudflare', async () => {
+  const { create, commands, requests, steps } = await world({ plan: 'free', products: ['core', 'vibe'] })
+  const installer = create()
+  await installer.signIn('en')
+  const checked = await installer.check({ ...cloud, database: 'd1' })
+  assert.equal(checked.plan, 'free')
+  assert.deepEqual(checked.apps.map(({ id }) => id), ['core', 'vibe'])
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.equal(result.plan, 'free')
+  assert.equal(result.urls.core, 'https://core.example.com')
+  assert.equal(result.urls.vibe, 'https://vibe.example.com')
+  assert.equal(result.urls.admin, undefined)
+  assert.deepEqual(steps.filter(step => step.endsWith(':done')).map(step => step.split(':')[0]),
+    ['download', 'database', 'core', 'vibe', 'verify'])
+  const deploys = commands.filter(({ args }) => args[0] === 'deploy')
+  assert.deepEqual(deploys.map(({ config }) => config.name),
+    ['blasto-core', 'blasto-core-safety', 'blasto-vibe', 'blasto-vibe-heartbeat'])
+  const heartbeat = deploys.find(({ config }) => config.name === 'blasto-vibe-heartbeat')
+  assert.equal(heartbeat.secrets.VIBE_BOTS_TOKEN, undefined)
+  assert.equal(requests.filter(({ url }) => url.endsWith('/domains/records')).length, 2)
+})
+
+test('Blasto Free installs Vibe and Core on this computer', async () => {
+  const { create } = await world({ plan: 'free', products: ['core', 'vibe'] })
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ target: 'on-premise', database: 'mysql' })
+  assert.equal(result.urls.core, 'http://localhost:8765')
+  assert.equal(result.urls.vibe, 'http://localhost:8085')
+  const { services } = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8').replaceAll('$$', '$'))
+  assert.deepEqual(Object.keys(services).sort(), ['core', 'core-safety', 'gateway', 'mysql', 'vibe', 'vibe-heartbeat'])
+  assert.equal(services.vibe.environment.VIBE_BOTS_TOKEN, undefined)
+})
+
 test('domains are accepted the way people type them', () => {
   for (const input of ['example.com', ' Example.COM ', 'https://www.example.com/shop?x=1', 'example.com.'])
     assert.equal(normalizeDomain(input), 'example.com')

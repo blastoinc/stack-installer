@@ -12,10 +12,14 @@ const billing = fs.readFileSync(path.join(__dirname, 'sql/billing.mysql.sql'), '
 // It logs only changes, because Vibe images without this route answer 404 every minute.
 const heartbeat = `const { VIBE_URL, ...env } = process.env, last = {}
 const note = (service, result) => { if (last[service] !== result) console.log(service, last[service] = result) }
-const beat = () => { for (const service of ['worker', 'core', 'bots']) fetch(VIBE_URL + '/api/setup/heartbeat', {
-  method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000), body: JSON.stringify({ service }),
-  headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + env['VIBE_' + service.toUpperCase() + '_TOKEN'] },
-}).then(response => note(service, response.status), error => note(service, error.name)) }
+const beat = () => { for (const service of ['worker', 'core', 'bots']) {
+  const token = env['VIBE_' + service.toUpperCase() + '_TOKEN']
+  if (!token) continue
+  fetch(VIBE_URL + '/api/setup/heartbeat', {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000), body: JSON.stringify({ service }),
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+  }).then(response => note(service, response.status), error => note(service, error.name))
+} }
 beat()
 setInterval(beat, 60000)`
 
@@ -47,9 +51,9 @@ function composeFile({ grant, safety, hosts, ...options }) {
   return JSON.stringify(JSON.parse(text), null, 2) + '\n'
 }
 
-const caddyfile = ({ hosts, email, passwordHash, storage }) =>
-  write('make.caddyfile', { hosts: strings(hosts), email, passwordHash, storage: storageIn(storage) })
+const caddyfile = ({ hosts, email, passwordHash, storage, plan = '' }) =>
+  write('make.caddyfile', { hosts: strings(hosts), email, passwordHash, storage: storageIn(storage), plan })
 
-const initSql = () => write('text.initSql', billing)
+const initSql = (plan = '') => write('make.initSql', { billing, plan })
 
 module.exports = { composeFile, caddyfile, initSql }

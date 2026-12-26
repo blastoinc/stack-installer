@@ -133,15 +133,15 @@ class Cloudflare {
     return ask('judge.taken', { name: wildcard, items: answers.map(answer => answer.join()) })
   }
 
-  /** Finds the zone for a domain and six free addresses under it. Existing addresses are never replaced. */
-  async plan(accountId, domain) {
+  /** Finds the zone for a domain and free addresses under it. Existing addresses are never replaced. */
+  async plan(accountId, domain, licensePlan = '') {
     const zones = await this.domains(accountId)
     const closest = write('judge.zone', { name: domain, values: Object.fromEntries(zones.map(({ id, name }) => [id, name])) })
     const zone = zones.find(({ id }) => id === closest)
     if (!zone) throw new Stop('domainNotInCloudflare', { domain })
     if (this.store.state.hosts && this.store.state.domain === domain) return { zoneId: zone.id, hosts: this.store.state.hosts }
     for (const prefix of ['', 'blasto-']) {
-      const hosts = hostnames(domain, prefix)
+      const hosts = hostnames(domain, prefix, licensePlan)
       if (!await this.taken(hosts, zone.servers)) return { zoneId: zone.id, hosts }
     }
     throw new Stop('addressesTaken', { domain })

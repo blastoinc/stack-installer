@@ -35,7 +35,9 @@ Header: `Authorization: Bearer <access_token>`
     "key": "license key",
     "public_key": "Ed25519 public key",
     "tenant_id": "tenant",
-    "server": "https://admin.blasto.dev"
+    "server": "https://admin.blasto.dev",
+    "plan": "free",
+    "products": ["core", "vibe"]
   },
   "release": {
     "version": "1.0.0",
@@ -49,12 +51,15 @@ Header: `Authorization: Bearer <access_token>`
 }
 ```
 
-- Every release must include `admin`, `core`, `core-safety`, `bots`, `pulse`, `vibe` and `command-center` in `packages` for Cloudflare or `images` for on-premise. The example above is abbreviated.
+- A grant without `plan` still installs every app. That release must include `admin`, `core`, `core-safety`, `bots`, `pulse`, `vibe` and `command-center` in `packages` for Cloudflare or `images` for on-premise.
+- `plan` `free` is Blasto Free. It is an active plan. It covers Vibe and Core, for 1 user, 1 project and 1 worker. The installer then needs `core`, `core-safety` and `vibe` only. Admin must return this grant. It must not answer `no_license` or `plan_incomplete` for Blasto Free.
+- `plan` and `products` may also sit on the grant or in `entitlements`. An empty product list means Admin did not name the products.
+- The example above is abbreviated.
 - core-safety is always on in front of Blasto Core, including upgrades. It runs in `enforce` mode and fails closed on content requests. Pair it with a Core build that requires Ed25519 attestations. The installer generates the keys locally. The grant carries no signing keys.
 - The compiled `core-safety` Worker needs `d1` and `hyperdrive` variants with the Workers AI binding. They can share a bundle and need no database. The Docker image must include or connect to a working classifier and accept `SIGNING_JWK`, `PORT` and `UPSTREAM_CORE_URL`.
 - Package links work for one hour. Admin does not return `registry` yet, so the images must be readable without a login. Registry credentials must be short-lived.
 - The registry host should be used only by Blasto. The installer signs out of it after the download.
-- Errors: `401` for an ended sign-in, `access_pending` while early access is under review, `no_license` without an active plan, `plan_incomplete` if the license does not cover every app, `INSTALLER_RELEASE_UNAVAILABLE` if no complete release is published for the target.
+- Errors: `401` for an ended sign-in, `access_pending` while early access is under review, `no_license` without an active plan, `plan_incomplete` if the license does not cover the apps that plan needs, `INSTALLER_RELEASE_UNAVAILABLE` if no complete release is published for the target. Blasto Free is an active plan and covers Vibe and Core.
 
 ## Without the service
 

@@ -1,6 +1,6 @@
 import { field, record } from "./json.blasto";
 import { Names, percent, over, filled } from "./text.blasto";
-import { appIds, appPort, linksFor, ssoApps, ssoSecret, underscored, mysqlCa } from "./catalog.blasto";
+import { appIdsFor, appPort, linksFor, ssoApps, ssoSecret, underscored, mysqlCa } from "./catalog.blasto";
 import { StorageIn, objectVars, objectSecrets } from "./storage.blasto";
 import { Mail, MailFor, mailVars, mailSecrets, mailBinding } from "./email.blasto";
 
@@ -11,18 +11,19 @@ export interface Server {
 
 /// Everything the apps are told. `secrets` holds the names from secretNames, and `d1` is empty unless Core uses D1 on-premise.
 export interface SettingsIn {
-    target: string; database: string; local: boolean; accountId: string;
+    target: string; database: string; local: boolean; accountId: string; plan: string;
     license: Map<string, string>; urls: Map<string, string>; secrets: Map<string, string>; aiKeys: Map<string, string>;
     storage: StorageIn; cloud: Map<string, string>; mail: Mail; mysql: Server; d1: Map<string, string>;
 }
 
 /// The values an install needs from secrets.json. The bridge creates the missing ones once.
-export function secretNames(target: string, core: string, storage: string, ownServer: boolean): Names {
-    let names = ["inviteService", "coreToken", "coreKey", "coreInvite", "vibeWorkerToken", "vibeBotsToken"];
+export function secretNames(target: string, core: string, storage: string, ownServer: boolean, plan: string): Names {
+    let names = ["inviteService", "coreToken", "coreKey", "coreInvite", "vibeWorkerToken"];
+    if (plan !== "free") { names.push("vibeBotsToken"); }
     if (target === "cloudflare") { names.push("vibeOwner"); }
     if (target === "on-premise" && !ownServer) { names.push("mysql"); }
     if (storage === "node") { names.push("fileServerToken"); }
-    for (const id of ssoApps(target, core).items) { names.push(ssoSecret(id)); }
+    for (const id of ssoApps(target, core, plan).items) { names.push(ssoSecret(id)); }
     return { items: names };
 }
 
@@ -41,13 +42,16 @@ export function licensed(id: string, input: SettingsIn): Map<string, string> {
 export function heartbeatSecret(service: string): string {
     return match (service) { "worker" => "vibeWorkerToken", "core" => "coreToken", "bots" => "vibeBotsToken", _ => "" };
 }
-export function heartbeatServices(): Names { return { items: ["worker", "core", "bots"] }; }
+export function heartbeatServices(plan: string): Names {
+    if (plan === "free") { return { items: ["worker", "core"] }; }
+    return { items: ["worker", "core", "bots"] };
+}
 export function heartbeatName(service: string): string { return `VIBE_${service.toUpperCase()}_TOKEN`; }
 
 /// Vibe checks Core heartbeats against CORE_API_TOKEN first. All senders must use the same value.
-export function heartbeatTokens(secrets: Map<string, string>): Map<string, string> {
+export function heartbeatTokens(secrets: Map<string, string>, plan: string): Map<string, string> {
     const tokens = new Map<string, string>();
-    for (const service of heartbeatServices().items) {
+    for (const service of heartbeatServices(plan).items) {
         tokens.set(heartbeatName(service), secrets.get(heartbeatSecret(service)) ?? "");
     }
     return tokens;
@@ -88,7 +92,7 @@ export function workerSecrets(id: string, input: SettingsIn): Map<string, string
     }
     if (id === "vibe") {
         values.set("VIBE_OWNER_KEY", secret(input, "vibeOwner"));
-        return over(values, heartbeatTokens(input.secrets));
+        return over(values, heartbeatTokens(input.secrets, input.plan));
     }
     return values;
 }
@@ -96,7 +100,7 @@ export function workerSecrets(id: string, input: SettingsIn): Map<string, string
 export function ssoVars(id: string, input: SettingsIn): Map<string, string> {
     const vars = new Map<string, string>();
     const core = input.urls.get("core") ?? "";
-    if (ssoApps(input.target, core).items.includes(id)) {
+    if (ssoApps(input.target, core, input.plan).items.includes(id)) {
         vars.set("CORE_SSO_URL", core);
         vars.set("CORE_SSO_CLIENT_ID", id);
     }
@@ -105,7 +109,7 @@ export function ssoVars(id: string, input: SettingsIn): Map<string, string> {
 
 export function ssoSecrets(id: string, input: SettingsIn): Map<string, string> {
     const values = new Map<string, string>();
-    if (ssoApps(input.target, input.urls.get("core") ?? "").items.includes(id)) {
+    if (ssoApps(input.target, input.urls.get("core") ?? "", input.plan).items.includes(id)) {
         values.set("CORE_SSO_CLIENT_SECRET", secret(input, ssoSecret(id)));
     }
     return values;
@@ -119,8 +123,8 @@ export function heartbeatWorker(input: SettingsIn): string {
     const vars = new Map<string, string>();
     vars.set("VIBE_URL", input.urls.get("vibe") ?? "");
     let tokens: string[] = [];
-    const values = heartbeatTokens(input.secrets);
-    for (const service of heartbeatServices().items) {
+    const values = heartbeatTokens(input.secrets, input.plan);
+    for (const service of heartbeatServices(input.plan).items) {
         const name = heartbeatName(service);
         tokens.push(field(name, JSON.stringify(values.get(name) ?? "")));
     }
@@ -132,7 +136,7 @@ export function workerSettings(input: SettingsIn): string {
     const objects = objectVars(input.storage, "cloudflare");
     const objectKeys = objectSecrets(input.storage, input.cloud, secret(input, "fileServerToken"));
     let all: string[] = [];
-    for (const id of appIds().items) {
+    for (const id of appIdsFor(input.plan).items) {
         const mail = mailFor(id, input);
         const vars = over(over(over(workerVars(id, input), objects), ssoVars(id, input)), mailVars(mail));
         const secrets = over(over(over(workerSecrets(id, input), objectKeys), ssoSecrets(id, input)), mailSecrets(mail));
@@ -167,7 +171,7 @@ export function mysqlUrl(id: string, mysql: Server, password: string): string {
 
 /// Only Core receives the AI keys, and only Vibe the tokens of the heartbeats.
 export function extraEnvironment(id: string, input: SettingsIn): Map<string, string> {
-    if (id === "vibe") { return heartbeatTokens(input.secrets); }
+    if (id === "vibe") { return heartbeatTokens(input.secrets, input.plan); }
     if (id === "core") { return over(input.aiKeys, new Map<string, string>()); }
     return new Map<string, string>();
 }
@@ -219,6 +223,6 @@ export function nodeEnvironment(id: string, input: SettingsIn): Map<string, stri
 
 export function nodeSettings(input: SettingsIn): string {
     let all: string[] = [];
-    for (const id of appIds().items) { all.push(field(id, JSON.stringify(nodeEnvironment(id, input)))); }
+    for (const id of appIdsFor(input.plan).items) { all.push(field(id, JSON.stringify(nodeEnvironment(id, input)))); }
     return record(all);
 }

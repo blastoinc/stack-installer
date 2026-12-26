@@ -196,7 +196,7 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 ## Known limits
 
 - Customers cannot finish an install until the [sign-in service in Admin](https://github.com/blastoinc/admin/pull/9) is deployed and configured and a release is published there.
-- A license must include every app. Blasto Complete on the website does not include Command Center, so its customers would be told that their plan is not enough.
+- A grant without a plan must include every app. Blasto Free (`free`) is an active plan for Vibe and Core, with 1 user, 1 project and 1 worker. Admin must return that grant instead of `no_license` or `plan_incomplete`. Blasto Complete on the website does not include Command Center, so its customers would be told that their plan is not enough.
 - Admin returns no registry login, so on-premise images must be readable without one.
 - Installs against live Cloudflare, PlanetScale and Docker registries have not been tested. CI checks the generated files with the real tools and the full flow with fakes.
 - The release must contain app versions with shared sign-in. With older ones the install stops with `ssoFailed`.

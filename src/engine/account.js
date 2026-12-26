@@ -6,17 +6,29 @@ const { Stop } = require('./stop')
 const accountUrl = env => new URL(env.BLASTO_ACCOUNT_URL || constants().accountServer).origin
 const text = value => typeof value === 'string' ? value : ''
 const https = value => { try { return new URL(value).protocol === 'https:' } catch { return false } }
+const listed = value => (Array.isArray(value) ? value : []).map(String).filter(Boolean)
+
+/** Products named on the grant, from the license, the entitlements or the grant itself. */
+function grantProducts(grant) {
+  return listed(grant?.license?.products ?? grant?.entitlements?.products ?? grant?.products)
+}
+
+function grantPlan(grant) {
+  return text(grant?.license?.plan ?? grant?.plan ?? grant?.entitlements?.plan).trim()
+}
 
 /** Checks everything the install depends on before anything is created. */
 function validateGrant(grant, { local = false } = {}) {
   const { account, license, release } = grant ?? {}
   const { tenant_id, ...fields } = license ?? {}
+  const plan = grantPlan(grant)
   const tenant = ask('judge.grant', {
     tenant: text(tenant_id),
     texts: [account?.email, license?.key, license?.public_key, release?.version].map(text), https: https(license?.server), local,
     packages: Object.values(release?.packages ?? {}).map(item =>
       ({ https: https(item?.url), file: text(item?.file).trim() !== '', sha256: text(item?.sha256) })),
     images: Object.values(release?.images ?? {}).map(String),
+    plan, products: grantProducts(grant),
   })
   return { ...grant, license: { ...fields, ...tenant } }
 }
@@ -81,11 +93,17 @@ class Account {
   /** Retrieves the license and the release for one target. Nothing here is ever typed by the user. */
   async entitlements(target) {
     if (this.grant) return this.grant
+    const file = this.env.BLASTO_STACK_GRANT
+    if (file) {
+      this.grant = validateGrant(JSON.parse(fs.readFileSync(file, 'utf8')), { local: true })
+      return this.grant
+    }
     if (!this.token) throw new Stop('signInFirst')
     const { status, data, error } = await this.request('grant?target=' + target, { token: this.token })
     const problem = write('ask.grant', strings({ status, error }))
     if (problem) throw new Stop(problem)
-    return validateGrant(data)
+    this.grant = validateGrant(data)
+    return this.grant
   }
 }
 

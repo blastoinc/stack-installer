@@ -24,6 +24,17 @@
   },
   "email": "spec/email.blastospec",
   "installs": ["core", "core-safety", "admin", "bots", "pulse", "vibe", "command-center"],
+  "plans": {
+    "legacy": { "plan": "", "installs": ["core", "core-safety", "admin", "bots", "pulse", "vibe", "command-center"] },
+    "free": {
+      "name": "Blasto Free",
+      "products": ["core", "vibe"],
+      "installs": ["core", "core-safety", "vibe"],
+      "users": 1,
+      "projects": 1,
+      "workers": 1
+    }
+  },
   "signIn": "spec/shared-sign-in.blastospec",
   "appLinks": {
     "all": ["CORE_URL", "VIBE_URL", "BOTS_URL", "PULSE_URL", "COMMAND_CENTER_URL"],
@@ -54,7 +65,13 @@
     "server": "https://admin.blasto.dev",
     "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant"],
     "status": "in_review",
-    "implementation": "https://github.com/blastoinc/admin/pull/9"
+    "implementation": "https://github.com/blastoinc/admin/pull/9",
+    "grant": {
+      "plan": "license.plan, grant.plan or entitlements.plan",
+      "products": "license.products, entitlements.products or grant.products",
+      "free": "plan free is active and covers Vibe and Core. It is not no_license or plan_incomplete.",
+      "legacy": "A grant without a plan still installs every app."
+    }
   },
   "rules": {
     "language": "blasto",

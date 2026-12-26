@@ -1,14 +1,39 @@
 import { record, optionalText, stop } from "./json.blasto";
 import { Names, word, only, sized } from "./text.blasto";
+import { appIds } from "./catalog.blasto";
 
 /// One download. Its address must use HTTPS, or be a file when the grant itself is a local file.
 export interface Download { https: boolean; file: boolean; sha256: string; }
-/// `texts` are the values that may not be empty.
-export interface Grant { tenant: string; texts: string[]; https: boolean; local: boolean; packages: Download[]; images: string[]; }
+/// `texts` are the values that may not be empty. `plan` is empty on a grant from before plans were named.
+export interface Grant { tenant: string; texts: string[]; https: boolean; local: boolean; packages: Download[]; images: string[]; plan: string; products: string[]; }
 
 export function accountServer(): string { return "https://admin.blasto.dev"; }
 
 export function sha256(value: string): boolean { return sized(value, 64, 64) && only(value, "0123456789abcdef"); }
+
+/// Blasto Free is a permanent active plan. An empty plan keeps the earlier full-stack grant.
+export function freePlan(plan: string): boolean { return plan === "free"; }
+
+/// Apps that the plan covers. Free is Vibe and Core. Anything else keeps every app.
+export function planProducts(plan: string): Names {
+    if (freePlan(plan)) { return { items: ["core", "vibe"] }; }
+    return appIds();
+}
+
+/// A listed product set must cover the plan. An empty list means Admin did not name the products.
+export function planComplete(plan: string, products: string[]): boolean {
+    if (products.length === 0) { return true; }
+    return planProducts(plan).items.every(id => products.includes(id));
+}
+
+export function noProducts(): Names {
+    let items: string[] = [];
+    return { items: items };
+}
+
+export function planUsers(plan: string): string { return freePlan(plan) ? "1" : ""; }
+export function planProjects(plan: string): string { return freePlan(plan) ? "1" : ""; }
+export function planWorkers(plan: string): string { return freePlan(plan) ? "1" : ""; }
 
 /// Checks everything the install depends on before anything is created.
 export function grantValid(grant: Grant): boolean {
@@ -21,7 +46,14 @@ export function grantValid(grant: Grant): boolean {
 /// Use the same optional tenant for the app environments and the Core scope.
 export function checkedGrant(grant: Grant): string {
     if (!grantValid(grant)) { return stop("accountResponse"); }
-    return record([optionalText("tenant_id", grant.tenant.trim())]);
+    if (!planComplete(grant.plan, grant.products)) { return stop("planIncomplete"); }
+    return record([
+        optionalText("tenant_id", grant.tenant.trim()),
+        optionalText("plan", grant.plan.trim()),
+        optionalText("users", planUsers(grant.plan)),
+        optionalText("projects", planProjects(grant.plan)),
+        optionalText("workers", planWorkers(grant.plan))
+    ]);
 }
 
 /// The sign-in page may only open on the account server or on blasto.dev.

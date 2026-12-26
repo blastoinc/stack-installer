@@ -329,7 +329,9 @@ const review = () => attempt(async () => {
   const own = state.choice.database === 'own-mysql' && state.mysql
   show(() => [
     heading('review.title'), info.saved && text('review.resume'),
+    state.plan.plan === 'free' && text('plan.freeHint'),
     el('div', { className: 'card' }, el('dl', {},
+      el('dt', {}, t('review.plan')), el('dd', {}, state.plan.plan === 'free' ? t('plan.free') : t('plan.full')),
       el('dt', {}, t('review.place')), el('dd', {}, t('place.' + state.choice.target)),
       el('dt', {}, t('review.database')), el('dd', {}, own ? t('review.mysql', own) : t(state.plan.database),
         own && el('small', {}, t('mysql.' + own.encryption))),

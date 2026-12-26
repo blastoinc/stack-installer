@@ -12,14 +12,13 @@ const { OwnMysql, cloudflareProblem } = require('./mysql')
 const { OnPremise } = require('./onpremise')
 const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
-const { services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
+const { services, publicUrls, workerSettings, workerName, ssoApps, planOf, appsFor, artifactsFor } = require('./services')
 const { storages, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
 const { Email, providers, publicEmail, template } = require('./email')
 
 const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
-const { targets, databases, artifacts: workers } = constants()
+const { targets, databases } = constants()
 const emailProviders = providers
-const ids = services.map(({ id }) => id)
 
 /** What may not change once something was created. Installs from before the storage choice use the local disk. */
 const comparable = ({ target, accountId, domain, database, ...files }) =>
@@ -122,23 +121,26 @@ class Installer {
   /** Checks a choice before the user confirms it and returns the addresses the apps will get. */
   async check({ target, accountId, domain, storage, fileServers }) {
     if (!targets.includes(target)) throw new Stop('choiceInvalid')
-    const options = { safetyMode: safetyMode(this.env) }
+    const grant = this.account.grant || this.account.token || this.env.BLASTO_STACK_GRANT
+      ? await this.account.entitlements(target) : null
+    const licensePlan = planOf(grant)
+    const options = { safetyMode: safetyMode(this.env), plan: licensePlan, apps: appsFor(licensePlan) }
     if (domain) domain = normalizeDomain(domain)
     const files = normalizeStorage({ storage, fileServers })
     if (target === 'cloudflare') {
       if (!domain) throw new Stop('domainInvalid')
-      const { hosts, zoneId } = await this.cloudflare.plan(accountId, domain)
+      const { hosts, zoneId } = await this.cloudflare.plan(accountId, domain, licensePlan)
       const extra = files.storage === 'node' ? ['file-server', ...fileServerIds(files.fileServers)] : []
-      await this.cloudflare.checkWorkers(accountId, [...workers, ...extra])
-      return { ...options, domain, hosts, zoneId, urls: publicUrls(hosts) }
+      await this.cloudflare.checkWorkers(accountId, [...artifactsFor(licensePlan), ...extra])
+      return { ...options, domain, hosts, zoneId, urls: publicUrls(hosts, licensePlan) }
     }
     await this.onpremise.checkDocker()
-    const hosts = await this.onpremise.plan(domain)
-    return { ...options, domain: domain || null, hosts, urls: publicUrls(hosts) }
+    const hosts = await this.onpremise.plan(domain, licensePlan)
+    return { ...options, domain: domain || null, hosts, urls: publicUrls(hosts, licensePlan) }
   }
 
-  steps(target) {
-    return ask('text.steps', target)
+  steps(target, plan = '') {
+    return ask('ask.steps', { target, plan })
   }
 
   async step(id, work) {
@@ -152,7 +154,8 @@ class Installer {
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
     const files = normalizeStorage({ storage, storageDir, fileServers })
     if (database === 'own-mysql' && this.ownMysql.current?.target !== target) await this.connectMysql({ target })
-    const plan = await this.check({ target, accountId, domain, ...files })
+    const checked = await this.check({ target, accountId, domain, ...files })
+    const plan = checked
     if (emailChoice) this.connectEmail({ ...emailChoice, target, domain: plan.domain })
     else if (!this.email.current) this.connectEmail({ provider: 'later', target, domain: plan.domain })
     const choice = { target, accountId: accountId ?? null, domain: plan.domain, database, ...files }
@@ -163,8 +166,11 @@ class Installer {
     choice.safetyMode = plan.safetyMode
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
     const grant = await this.account.entitlements(target)
+    const licensePlan = planOf(grant)
+    const ids = appsFor(licensePlan).map(({ id }) => id)
     const artifacts = target === 'cloudflare' ? grant.release.packages : grant.release.images
     if (!artifacts?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
+    for (const id of ids) if (!artifacts?.[id]) throw new Stop('packageMissing', { app: id })
     plan.safety = safetySettings(this.store)
     this.remember(JSON.parse(plan.safety.secrets.SIGNING_JWK).d)
     this.remember(grant.license.key)
@@ -172,28 +178,28 @@ class Installer {
     const owner = { email, password: this.store.secret('password', readablePassword) }
     // Recorded with the first thing that is created, so a stopped attempt can still be changed.
     const begin = () => this.store.update({ install: choice, email, domain: plan.domain, hosts: plan.hosts ?? null })
-    const apps = ssoApps(target, plan.urls)
+    const apps = ssoApps(target, plan.urls, licensePlan)
 
-    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin, apps })
-    else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps })
+    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin, apps, ids, licensePlan })
+    else await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps, ids, licensePlan })
     await this.step('verify', async () => {
       // On-premise the vibe-heartbeat container sends the first ones when it starts.
-      if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe)
-      await this.owners.verify(target, plan.urls, owner, apps)
+      if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe, licensePlan)
+      await this.owners.verify(target, plan.urls, owner, apps, ids)
     })
     // Reusing Hyperdrive can skip begin() on upgrades.
-    this.store.update({ install: choice, result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls } })
+    this.store.update({ install: choice, result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls, plan: licensePlan } })
     return this.result
   }
 
   /** Creates the owner in Core and registers the apps there. The other apps have no accounts of their own. */
   async prepareCore({ urls, grant, owner, apps }) {
     await this.owners.claim(urls.core, owner)
-    await this.owners.completeOwner(urls, owner.email, { ...this.user, ...grant.account }, grant.license.tenant_id)
+    await this.owners.completeOwner(urls, owner.email, { ...this.user, ...grant.account }, grant.license.tenant_id, planOf(grant))
     await this.owners.register(urls, apps)
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers }) {
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, ids, licensePlan }) {
     const { cloudflare } = this
     // Capture ownership before begin() or deploy() records anything from this attempt.
     const { deployed, hosts: previousHosts } = this.store.state
@@ -201,7 +207,7 @@ class Installer {
     const binding = database === 'd1' ? 'd1' : 'hyperdrive'
     const packs = await this.step('download', async () => {
       const list = {}
-      for (const id of workers) {
+      for (const id of artifactsFor(licensePlan)) {
         const pack = await unpackPackage(this.shared, id, grant.release.packages[id])
         if (!pack.manifest.variants?.[binding]) throw new Stop('packageMissing', { app: id })
         list[id] = pack
@@ -277,7 +283,7 @@ class Installer {
     return id
   }
 
-  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers }) {
+  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, ids, licensePlan }) {
     const chooseAccount = accounts => accounts.length === 1 ? accounts[0].id
       : this.ui.choose('account', accounts.map(({ id, name }) => ({ value: id, label: name })))
     const d1 = await this.step('database', async () => {
@@ -299,7 +305,7 @@ class Installer {
     await this.step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined,
       storage: { storage, storageDir, fileServers, env: this.env }, delivery: this.email.current,
-      accountId, aiKeys: this.aiKeys }))
+      accountId, aiKeys: this.aiKeys, ids, licensePlan }))
     for (const id of ids) await this.step(id, async () => {
       if (id === 'core') return this.prepareCore({ urls, grant, owner, apps })
       // Here the gateway asks for the password of Vibe. See ssoApps for the apps without shared sign-in.

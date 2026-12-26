@@ -137,10 +137,13 @@ function sharedSignIn(settings, builtin) {
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
   mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [],
-  builtin = [] } = {}) {
+  builtin = [], plan, products } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
-  fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
+  const access = await grant(dir)
+  if (plan) access.license.plan = plan
+  if (products) access.license.products = products
+  fs.writeFileSync(grantFile, JSON.stringify(access))
   const requests = [], commands = [], steps = [], questions = [], deployed = []
   const settings = id => {
     const upload = commands.findLast(({ config }) => config?.name === workerName(id))

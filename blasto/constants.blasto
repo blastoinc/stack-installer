@@ -17,10 +17,10 @@ export function names(name: string, items: string[]): string { return field(name
 export function constants(): string {
     const catalog = [
         field("apps", JSON.stringify(apps().items)), names("targets", targets().items), names("databases", databaseChoices().items),
-        field("companions", companionsJson()), field("d1Tables", d1TablesJson()), names("databaseNames", databaseNames().items),
+        field("companions", companionsJson()), field("d1Tables", d1TablesJson()), names("databaseNames", databaseNames("").items),
         textField("mysqlCa", mysqlCa()), textField("dockerHost", dockerHost()), names("aiKeyNames", aiKeyNames().items),
-        names("ignoredCredentials", ignoredCredentials().items), names("artifacts", requiredArtifacts().items),
-        textField("accountServer", accountServer()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
+        names("ignoredCredentials", ignoredCredentials().items), names("artifacts", requiredArtifacts("").items),
+        textField("accountServer", accountServer()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices("").items), field("demo", demoJson())
     ];
     const storage = [
         names("storages", storages().items), field("fileServerPort", fileServerPort().toString()),

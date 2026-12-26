@@ -25,6 +25,20 @@ test('grant validation trims an optional license tenant and omits empty values',
   }
 })
 
+test('Blasto Free is an active plan for Vibe and Core', () => {
+  const result = validateGrant({
+    ...grant, license: { ...grant.license, plan: 'free', products: ['core', 'vibe'] },
+  })
+  assert.equal(result.license.plan, 'free')
+  assert.equal(result.license.users, '1')
+  assert.equal(result.license.projects, '1')
+  assert.equal(result.license.workers, '1')
+  assert.equal(validateGrant({ ...grant, plan: 'free' }).license.plan, 'free')
+  assert.throws(() => validateGrant({
+    ...grant, license: { ...grant.license, plan: 'free', products: ['core'] },
+  }), error => error.code === 'planIncomplete')
+})
+
 test('browser sign-in polls, slows down and then retrieves the license', async () => {
   const { value, calls, waits, pages, ui } = account([
     json({ ok: true, data: device }), json({ ok: false, error: 'authorization_pending' }, 400),

@@ -64,9 +64,10 @@ const ui = {
   step: (id, status) => send('step', { id, status }),
 }
 
+const shownApps = urls => services.filter(({ id }) => urls?.[id]).map(({ id, name }) => ({ id, name, url: urls[id] }))
 const present = result => result && {
-  ...result, apps: services.map(({ id, name }) => ({ id, name, url: result.urls[id] })), command: nodeCommand(result.urls),
-  commandCenterClosed: commandCenterClosed(result),
+  ...result, apps: shownApps(result.urls), command: nodeCommand(result.urls),
+  commandCenterClosed: Boolean(result.urls?.['command-center']) && commandCenterClosed(result),
 }
 
 const handlers = {
@@ -82,11 +83,11 @@ const handlers = {
   connectMysql: details => installer.connectMysql(details),
   connectEmail: details => installer.connectEmail(details),
   async check(choice) {
-    const { domain, urls, safetyMode } = await installer.check(choice)
+    const { domain, urls, safetyMode, plan, apps } = await installer.check(choice)
     const t = translator(lang)
     return {
-      domain, safetyMode, apps: services.map(({ id, name }) => ({ id, name, url: urls[id] })),
-      steps: installer.steps(choice.target).map(id => ({ id, name: taskName(t, id) })),
+      domain, safetyMode, plan, apps: (apps ?? services).map(({ id, name }) => ({ id, name, url: urls[id] })),
+      steps: installer.steps(choice.target, plan).map(id => ({ id, name: taskName(t, id) })),
       database: databaseKey(choice.target, choice.database),
       storage: storageKey(choice.storage ?? 'local'),
       email: choice.email?.provider ?? installer.saved?.email?.provider ?? 'later',

@@ -14,7 +14,9 @@ async function send(env, service, token) {
 
 export default {
   async scheduled(event, env) {
-    const results = await Promise.allSettled(Object.entries(services).map(([service, name]) => send(env, service, env[name])))
+    const results = await Promise.allSettled(Object.entries(services)
+      .filter(([, name]) => env[name])
+      .map(([service, name]) => send(env, service, env[name])))
     const failed = results.filter(({ status }) => status === 'rejected').map(({ reason }) => reason.message)
     // A failed run is visible in the Cloudflare dashboard. The next minute tries again.
     if (failed.length) throw Error(failed.join('; '))

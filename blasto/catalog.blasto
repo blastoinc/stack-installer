@@ -20,6 +20,19 @@ export function appIds(): Names {
     return { items: apps().items.map(app => app.id) };
 }
 
+/// Blasto Free installs Vibe and Core. An empty plan keeps every app, as earlier grants did.
+export function appsFor(plan: string): Apps {
+    let items: App[] = [];
+    for (const app of apps().items) {
+        if (plan !== "free" || app.id === "core" || app.id === "vibe") { items.push(app); }
+    }
+    return { items: items };
+}
+
+export function appIdsFor(plan: string): Names {
+    return { items: appsFor(plan).items.map(app => app.id) };
+}
+
 /// The name of an app, or an empty text for anything else.
 export function appName(id: string): string {
     if (const app = apps().items.find(item => item.id === id)) { return app.name; } else { return ""; }
@@ -39,25 +52,25 @@ export function workerName(id: string): string { return "blasto-" + id; }
 /// An id as Core and the databases write it.
 export function underscored(id: string): string { return id.replace("-", "_"); }
 
-export function hostnames(domain: string, prefix: string): Map<string, string> {
+export function hostnames(domain: string, prefix: string, plan: string): Map<string, string> {
     const hosts = new Map<string, string>();
-    for (const app of apps().items) { hosts.set(app.id, `${prefix}${app.host}.${domain}`); }
+    for (const app of appsFor(plan).items) { hosts.set(app.id, `${prefix}${app.host}.${domain}`); }
     return hosts;
 }
 
 /// Without hostnames everything runs on this computer.
-export function publicUrls(hosts: Map<string, string>): Map<string, string> {
+export function publicUrls(hosts: Map<string, string>, plan: string): Map<string, string> {
     const urls = new Map<string, string>();
-    for (const app of apps().items) {
+    for (const app of appsFor(plan).items) {
         urls.set(app.id, hosts.size === 0 ? `http://localhost:${app.port}` : "https://" + (hosts.get(app.id) ?? ""));
     }
     return urls;
 }
 
 /// Keeps the install order, which a map does not.
-export function byApp(values: Map<string, string>): string {
+export function byApp(values: Map<string, string>, plan: string): string {
     let fields: string[] = [];
-    for (const app of apps().items) { fields.push(textField(app.id, values.get(app.id) ?? "")); }
+    for (const app of appsFor(plan).items) { fields.push(textField(app.id, values.get(app.id) ?? "")); }
     return record(fields);
 }
 
@@ -65,9 +78,9 @@ export function byApp(values: Map<string, string>): string {
 export function commandCenterClosed(core: string): boolean { return !core.startsWith("https:"); }
 
 /// Vibe's Docker proxy cannot yet forward sign-in cookies. Keep the gateway password on-premise.
-export function ssoApps(target: string, core: string): Names {
+export function ssoApps(target: string, core: string, plan: string): Names {
     let ids: string[] = [];
-    for (const id of appIds().items) {
+    for (const id of appIdsFor(plan).items) {
         const gateway = id === "vibe" && target === "on-premise";
         const closed = id === "command-center" && commandCenterClosed(core);
         if (id !== "core" && !gateway && !closed) { ids.push(id); }
@@ -100,7 +113,8 @@ export function linksFor(id: string, urls: Map<string, string>): Map<string, str
 }
 
 /// One database per app, and one for the website.
-export function databaseNames(): Names {
+export function databaseNames(plan: string): Names {
+    if (plan === "free") { return { items: ["core", "vibe", "website"] }; }
     return { items: ["core", "admin", "bots", "pulse", "command_center", "vibe", "website"] };
 }
 
