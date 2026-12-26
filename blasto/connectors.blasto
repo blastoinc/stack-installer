@@ -61,9 +61,63 @@ export function hasCloudflare(providers: string[]): boolean {
     return providers.includes("cloudflare");
 }
 
-/// skip: the customer said no. keep: Core already has Cloudflare, or this installer already saved it.
-export function connectPlan(wanted: boolean, linked: boolean, existing: boolean): string {
+/// A Wrangler browser sign-in is a short-lived OAuth token. An API token or key lasts.
+export function lastingSignIn(kind: string): boolean {
+    return kind === "api_token" || kind === "api_key";
+}
+
+/// The secret Wrangler returned. An API key uses `key`. Every other sign-in uses `token`.
+export function signInSecret(kind: string, token: string, key: string): string {
+    return kind === "api_key" ? key : token;
+}
+
+/// The Cloudflare permission that matches one recorded scope.
+export function permissionName(scope: string): string {
+    if (scope === "accounts") { return "Account Settings Read"; }
+    if (scope === "workers") { return "Workers Scripts Write"; }
+    if (scope === "zones") { return "Zone Read"; }
+    if (scope === "d1") { return "D1 Write"; }
+    if (scope === "r2") { return "Workers R2 Storage Write"; }
+    if (scope === "hyperdrive") { return "Hyperdrive Write"; }
+    return "";
+}
+
+export function permissionResource(scope: string, account: string): string {
+    if (scope === "zones") { return "com.cloudflare.api.account.zone.*"; }
+    return "com.cloudflare.api.account." + account;
+}
+
+export function tokenName(): string { return "Blasto Core"; }
+
+export function groupId(wanted: string, ids: string[], names: string[]): string {
+    if (wanted === "") { return ""; }
+    for (let index = 0; index < names.length; index++) {
+        if (names[index] === wanted && index < ids.length) { return ids[index]; }
+    }
+    return "";
+}
+
+/// Policies for a lasting Cloudflare token. An empty answer means no permission could be granted.
+export function tokenPolicies(account: string, scopes: string[], ids: string[], names: string[]): string {
+    let policies: string[] = [];
+    for (const scope of scopes) {
+        const group = groupId(permissionName(scope), ids, names);
+        if (group !== "") {
+            policies.push(record([
+                textField("effect", "allow"),
+                field("permission_groups", list([record([textField("id", group)])])),
+                field("resources", record([textField(permissionResource(scope, account), "*")]))
+            ]));
+        }
+    }
+    return policies.length === 0 ? "" : list(policies);
+}
+
+/// skip: the customer said no. keep: Core already has a lasting Cloudflare connection, or the customer added one.
+/// renew: this installer saved a short-lived sign-in, and Core still has that connection.
+export function connectPlan(wanted: boolean, linked: boolean, existing: boolean, lasting: boolean): string {
     if (!wanted) { return "skip"; }
+    if (linked && existing && !lasting) { return "renew"; }
     if (linked || existing) { return "keep"; }
     return "connect";
 }
@@ -82,6 +136,7 @@ export function connectorRequest(accountId: string, access: string, scopes: stri
 
 export interface StatusIn { plan: string; saved: boolean; present: boolean; scopes: string[]; }
 export interface ConnectorIn { accountId: string; access: string; scopes: string[]; }
+export interface TokenPolicyIn { accountId: string; scopes: string[]; ids: string[]; names: string[]; }
 
 export function connectStatus(plan: string, saved: boolean, present: boolean, scopes: string[]): string {
     if (plan === "skip") { return "skipped"; }

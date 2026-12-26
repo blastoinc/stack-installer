@@ -878,15 +878,69 @@ test('Cloudflare is also saved in Core when the customer leaves the choice on', 
   assert.equal(posted.length, 1)
   assert.equal(posted[0].body.provider, 'cloudflare')
   assert.equal(posted[0].body.auth_mode, 'api_key')
-  assert.equal(posted[0].body.credentials.api_key, 'cloudflare-token')
+  assert.equal(posted[0].body.credentials.api_key, 'core-cloudflare-token')
   assert.equal(posted[0].body.account_id, undefined)
   assert.equal(posted[0].headers.Authorization, 'Bearer ' + installer.store.secrets.coreToken)
   assert.equal(core.connectors.length, 1)
   assert.equal(core.connectors[0].status, 'connected')
   const coreDeploy = commands.find(({ config }) => config?.name === 'blasto-core')
   assert.equal(coreDeploy.secrets.BLASTO_CONNECTOR_KEY, installer.store.secrets.connectorKey)
+  assert.ok(!JSON.stringify([installer.store.state, result]).includes('core-cloudflare-token'))
   assert.ok(!JSON.stringify([installer.store.state, result]).includes('cloudflare-token'))
-  if (fs.existsSync(installer.logFile)) assert.ok(!fs.readFileSync(installer.logFile, 'utf8').includes('cloudflare-token'))
+  if (fs.existsSync(installer.logFile)) {
+    const log = fs.readFileSync(installer.logFile, 'utf8')
+    assert.ok(!log.includes('core-cloudflare-token'))
+    assert.ok(!log.includes('cloudflare-token'))
+  }
+})
+
+test('a lasting Wrangler API token is saved in Core without minting another', async () => {
+  const { create, requests, core } = await world({ wranglerAuth: { type: 'api_token', token: 'lasting-api-token' } })
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.equal(result.cloudflareCore.status, 'connected')
+  assert.equal(core.lastConnector.credentials.api_key, 'lasting-api-token')
+  assert.ok(!requests.some(({ url, method }) => url === 'https://api.cloudflare.com/client/v4/user/tokens' && method === 'POST'))
+})
+
+test('a Wrangler browser sign-in that cannot mint a token uses the Cloudflare tool instead', async () => {
+  const { create, commands, core } = await world({ refuseTokenMint: true })
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.equal(result.cloudflareCore.status, 'connected')
+  assert.equal(core.lastConnector.credentials.api_key, 'core-cloudflare-token')
+  assert.ok(commands.some(({ name, args }) => name === 'cf' && args[2] === 'create' && args.includes('Blasto Core')))
+})
+
+test('Cloudflare stays disconnected in Core when no lasting token can be created', async () => {
+  const { create, core } = await world({ refuseCloudflare: ['/user/tokens'], refuseTokenMint: true, refuseCfMint: true })
+  const installer = create()
+  await installer.signIn('en')
+  const result = await installer.install({ ...cloud, database: 'd1' })
+  assert.equal(result.urls.core, 'https://core.example.com')
+  assert.equal(result.cloudflareCore.status, 'failed')
+  assert.equal(core.connectors.length, 0)
+})
+
+test('a repair replaces a short-lived Cloudflare sign-in that this installer saved earlier', async () => {
+  const { create, requests, core } = await world()
+  const first = create()
+  await first.signIn('en')
+  await first.install({ ...cloud, database: 'd1' })
+  const state = JSON.parse(fs.readFileSync(first.store.stateFile, 'utf8'))
+  delete state.cloudflareCoreLasting
+  fs.writeFileSync(first.store.stateFile, JSON.stringify(state))
+  core.connectors[0].credentials = { api_key: 'expired-oauth' }
+  const second = create()
+  await second.signIn('en')
+  const again = await second.install(second.saved)
+  assert.equal(again.cloudflareCore.status, 'connected')
+  assert.equal(core.connectors.length, 1)
+  assert.equal(core.connectors[0].credentials.api_key, 'core-cloudflare-token')
+  assert.equal(requests.filter(({ url, method }) => url.endsWith('/api/connectors/accounts') && method === 'POST').length, 1)
+  assert.equal(requests.filter(({ url, method }) => url.includes('/api/connectors/accounts/') && method === 'PATCH').length, 1)
 })
 
 test('a 32 character Cloudflare account id is saved with the Core connection', async () => {

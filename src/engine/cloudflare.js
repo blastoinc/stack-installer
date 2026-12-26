@@ -74,14 +74,74 @@ class Cloudflare {
     return user
   }
 
-  async token() {
+  async credential() {
     if (!this.cached || this.cached.until < Date.now()) {
       const { stdout } = await this.run('wrangler', ['auth', 'token', '--json'])
-      const { token } = JSON.parse(stdout)
-      this.remember(token)
-      this.cached = { token, until: Date.now() + 5 * 60000 }
+      const value = JSON.parse(stdout)
+      const secret = write('text.signInSecret', strings({ kind: value.type ?? '', token: value.token ?? '', key: value.key ?? '' }))
+      this.remember(secret)
+      this.cached = { type: value.type ?? '', secret, until: Date.now() + 5 * 60000 }
     }
-    return this.cached.token
+    return this.cached
+  }
+
+  async token() {
+    return (await this.credential()).secret
+  }
+
+  /**
+   * A Cloudflare credential that Core can keep. A Wrangler browser sign-in expires, so this mints a lasting token.
+   * Returns nothing when Cloudflare will not create one. The stack install still finishes.
+   */
+  async lastingAccess(ui, accountId, scopes) {
+    let credential
+    try { credential = await this.credential() } catch { return null }
+    if (write('text.lastingSignIn', credential.type) === 'true') return credential.secret || null
+    try {
+      const minted = await this.mintToken(accountId, scopes)
+      if (minted) return minted
+    } catch { /* The browser sign-in cannot create tokens. */ }
+    try { return await this.mintWithCf(ui, accountId, scopes) } catch { return null }
+  }
+
+  async mintToken(accountId, scopes) {
+    const groups = await this.all('/user/tokens/permission_groups')
+    const policies = write('make.tokenPolicies', {
+      accountId, scopes, ids: groups.map(group => group.id), names: groups.map(group => group.name),
+    })
+    if (!policies) return null
+    const created = await this.api('POST', '/user/tokens', { name: write('text.tokenName'), policies: JSON.parse(policies) })
+    if (!created?.value) return null
+    this.remember(created.value)
+    return created.value
+  }
+
+  async mintWithCf(ui, accountId, scopes) {
+    const cf = async (args, options) => {
+      const { stdout } = await this.run('cf', args, options)
+      const value = JSON.parse(stdout)
+      return value.result ?? value
+    }
+    const { stdout } = await this.run('cf', ['auth', 'whoami', '--json'], { allowFailure: true })
+    if (!/"authenticated":\s*true/.test(stdout)) {
+      let shown = false
+      ui.browser({ service: 'cloudflare', opened: true })
+      await this.run('cf', ['auth', 'login'], { onOutput(text) {
+        const url = text.match(link)?.[0]
+        if (!url || shown) return
+        shown = true
+        ui.browser({ service: 'cloudflare', url, opened: true })
+      } })
+    }
+    const groups = await cf(['user', 'tokens', 'permission-groups', 'list'])
+    const policies = write('make.tokenPolicies', {
+      accountId, scopes, ids: groups.map(group => group.id), names: groups.map(group => group.name),
+    })
+    if (!policies) return null
+    const created = await cf(['user', 'tokens', 'create', '--name', write('text.tokenName'), '--policies', policies])
+    if (!created?.value) return null
+    this.remember(created.value)
+    return created.value
   }
 
   async api(method, route, body, { page = false } = {}) {

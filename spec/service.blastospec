@@ -86,10 +86,10 @@
     "connectorKeySource": "created once. An install from before this key uses CORE_SECRET_KEY, so sign-ins saved in Core stay readable. A repair never sends the key again when the Core Worker already has one, because the customer may have changed it",
     "accountId": "sent only when it is 32 hexadecimal characters",
     "scopes": "records the Cloudflare permissions this sign-in can use",
-    "existing": "does not replace a Cloudflare connection already in Core",
+    "existing": "does not replace a lasting Cloudflare connection already in Core",
     "disconnect": "a repair does not restore a connection the customer removed",
     "failure": "warn and finish the stack install",
-    "token": "the Wrangler sign-in of this install, saved as a Cloudflare key connection"
+    "token": "a lasting Cloudflare API token. A Wrangler browser sign-in is not saved, because it expires. A repair replaces a short-lived sign-in that this installer saved earlier"
   },
   "consumes": [
     {

@@ -272,7 +272,7 @@ class Installer {
         await this.prepareCore({ urls, grant, owner, apps })
         try {
           await connectCloudflareToCore({ owners: this.owners, cloudflare, store: this.store, urls, accountId,
-            wanted: connectCore === true, sleep: this.sleep, signal: this.abort.signal })
+            wanted: connectCore === true, sleep: this.sleep, signal: this.abort.signal, ui: this.ui })
         } catch (error) {
           if (error instanceof Stop && error.code === 'cancelled') throw error
           this.store.update({ cloudflareCore: { status: 'failed', scopes: [] } })

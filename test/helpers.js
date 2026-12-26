@@ -7,6 +7,11 @@ const { Installer, services } = require('../src/engine')
 const { d1Tables, workerName } = require('../src/engine/services')
 
 const ids = [...services.map(({ id }) => id), 'core-safety']
+const permissionGroups = [
+  { id: 'accounts', name: 'Account Settings Read' }, { id: 'workers', name: 'Workers Scripts Write' },
+  { id: 'zones', name: 'Zone Read' }, { id: 'd1', name: 'D1 Write' },
+  { id: 'r2', name: 'Workers R2 Storage Write' }, { id: 'hyperdrive', name: 'Hyperdrive Write' },
+]
 const tempDir = () => fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-stack-'))
 const json = (value, status = 200, headers = {}) => new Response(JSON.stringify(value), { status, headers })
 
@@ -102,6 +107,18 @@ function sharedSignIn(settings, builtin) {
         return json({ account: shown })
       }
     }
+    if (url.pathname.startsWith('/api/connectors/accounts/') && method === 'PATCH') {
+      if (headers?.Authorization !== 'Bearer ' + env.CORE_API_TOKEN) return json({}, 401)
+      if (!env.BLASTO_CONNECTOR_KEY) return json({ error: 'hub' }, 400)
+      const id = url.pathname.split('/').at(-1)
+      const account = core.connectors.find(item => item.id === id)
+      if (!account) return json({}, 404)
+      Object.assign(account, { scopes: body.scopes ?? account.scopes, auth_mode: body.auth_mode ?? account.auth_mode,
+        credentials: body.credentials ?? account.credentials, provider_account_id: body.account_id ?? account.provider_account_id })
+      core.lastConnector = body
+      const { credentials, ...shown } = account
+      return json({ account: shown })
+    }
     if (url.pathname.startsWith('/api/connectors/accounts/') && method === 'DELETE') {
       if (headers?.Authorization !== 'Bearer ' + env.CORE_API_TOKEN) return json({}, 401)
       const id = url.pathname.split('/').at(-1)
@@ -156,7 +173,7 @@ function sharedSignIn(settings, builtin) {
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
   mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [],
-  builtin = [], refuseCloudflare = [], refuseConnectors = false, coreSecrets } = {}) {
+  builtin = [], refuseCloudflare = [], refuseConnectors = false, coreSecrets, wranglerAuth, refuseTokenMint = false, refuseCfMint = false } = {}) {
   const dir = tempDir()
   const grantFile = path.join(dir, 'grant.json')
   fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
@@ -189,6 +206,10 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       }
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
       if (route.endsWith('/blasto-core/secrets')) return reply((coreSecrets ?? Object.keys(uploadedSecrets('core'))).map(name => ({ name, type: 'secret_text' })))
+      if (route === '/user/tokens/permission_groups') return reply(permissionGroups)
+      if (route === '/user/tokens' && method === 'POST')
+        return refuseTokenMint ? json({ success: false, errors: [{ code: 10000, message: 'Refused' }] }, 403)
+          : reply({ value: 'core-cloudflare-token' })
       if (route.endsWith('/d1/database')) return reply(method === 'GET' ? [] : { uuid: 'd1-' + body.name })
       if (route.endsWith('/query')) {
         const id = route.split('/').at(-2).replace('d1-blasto-', '')
@@ -225,7 +246,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     const line = args.join(' ')
     if (name === 'wrangler') {
       if (args[0] === 'whoami') return ok({ loggedIn: true, email: 'owner@example.com', accounts: [{ id: 'account-1', name: 'Example' }] })
-      if (args[0] === 'auth') return ok({ type: 'oauth', token: 'cloudflare-token' })
+      if (args[0] === 'auth') return ok(wranglerAuth ?? { type: 'oauth', token: 'cloudflare-token' })
       if (line.includes('signature')) return ok({ account_id: 'account-1', timestamp: '1', signature: 'signed-proof' })
       if (args[0] === 'deploy') {
         entry.config = JSON.parse(fs.readFileSync(args[2], 'utf8'))
@@ -245,8 +266,11 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       if (args[1] === 'whoami') return ok('{"authenticated": true}')
       if (args[0] === 'accounts') return ok([{ id: 'account-1', name: 'Example' }])
       if (args[0] === 'd1') return ok({ uuid: 'core-d1' })
-      if (args[2] === 'permission-groups') return ok([{ id: 'other', name: 'D1 Read' }, { id: 'write', name: 'D1 Write' }])
-      if (args[2] === 'create') return ok({ value: 'd1-only-token' })
+      if (args[2] === 'permission-groups') return ok([{ id: 'other', name: 'D1 Read' }, { id: 'write', name: 'D1 Write' }, ...permissionGroups])
+      if (args[2] === 'create') {
+        if (refuseCfMint && args.includes('Blasto Core')) return { code: 1, stdout: '', stderr: 'Refused' }
+        return ok({ value: args.includes('Blasto Core') ? 'core-cloudflare-token' : 'd1-only-token' })
+      }
     }
     return ok()
   }
