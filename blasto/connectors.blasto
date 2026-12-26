@@ -114,10 +114,11 @@ export function tokenPolicies(account: string, scopes: string[], ids: string[], 
 }
 
 /// skip: the customer said no. keep: Core already has a lasting Cloudflare connection, or the customer added one.
-/// renew: this installer saved a short-lived sign-in, and Core still has that connection.
-export function connectPlan(wanted: boolean, linked: boolean, existing: boolean, lasting: boolean): string {
+/// renew: this installer saved a short-lived sign-in, and Core still has only that connection. `ours` is false for a connection
+/// that this installer only found, so the one a customer added is never replaced.
+export function connectPlan(wanted: boolean, linked: boolean, existing: boolean, lasting: boolean, ours: boolean): string {
     if (!wanted) { return "skip"; }
-    if (linked && existing && !lasting) { return "renew"; }
+    if (ours && existing && !lasting) { return "renew"; }
     if (linked || existing) { return "keep"; }
     return "connect";
 }

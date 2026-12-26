@@ -49,7 +49,7 @@ function plain(op: string, input: string): void {
     if (op === "text.accountId") { console.log(cloudflareAccountId(input)); }
     if (op === "text.connectPlan") {
         const request: Map<string, string> = JSON.parse(input);
-        console.log(connectPlan(part(request, "wanted") === "true", part(request, "linked") === "true", part(request, "existing") === "true", part(request, "lasting") === "true"));
+        console.log(connectPlan(part(request, "wanted") === "true", part(request, "linked") === "true", part(request, "existing") === "true", part(request, "lasting") === "true", part(request, "ours") === "true"));
     }
     if (op === "text.lastingSignIn") { console.log(lastingSignIn(input).toString()); }
     if (op === "text.signInSecret") {
@@ -521,12 +521,13 @@ test(scopeRoute("workers", "acct") === "/accounts/acct/workers/scripts");
 test(activeScopes(["r2", "accounts", "other"]).items.join(",") === "accounts,r2");
 test(hasCloudflare(["github", "cloudflare"]) === true);
 test(hasCloudflare(["github"]) === false);
-test(connectPlan(true, false, false, false) === "connect");
-test(connectPlan(true, true, false, false) === "keep");
-test(connectPlan(true, false, true, false) === "keep");
-test(connectPlan(true, true, true, true) === "keep");
-test(connectPlan(true, true, true, false) === "renew");
-test(connectPlan(false, false, false, false) === "skip");
+test(connectPlan(true, false, false, false, false) === "connect");
+test(connectPlan(true, true, false, false, false) === "keep");
+test(connectPlan(true, false, true, false, false) === "keep");
+test(connectPlan(true, true, true, true, true) === "keep");
+test(connectPlan(true, true, true, false, true) === "renew");
+test(connectPlan(true, true, true, false, false) === "keep");
+test(connectPlan(false, false, false, false, false) === "skip");
 test(lastingSignIn("oauth") === false);
 test(lastingSignIn("api_token") === true);
 test(lastingSignIn("api_key") === true);

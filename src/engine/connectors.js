@@ -36,8 +36,11 @@ async function connectCloudflareToCore({ owners, cloudflare, store, urls, accoun
   const listed = await coreCall(owners, urls, accountsPath, { token, sleep, signal })
   if (!listed) return finish(store, 'failed', [])
   const existing = ask('judge.cloudflare', { items: providersOf(listed) })
+  // The scopes are recorded only when this installer saves the connection itself.
+  const found = providersOf(listed).filter(name => name === 'cloudflare').length
+  const ours = Array.isArray(store.state.cloudflareCoreScopes) && found === 1
   const plan = write('text.connectPlan', strings({ wanted: true, linked: store.state.cloudflareCoreLinked === true,
-    existing, lasting: store.state.cloudflareCoreLasting === true }))
+    existing, lasting: store.state.cloudflareCoreLasting === true, ours }))
   if (plan !== 'connect' && plan !== 'renew') {
     if (existing) store.update({ cloudflareCoreLinked: true })
     const scopes = store.state.cloudflareCoreScopes ?? []

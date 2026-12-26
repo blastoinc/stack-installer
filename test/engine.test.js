@@ -924,6 +924,21 @@ test('Cloudflare stays disconnected in Core when no lasting token can be created
   assert.equal(core.connectors.length, 0)
 })
 
+test('repairs never replace a Cloudflare connection that the customer added in Core', async () => {
+  const { create, core } = await world()
+  const first = create()
+  await first.signIn('en')
+  await first.install({ ...cloud, database: 'd1', connectCore: false })
+  const mine = { id: 'mine', provider: 'cloudflare', status: 'connected', scopes: [], credentials: { api_key: 'customer-key' } }
+  core.connectors = [structuredClone(mine)]
+  for (let repair = 0; repair < 3; repair++) {
+    const next = create()
+    await next.signIn('en')
+    await next.install({ ...next.saved, connectCore: true })
+    assert.deepEqual(core.connectors, [mine])
+  }
+})
+
 test('a repair replaces a short-lived Cloudflare sign-in that this installer saved earlier', async () => {
   const { create, requests, core } = await world()
   const first = create()
