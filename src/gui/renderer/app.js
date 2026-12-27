@@ -438,7 +438,6 @@ const review = () => attempt(async () => {
       state.choice.target === 'cloudflare' && el('dd', {}, t(state.choice.connectCore === false ? 'review.connectCoreNo' : 'review.connectCoreYes'))),
       !info.saved && el('details', {}, el('summary', {}, t('review.keepOrChange')),
         actions(button('review.changeDatabase', database), button('review.changeStorage', storage), button('review.changeEmail', email)))),
-    state.plan.safetyMode && el('p', {}, t('review.safety', { mode: state.plan.safetyMode })),
     el('h2', {}, t('review.addresses')),
     el('div', { className: 'card' }, el('ul', { className: 'list' }, state.plan.apps.map(({ name, url }) =>
       el('li', {}, el('span', { className: 'grow' }, name), el('span', { className: 'url' }, url))))),

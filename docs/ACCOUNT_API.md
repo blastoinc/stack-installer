@@ -41,17 +41,15 @@ Header: `Authorization: Bearer <access_token>`
     "version": "1.0.0",
     "packages": {
       "core": { "url": "https://...", "sha256": "64 hex characters" },
-      "core-safety": { "url": "https://...", "sha256": "64 hex characters" }
+      "admin": { "url": "https://...", "sha256": "64 hex characters" }
     },
-    "images": { "core": "registry.blasto.dev/core:1.0.0", "core-safety": "registry.blasto.dev/core-safety:1.0.0" },
+    "images": { "core": "registry.blasto.dev/core:1.0.0", "admin": "registry.blasto.dev/admin:1.0.0" },
     "registry": { "host": "registry.blasto.dev", "username": "short-lived", "password": "short-lived" }
   }
 }
 ```
 
-- Every release must include `admin`, `core`, `core-safety`, `bots`, `pulse`, `vibe` and `command-center` in `packages` for Cloudflare or `images` for on-premise. The example above is abbreviated.
-- core-safety is always on in front of Blasto Core, including upgrades. For now it runs in `shadow` mode with fail mode `open` while false positives are tested. It logs what it would block and lets it pass, except child sexual abuse material, which is always blocked. Pair it with a Core build that requires Ed25519 attestations. The installer generates the keys locally. The grant carries no signing keys.
-- The compiled `core-safety` Worker needs `d1` and `hyperdrive` variants with the Workers AI binding. They can share a bundle and need no database. The Docker image must include or connect to a working classifier and accept `SIGNING_JWK`, `PORT` and `UPSTREAM_CORE_URL`.
+- Every release must include `admin`, `core`, `bots`, `pulse`, `vibe` and `command-center` in `packages` for Cloudflare or `images` for on-premise. The example above is abbreviated.
 - Package links work for one hour. Admin does not return `registry` yet, so the images must be readable without a login. Registry credentials must be short-lived.
 - The registry host should be used only by Blasto. The installer signs out of it after the download.
 - Errors: `401` for an ended sign-in, `access_pending` while early access is under review, `no_license` without an active plan, `plan_incomplete` if the license does not cover every app, `INSTALLER_RELEASE_UNAVAILABLE` if no complete release is published for the target.

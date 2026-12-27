@@ -10,7 +10,7 @@ import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSup
 import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, recoverable, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
-import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid, safetyMode, safetySettings } from "./install.blasto";
+import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid } from "./install.blasto";
 import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, savedConnection, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
@@ -119,8 +119,6 @@ function ask(op: string, input: string): void {
         console.log(packageValid(part(request, "schema"), part(request, "id"), part(request, "wanted")).toString());
     }
     if (op === "ask.versions") { console.log(versionOrder(part(request, "installed"), part(request, "offered"))); }
-    if (op === "ask.safetyMode") { console.log(safetyMode(request)); }
-    if (op === "ask.safety") { console.log(safetySettings(part(request, "key"), part(request, "publicKey"))); }
     if (op === "ask.databaseKey") { console.log(databaseKey(target, part(request, "database"))); }
     if (op === "ask.demoPrice") { console.log(demoAsksPrice(target, part(request, "database")).toString()); }
     if (op === "ask.connectCore") { console.log(connectCoreWanted(target, part(request, "chosen")).toString()); }
@@ -237,7 +235,7 @@ function judge(op: string, input: string): void {
     }
     if (op === "judge.ownAddress") {
         const request: Pair = JSON.parse(input);
-        console.log(ownAddress(request.saved, part(request.chosen, "hostname"), part(request.chosen, "zone")).toString());
+        console.log(ownAddress(request.saved, part(request.chosen, "hostname"), part(request.chosen, "zone"), part(request.chosen, "created") === "true").toString());
     }
     if (op === "judge.sameServer") {
         const request: Pair = JSON.parse(input);
@@ -427,12 +425,10 @@ function composed(): string {
     const images = new Map<string, string>();
     images.set("core", "registry/core:1");
     return composeFile({
-        settings: settings("on-premise", "http://localhost:8765"), images: images, hosts: none, safetyCore: none, safety: none, scripts: none
+        settings: settings("on-premise", "http://localhost:8765"), images: images, hosts: none, scripts: none
     });
 }
-test(composed().includes("\"command\":[\"ui\",\"--host\",\"127.0.0.1\",\"--port\",\"8766\"]") === true);
-test(composed().includes("\"UPSTREAM_CORE_URL\":\"http:\\/\\/127.0.0.1:8766\"") === true);
-test(composed().includes("0.0.0.0:8766") === false);
+test(composed().includes("127.0.0.1:8765:8765") === true);
 test(composed().includes("coreToken$$") === true);
 test(composed().includes("$$MYSQL_PASSWORD") === true);
 test(caddyfile({ hosts: new Map<string, string>(), email: "a@b.co", passwordHash: "hash", storage: { storage: "local", dir: "", servers: "" } }).includes("header_up X-Blasto-User-Id a@b.co") === true);
@@ -448,9 +444,7 @@ function worker(id: string): string {
 }
 test(worker("core").includes("\"workers_dev\":false,\"preview_urls\":false") === true);
 test(worker("core").includes("\"services\"") === false);
-test(worker("command-center").includes("{\"binding\":\"CORE\",\"service\":\"blasto-core-safety\"}") === true);
-test(worker("command-center").includes("\"service\":\"blasto-core\"") === false);
-test(worker("core-safety").includes("{\"binding\":\"CORE_SERVICE\",\"service\":\"blasto-core\"}") === true);
+test(worker("command-center").includes("{\"binding\":\"CORE\",\"service\":\"blasto-core\"}") === true);
 function zone(domain: string): string {
     const zones = new Map<string, string>();
     zones.set("1", "example.com");
@@ -462,11 +456,21 @@ test(zone("a.example.com") === "1");
 test(zone("badexample.com") === "");
 test(addressesTaken("1.1.1.1", ["", "1.1.1.1"]) === false);
 test(addressesTaken("", ["1.1.1.1"]) === true);
-test(addressChange({ id: "core-safety", migrateCore: true, blocked: false, moves: ["1"] }) === "owner");
-test(addressChange({ id: "core-safety", migrateCore: false, blocked: false, moves: ["1"] }) === "taken");
-test(addressChange({ id: "core-safety", migrateCore: true, blocked: false, moves: ["1", "2"] }) === "taken");
-test(addressChange({ id: "admin", migrateCore: true, blocked: false, moves: ["1"] }) === "taken");
-test(addressChange({ id: "core-safety", migrateCore: true, blocked: true, moves: ["1"] }) === "taken");
+test(addressChange({ blocked: false, moves: [] }) === "free");
+test(addressChange({ blocked: false, moves: ["1"] }) === "owner");
+test(addressChange({ blocked: false, moves: [""] }) === "taken");
+test(addressChange({ blocked: false, moves: ["1", "2"] }) === "taken");
+test(addressChange({ blocked: true, moves: ["1"] }) === "taken");
+function ownsAddress(hostname: string, zone: string, created: boolean): boolean {
+    const current = new Map<string, string>();
+    current.set("hostname", "core.example.com");
+    current.set("zone_id", "1");
+    return ownAddress(current, hostname, zone, created);
+}
+test(ownsAddress("core.example.com", "1", true) === true);
+test(ownsAddress("core.example.com", "1", false) === false);
+test(ownsAddress("vibe.example.com", "1", true) === false);
+test(ownsAddress("core.example.com", "2", true) === false);
 test(addressRequest("a.example.com", "1", true).includes("\"override_existing_dns_record\":false") === true);
 
 test(managedCommand("backup", "org", "1").items.includes("--ttl") === true);
@@ -541,7 +545,7 @@ test(installSteps("on-premise").items.join(",") === "database,start,core,admin,b
 function release(target: string, version: string, signed: boolean, missing: string): string {
     const packages = new Map<string, string>();
     const images = new Map<string, string>();
-    for (const id of ["core", "admin", "bots", "pulse", "vibe", "command-center", "core-safety"]) {
+    for (const id of ["core", "admin", "bots", "pulse", "vibe", "command-center"]) {
         if (id !== missing) {
             packages.set(id, "0a".repeat(32));
             images.set(id, "registry/" + id + "@sha256:" + "0a".repeat(32));
@@ -554,7 +558,7 @@ test(release("cloudflare", "1.1.0", true, "") === "{\"version\":\"1.1.0\"}");
 test(release("on-premise", "1.1.0", true, "") === "{\"version\":\"1.1.0\"}");
 test(release("cloudflare", "1.1.0", false, "") === "{\"problem\":\"releaseUnsigned\"}");
 test(release("cloudflare", "1.0.9", true, "") === "{\"problem\":\"releaseUnsigned\"}");
-test(release("cloudflare", "1.1.0", true, "core-safety") === "{\"problem\":\"releaseIncomplete\"}");
+test(release("cloudflare", "1.1.0", true, "core") === "{\"problem\":\"releaseIncomplete\"}");
 test(release("on-premise", "1.1.0", true, "vibe") === "{\"problem\":\"releaseIncomplete\"}");
 test(pinned("registry/core:1") === false);
 test(pinned("registry:5000/core:1@sha256:" + "0a".repeat(32)) === true);
@@ -636,19 +640,6 @@ test(versionRefused("updateUndone") === true);
 test(versionRefused("dockerStopped") === false);
 test(dataVolumes(["gateway-data", "mysql-data", "core-data"]).items.join(",") === "mysql-data,core-data");
 
-// Core-safety is always installed. Screening is paused in shadow mode
-function safety(name: string, value: string): string {
-    const env = new Map<string, string>();
-    env.set(name, value);
-    return safetyMode(env);
-}
-test(safetyMode(new Map<string, string>()) === "{\"mode\":\"shadow\"}");
-test(safety("BLASTO_CORE_SAFETY", "0") === "{\"problem\":\"safetyConfig\"}");
-test(safety("CORE_SAFETY_MODE", "enforce") === "{\"problem\":\"safetyConfig\"}");
-test(safety("CORE_SAFETY_FAIL_MODE", "closed") === "{\"problem\":\"safetyConfig\"}");
-test(safetySettings("private", "public").includes("\"BLASTO_CORE_SAFETY_REQUIRED\":\"true\"") === true);
-test(safetySettings("private", "public").includes("\"core\":{\"BLASTO_CORE_SAFETY_PUBLIC_KEY\":\"private\"") === false);
-
 // Sentences
 test(language("ES-mx") === "es");
 test(language("est") === "en");
@@ -661,7 +652,7 @@ function sentence(template: string): string {
 test(sentence("Open {app} at {url}.") === "Open {b} at .");
 test(sentence("{a b} {}") === "{a b} {}");
 test(problemApp("website") === "Blasto");
-test(problemApp("core-safety") === "core-safety");
+test(problemApp("core") === "Blasto Core");
 
 // Cloudflare in Core
 test(connectCoreWanted("cloudflare", "") === true);

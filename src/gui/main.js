@@ -104,9 +104,9 @@ const handlers = {
   defaults: target => installer.defaults(String(target)),
   async check(choice) {
     const defaults = installer.defaults(choice.target)
-    const { domain, urls, safetyMode } = await installer.check(choice)
+    const { domain, urls } = await installer.check(choice)
     return {
-      domain, safetyMode, apps: services.map(({ id, name }) => ({ id, name, url: urls[id] })),
+      domain, apps: services.map(({ id, name }) => ({ id, name, url: urls[id] })),
       steps: taskList(installer.steps(choice.target)),
       database: databaseKey(choice.target, choice.database ?? defaults.database),
       storage: storageKey(installer.chosenStorage(choice.storage, choice.target)),

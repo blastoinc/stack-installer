@@ -1,7 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { ask, strings, constants } = require('../blasto-runtime')
-const { safetyMode, safetySettings } = require('./core-safety')
 const { Stop } = require('./stop')
 const { Store, readablePassword, writePrivate } = require('./store')
 const { createRunner, aiKeyNames } = require('./run')
@@ -190,7 +189,6 @@ class Installer {
 
   async check({ target, accountId, domain, storage, fileServers }) {
     if (!targets.includes(target)) throw new Stop('choiceInvalid')
-    const options = { safetyMode: safetyMode(this.env) }
     if (domain) domain = normalizeDomain(domain)
     const files = normalizeStorage({ storage: this.chosenStorage(storage, target), fileServers, target })
     if (target === 'cloudflare') {
@@ -198,11 +196,11 @@ class Installer {
       const { hosts, zoneId } = await this.cloudflare.plan(accountId, domain)
       const extra = files.storage === 'node' ? ['file-server', ...fileServerIds(files.fileServers)] : []
       await this.cloudflare.checkWorkers(accountId, [...workers, ...extra])
-      return { ...options, domain, hosts, zoneId, urls: publicUrls(hosts) }
+      return { domain, hosts, zoneId, urls: publicUrls(hosts) }
     }
     await this.onpremise.checkDocker()
     const hosts = await this.onpremise.plan(domain)
-    return { ...options, domain: domain || null, hosts, urls: publicUrls(hosts) }
+    return { domain: domain || null, hosts, urls: publicUrls(hosts) }
   }
 
   steps(target) {
@@ -229,8 +227,6 @@ class Installer {
     if (this.saved && !ask('judge.sameInstall', { saved: comparable(this.saved), chosen: comparable(choice) }))
       throw new Stop('installDifferent')
     if (files.storage === 'local') prepareLocalDir(files.storageDir)
-    // Safety is installer policy, so an older saved mode never locks out an upgrade.
-    choice.safetyMode = plan.safetyMode
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
     const grant = this.checked(await this.account.entitlements(target), target)
     const result = await this.updates.install(() => this.apply(choice, grant, undefined, plan))
@@ -241,8 +237,9 @@ class Installer {
   /** Accepts a release only when Blasto signed it. Installs from a local file and builds without a key skip this. */
   checked(grant, target, { signed = Boolean(this.releaseKey) && !this.account.grant } = {}) {
     const release = signed ? trustedRelease(grant.release, target, this.releaseKey) : grant.release
-    const artifacts = target === 'cloudflare' ? release.packages : release.images
-    if (!artifacts?.['core-safety']) throw new Stop('packageMissing', { app: 'core-safety' })
+    const parts = target === 'cloudflare' ? release.packages : release.images
+    const missing = workers.find(id => !parts?.[id])
+    if (missing) throw new Stop('packageMissing', { app: missing })
     return { ...grant, release }
   }
 
@@ -250,8 +247,6 @@ class Installer {
   async apply(choice, grant, steps, plan) {
     const { target, database } = choice
     plan ??= await this.check(choice)
-    plan.safety = safetySettings(this.store)
-    this.remember(JSON.parse(plan.safety.secrets.SIGNING_JWK).d)
     this.remember(grant.license.key)
     const email = this.store.state.email ?? grant.account.email
     const owner = { email, password: this.store.secret('password', readablePassword) }
@@ -286,12 +281,9 @@ class Installer {
     await this.owners.register(urls, apps)
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, connectCore,
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, apps, storage, storageDir, fileServers, connectCore,
     steps }) {
     const { cloudflare } = this
-    // Capture ownership before begin() or deploy() records anything from this attempt.
-    const { deployed, hosts: previousHosts } = this.store.state
-    const migrateCore = deployed?.[workerName('core')] === true && previousHosts?.core === hosts.core
     const binding = database === 'd1' ? 'd1' : 'hyperdrive'
     const packs = await this.step('download', async () => {
       const list = {}
@@ -338,14 +330,11 @@ class Installer {
     const settings = workerSettings({ grant, database: binding, urls, secret, storage: files,
       email: this.email.current, target: 'cloudflare', accountId, aiKeys: this.aiKeys })
     writePrivate(this.store.path('deploy', 'email.env.example'), template(this.email.current ?? { provider: 'later' }))
-    Object.assign(settings.core.vars, safety.core)
     for (const id of ids) await this.step(id, async () => {
       await cloudflare.deploy({ id, accountId, pack: packs[id], database: binding, databaseId: databaseId(id), settings: settings[id],
         r2: storage === 'r2' ? bucket : undefined, fileServers: storage === 'node' })
       if (id === 'core') {
-        // Core has no address of its own. Everything, including the setup below, reaches it through core-safety.
-        await cloudflare.deploy({ id: 'core-safety', accountId, pack: packs['core-safety'], database: binding, settings: safety })
-        await cloudflare.attach(accountId, 'core-safety', hosts.core, zoneId, { migrateCore })
+        await cloudflare.attach(accountId, id, hosts.core, zoneId, from => steps?.moving({ from, to: id, hostname: hosts.core, zoneId }))
         await this.prepareCore({ urls, grant, owner, apps })
         // An update keeps the connection as it is, and never creates a token or asks for a sign-in.
         if (!steps) try {
@@ -386,7 +375,7 @@ class Installer {
     return id
   }
 
-  async installOnPremise({ database, hosts, urls, grant, owner, begin, safety, apps, storage, storageDir, fileServers, steps }) {
+  async installOnPremise({ database, hosts, urls, grant, owner, begin, apps, storage, storageDir, fileServers, steps }) {
     const chooseAccount = accounts => accounts.length === 1 ? accounts[0].id
       : this.ui.choose('account', accounts.map(({ id, name }) => ({ value: id, label: name })))
     const step = steps ? (id, work) => work() : (id, work) => this.step(id, work)
@@ -411,7 +400,7 @@ class Installer {
     const keys = steps ? this.onpremise.installedKeys(aiKeyNames) : {}
     const downloaded = steps && (() => this.ui.step('download', 'done'))
     if (steps) this.ui.step('download', 'active')
-    await step('start', () => this.onpremise.start({ grant, safety, hosts, urls, d1, ...owner,
+    await step('start', () => this.onpremise.start({ grant, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined,
       storage: { storage, storageDir, fileServers, env: Object.keys(files).length ? files : this.env }, delivery: this.email.current,
       accountId, aiKeys: { ...keys, ...this.aiKeys }, before: steps && (() => {

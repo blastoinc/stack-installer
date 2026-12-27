@@ -1,5 +1,4 @@
 const { ask, strings, constants } = require('../blasto-runtime')
-const { safetyMode } = require('./core-safety')
 const { Installer, Stop, normalizeDomain, installDefaults } = require('./index')
 const { chosenStorage: storageFor } = require('./storage')
 const { hostnames, publicUrls } = require('./services')
@@ -52,7 +51,7 @@ class DemoInstaller {
   async check({ domain }) {
     if (domain) domain = normalizeDomain(domain)
     const hosts = domain && hostnames(domain)
-    return { safetyMode: safetyMode({}), domain: domain || null, hosts, urls: publicUrls(hosts) }
+    return { domain: domain || null, hosts, urls: publicUrls(hosts) }
   }
 
   steps(target) { return Installer.prototype.steps.call(this, target) }

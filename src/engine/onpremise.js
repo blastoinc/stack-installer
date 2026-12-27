@@ -105,7 +105,7 @@ class OnPremise {
     return this.run('docker', ['compose', '--file', file, ...args], options)
   }
 
-  async start({ grant, safety, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, before }) {
+  async start({ grant, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, before }) {
     const missing = services.find(({ id }) => !grant.release.images?.[id])
     if (missing) throw new Stop('packageMissing', { app: missing.id })
     const { registry } = grant.release
@@ -117,7 +117,7 @@ class OnPremise {
       if (!hash) throw new Stop('toolFailed', { tool: 'docker' })
       this.store.secret('vibeHash', () => hash)
     }
-    const compose = composeFile({ grant, safety, hosts, urls, secret, d1, mysql, storage, email: delivery, accountId, aiKeys })
+    const compose = composeFile({ grant, hosts, urls, secret, d1, mysql, storage, email: delivery, accountId, aiKeys })
     if (before) {
       // The running files stay as they are until every image is here and the backup is complete.
       const next = this.store.path('next.json')

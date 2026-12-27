@@ -26,7 +26,7 @@ test('a release is signed only with the pinned key and with every part', () => {
   assert.throws(() => signRelease(description, text(crypto.generateKeyPairSync('ed25519').privateKey, 'pkcs8'), pinned), /private half/)
   assert.throws(() => signRelease(description, secret), /private half/)
   assert.throws(() => signRelease({ ...description, images: { ...images, core: 'registry.example/core:1.1.0' } }, secret, pinned), { code: 'releaseIncomplete' })
-  assert.throws(() => signRelease({ ...description, packages: { ...packages, 'core-safety': undefined } }, secret, pinned), { code: 'releaseIncomplete' })
+  assert.throws(() => signRelease({ ...description, packages: { ...packages, core: undefined } }, secret, pinned), { code: 'releaseIncomplete' })
   assert.throws(() => signRelease({ version: '1.1.0' }, secret, pinned), /neither/)
   const workflow = read('.github/workflows/stack-release.yml')
   assert.match(workflow, /RELEASE_ED25519_PRIVATE_KEY: \$\{\{ secrets\.RELEASE_ED25519_PRIVATE_KEY \}\}/)

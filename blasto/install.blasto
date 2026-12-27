@@ -41,13 +41,8 @@ export function installSteps(target: string): Names {
     return { items: steps };
 }
 
-/// Every app and the gate in front of Core.
-export function requiredArtifacts(): Names {
-    let ids: string[] = [];
-    for (const id of appIds().items) { ids.push(id); }
-    ids.push("core-safety");
-    return { items: ids };
-}
+/// Everything that a release must bring.
+export function requiredArtifacts(): Names { return appIds(); }
 
 /// An install that already created something keeps its place, its database and its files.
 export function sameInstall(saved: Map<string, string>, choice: Map<string, string>): boolean {
@@ -73,26 +68,4 @@ export function domainPointed(address: string, answers: string[]): string {
 /// A download is only used for the app it was made for.
 export function packageValid(schema: string, id: string, wanted: string): boolean {
     return schema === "blasto.stack.package.v1" && id === wanted;
-}
-
-/// Core never runs without core-safety. Screening is paused for now while false positives are tested:
-/// shadow mode logs what it would block and lets it pass, except child sexual abuse material, which is
-/// always blocked. To turn screening back on, return "enforce" and "closed" here.
-export function gatewayMode(): string { return "shadow"; }
-export function gatewayFailMode(): string { return "open"; }
-
-export function safetyMode(env: Map<string, string>): string {
-    const on = (env.get("BLASTO_CORE_SAFETY") ?? "1") === "1";
-    const mode = (env.get("CORE_SAFETY_MODE") ?? gatewayMode()) === gatewayMode();
-    const fail = (env.get("CORE_SAFETY_FAIL_MODE") ?? gatewayFailMode()) === gatewayFailMode();
-    return on && mode && fail ? record([textField("mode", gatewayMode())]) : stop("safetyConfig");
-}
-
-/// Core trusts only what core-safety has signed. The private key stays with core-safety.
-export function safetySettings(key: string, publicKey: string): string {
-    return record([
-        field("core", record([textField("BLASTO_CORE_SAFETY_PUBLIC_KEY", publicKey), textField("BLASTO_CORE_SAFETY_REQUIRED", "true")])),
-        field("vars", record([textField("CORE_SAFETY_MODE", gatewayMode()), textField("CORE_SAFETY_FAIL_MODE", gatewayFailMode())])),
-        field("secrets", record([textField("SIGNING_JWK", key)]))
-    ]);
 }
