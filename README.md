@@ -6,7 +6,7 @@ You sign in with your browser and choose where Blasto runs. The installer uses M
 
 ## Open the app
 
-1. Download the file for your computer from the release your Blasto contact sends you, or from the [CI run](https://github.com/blastoinc/stack-installer/actions/workflows/ci.yml) if you work at Blasto.
+1. Download the file for your computer from [blasto.dev/download](https://blasto.dev/download/) or from the release your Blasto contact sends you, or from the [CI run](https://github.com/blastoinc/stack-installer/actions/workflows/ci.yml) if you work at Blasto.
 2. Open it and start **Blasto Stack**.
    - Mac: open the `.dmg` and drag the app to Applications.
    - Windows: run the `.exe`, then use the Start menu.

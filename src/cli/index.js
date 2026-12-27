@@ -90,6 +90,7 @@ function showResult(ui, t, result) {
   if (result.cloudflareCore?.status === 'partial') ui.print('\n' + t('finish.cloudflarePartial'))
   if (result.cloudflareCore?.status === 'failed') ui.print('\n' + t('finish.cloudflareFailed'))
   if (commandCenterClosed(result)) ui.print('\n' + t('finish.commandCenter'))
+  ui.print('\n' + t('finish.apps') + '\n' + t('finish.appsBody') + '\n  https://blasto.dev/download/')
   ui.print('\n' + t('finish.node') + '\n' + t('finish.nodeBody') + '\n  ' + nodeCommand(urls) + '\n  https://blasto.dev/node/')
 }
 
