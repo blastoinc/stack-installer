@@ -14,7 +14,7 @@ Pull request and branch CI builds stay unsigned and need no credentials. A signe
 2. Open **Actions → CI → Run workflow**, select `main` and start it. **Sign the packages** is on by default. GitHub shows this form once the workflow is on `main`. On the command line: `gh workflow run ci.yml --ref main -f sign=true`.
 3. Download the `Blasto-Stack-signed-<system>` artifacts from the finished run.
 
-A pushed `v*` tag always signs. The tag must match the version in `package.json`. Pull request and `main` CI checks stay unsigned.
+Pushing a tag starts nothing. After pushing a `v*` tag, run the Release workflow on it with `gh workflow run release.yml --ref v1.0.0`; it always signs. The tag must match the version in `package.json`. CI runs with signing off stay unsigned.
 
 If a setting is missing, the job for that system fails and names it. It uploads nothing, so an unsigned package never appears under a signed name. The other systems continue. The jobs also check the finished signatures before the upload. A signed run publishes nothing.
 
