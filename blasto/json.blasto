@@ -26,3 +26,8 @@ export function list(items: string[]): string {
 export function stop(code: string): string {
     return record([textField("problem", code)]);
 }
+
+/// The app whose part a release does not have.
+export function missing(app: string): string {
+    return record([textField("problem", "packageMissing"), textField("app", app)]);
+}

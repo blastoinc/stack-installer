@@ -4,8 +4,6 @@ Installs the whole Blasto stack: Core, Admin, Bots, Pulse, Vibe and Command Cent
 
 You sign in with your browser and choose where Blasto runs. The installer uses MySQL, files in Cloudflare R2 on Cloudflare or on local disk on your own server, and leaves email for later. Change any of those on the review screen before you install. The most you need to know is your domain name. The installer creates and stores every password and key itself. If you choose a MySQL server you already have, it asks for that server's sign-in. If you choose Gmail, Microsoft 365, Apple iCloud, custom SMTP, or Cloudflare Email Sending on your own computer or server, it asks for that mail sign-in and never shows it again.
 
-[core-safety](https://github.com/blastoinc/core-safety) is always on in front of Blasto Core on Cloudflare and Docker. For now it runs in `shadow` mode with fail mode `open` while false positives are tested. It logs what it would block and lets it pass, except child sexual abuse material, which is always blocked. [Installing or upgrading](docs/INSTALL.md#core-safety-front-door) keeps your Core address unchanged.
-
 ## Open the app
 
 1. Download the file for your computer from the release your Blasto contact sends you, or from the [CI run](https://github.com/blastoinc/stack-installer/actions/workflows/ci.yml) if you work at Blasto.

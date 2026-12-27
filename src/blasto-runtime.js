@@ -62,10 +62,13 @@ function run(op, input = '') {
 
 const encode = input => typeof input === 'string' ? input : JSON.stringify(input)
 
-/** Asks for a JSON answer. An expected problem becomes a Stop error, with `vars` for its sentence. */
+/** Asks for a JSON answer. An expected problem becomes a Stop error, with `vars` or the rest of the answer for its sentence. */
 function ask(op, input, vars) {
   const answer = JSON.parse(run(op, encode(input)))
-  if (answer?.problem) throw new Stop(answer.problem, vars)
+  if (answer?.problem) {
+    const { problem, ...details } = answer
+    throw new Stop(problem, vars ?? details)
+  }
   return answer
 }
 

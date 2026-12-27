@@ -22,9 +22,9 @@ test('Cloudflare with D1 installs every app without asking anything', async () =
 
   const deploys = commands.filter(({ args }) => args[0] === 'deploy')
   assert.deepEqual(deploys.map(({ config }) => config.name),
-    ['blasto-core', 'blasto-core-safety', 'blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-vibe-heartbeat',
+    ['blasto-core', 'blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-vibe', 'blasto-vibe-heartbeat',
       'blasto-command-center'])
-  const [core, , admin, bots, pulse, vibe, , command] = deploys
+  const [core, admin, bots, pulse, vibe, , command] = deploys
   for (const { config } of [core, bots, pulse, vibe, command]) {
     assert.ok(config.vars.ADMIN_PUBLIC_URL)
     assert.equal(config.vars.LICENSE_TENANT_ID, 'tenant-1')
@@ -37,7 +37,7 @@ test('Cloudflare with D1 installs every app without asking anything', async () =
   assert.deepEqual(core.config.d1_databases, [{ binding: 'DB', database_name: 'blasto-core', database_id: 'd1-blasto-core' }])
   assert.equal(core.secrets.BLASTO_LICENSE_KEY, 'license-key-value')
   assert.equal(admin.secrets.BLASTO_LICENSE_KEY, undefined)
-  assert.equal(core.secrets.CORE_API_TOKEN, deploys[3].secrets.CORE_API_TOKEN)
+  assert.equal(core.secrets.CORE_API_TOKEN, deploys[2].secrets.CORE_API_TOKEN)
 
   // Secrets never appear in process arguments, configuration files or left-over files.
   const secrets = Object.values(installer.store.secrets)
@@ -160,7 +160,7 @@ test('Core knows every app as a client, and every app signs in through Core', as
     assert.equal(config.vars.CORE_SSO_CLIENT_ID, id)
     assert.equal(config.vars.CORE_SSO_CLIENT_SECRET, undefined)
     assert.equal(secrets.CORE_SSO_CLIENT_SECRET, client_secret)
-    assert.deepEqual(config.services, [{ binding: 'CORE', service: 'blasto-core-safety' }])
+    assert.deepEqual(config.services, [{ binding: 'CORE', service: 'blasto-core' }])
     assert.equal(config.d1_databases[0].binding, 'DB')
   }
   const own = deploys.find(({ config }) => config.name === 'blasto-core')
@@ -477,9 +477,8 @@ test('Hyperdrive with MySQL shows the price, shares one database and keeps its p
   assert.equal(JSON.parse(create1.input).signature, 'signed-proof')
   assert.ok(!commands.some(({ args }) => /database-password|signed-proof/.test(args.join(' '))))
   const deploys = appDeploys(commands)
-  assert.equal(deploys.length, 7)
-  assert.ok(deploys.every(({ config }) => !config.d1_databases && (config.name === 'blasto-core-safety'
-    ? !config.hyperdrive : config.hyperdrive[0].id === 'hyperdrive-id')))
+  assert.equal(deploys.length, 6)
+  assert.ok(deploys.every(({ config }) => !config.d1_databases && config.hyperdrive[0].id === 'hyperdrive-id'))
   assert.equal(deploys[0].config.vars.BLASTO_DATABASE, 'hyperdrive_mysql')
 })
 
@@ -500,7 +499,7 @@ test('a repeated install reuses the databases, the sign-in and the choices', asy
   const count = requests.length
   const second = create()
   await second.signIn('en')
-  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'r2', storageDir: null, fileServers: null, connectCore: true, safetyMode: 'shadow', email: { provider: 'later' } })
+  assert.deepEqual(second.saved, { ...cloud, database: 'd1', storage: 'r2', storageDir: null, fileServers: null, connectCore: true, email: { provider: 'later' } })
   await assert.rejects(second.install({ ...cloud, database: 'mysql' }), code('installDifferent'))
   assert.deepEqual(await second.install(second.saved), before)
   const repeated = requests.slice(count)
@@ -519,8 +518,8 @@ test('existing apps, addresses and foreign domains stop the install', async () =
   const installer = create()
   await installer.signIn('en')
   await assert.rejects(installer.install({ ...cloud, database: 'd1' }), code('addressesTaken'))
-  // Core comes first, and its address belongs to core-safety, so both exist before the address is refused.
-  assert.deepEqual(commands.filter(({ args }) => args[0] === 'deploy').map(({ config }) => config.name), ['blasto-core', 'blasto-core-safety'])
+  // Core comes first, so it exists before its address is refused.
+  assert.deepEqual(commands.filter(({ args }) => args[0] === 'deploy').map(({ config }) => config.name), ['blasto-core'])
   assert.ok(!requests.some(({ url }) => url.endsWith('/domains/records') || url.startsWith('https://core.example.com/')))
 })
 
@@ -666,9 +665,8 @@ test('the customer\'s own MySQL server is connected through Hyperdrive without P
   assert.deepEqual(body.origin, { scheme: 'mysql', ...server, port: 3307 })
   assert.match(queries.at(-1)[1], /billing_records/)
   const deploys = appDeploys(commands)
-  assert.equal(deploys.length, 7)
-  assert.ok(deploys.every(({ config }) => !config.d1_databases && (config.name === 'blasto-core-safety'
-    ? !config.hyperdrive : config.hyperdrive[0].id === 'hyperdrive-id')))
+  assert.equal(deploys.length, 6)
+  assert.ok(deploys.every(({ config }) => !config.d1_databases && config.hyperdrive[0].id === 'hyperdrive-id'))
 
   assert.deepEqual(installer.saved.mysql, { host: 'db.example.com', port: 3307, database: 'blasto', user: 'app' })
   assert.ok(!JSON.stringify([installer.saved, installer.store.state, commands]).includes(server.password))

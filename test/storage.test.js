@@ -6,8 +6,6 @@ const path = require('node:path')
 const { world } = require('./helpers')
 const { composeFile, caddyfile } = require('../src/engine/compose')
 const { grant, tempDir } = require('./helpers')
-const { safetySettings } = require('../src/engine/core-safety')
-const { Store } = require('../src/engine/store')
 const { publicUrls } = require('../src/engine/services')
 const { normalizeStorage, installDefaults, chosenStorage } = require('../src/engine/storage')
 
@@ -119,7 +117,7 @@ test('a later install cannot change the storage choice', async () => {
 test('compose and Caddy accept file-server nodes', async () => {
   const dir = tempDir()
   const storage = { storage: 'node', fileServers: 2 }
-  const file = JSON.parse(composeFile({ safety: safetySettings(new Store(dir)), grant: await grant(dir), hosts: null,
+  const file = JSON.parse(composeFile({ grant: await grant(dir), hosts: null,
     urls: publicUrls(null), secret, storage }))
   assert.ok(file.services['file-server-1'])
   assert.match(caddyfile({ hosts: null, email: 'owner@example.com', passwordHash: 'hash', storage }), /reverse_proxy 127.0.0.1:8091 127.0.0.1:8092/)

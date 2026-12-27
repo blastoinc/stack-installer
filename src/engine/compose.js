@@ -38,11 +38,11 @@ http.createServer((req,res)=>{
 }).listen(Number(process.env.PORT||${fileServerPort + 1}),"0.0.0.0")`
 
 /** `mysql` is a server that the customer already has. It replaces the database container. */
-function composeFile({ grant, safety, hosts, ...options }) {
+function composeFile({ grant, hosts, ...options }) {
   const text = write('make.compose', {
     settings: settingsRequest({ ...options, grant, target: 'on-premise', local: !hosts }),
     images: strings(grant.release.images), hosts: strings(hosts),
-    safetyCore: strings(safety.core), safety: strings({ ...safety.vars, ...safety.secrets }), scripts: { heartbeat, fileServer },
+    scripts: { heartbeat, fileServer },
   })
   return JSON.stringify(JSON.parse(text), null, 2) + '\n'
 }

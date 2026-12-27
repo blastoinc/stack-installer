@@ -7,7 +7,7 @@ const { sha256 } = require('../src/engine/packages')
 const { Installer, services } = require('../src/engine')
 const { d1Tables, workerName } = require('../src/engine/services')
 
-const ids = [...services.map(({ id }) => id), 'core-safety']
+const ids = services.map(({ id }) => id)
 const permissionGroups = [
   { id: 'accounts', name: 'Account Settings Read' }, { id: 'workers', name: 'Workers Scripts Write' },
   { id: 'zones', name: 'Zone Read' }, { id: 'd1', name: 'D1 Write' },
@@ -248,8 +248,11 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
       if (route.endsWith('/hyperdrive/configs') && hyperdriveError)
         return json({ success: false, errors: [{ code: hyperdriveError, message: 'Refused' }] }, 400)
       if (route.endsWith('/hyperdrive/configs')) return reply({ id: 'hyperdrive-id' })
-      if (coreDomain && route.endsWith('/blasto-core-safety/domains/changeset'))
+      // `coreDomain` is the Worker that has the address of Core. It changes when the address moves.
+      const target = coreDomain && route.match(/scripts\/([\w-]+)\/domains\/(changeset|records)$/)
+      if (target?.[2] === 'changeset' && ['blasto-core', 'blasto-front'].includes(target[1]) && target[1] !== coreDomain.service)
         return reply({ updated: [{ modified: true, id: 'original' }] })
+      if (target?.[2] === 'records' && body.origins[0].hostname === coreDomain.hostname) coreDomain.service = target[1]
       if (route.endsWith('/workers/domains/records/original')) return reply(coreDomain)
       if (route.endsWith('/changeset')) return reply({ added: [], updated: [], conflicting: conflicts ? [{}] : [] })
       return reply({})

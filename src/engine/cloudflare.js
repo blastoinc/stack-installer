@@ -342,19 +342,20 @@ class Cloudflare {
     } finally { fs.rmSync(secretsFile, { force: true }) }
   }
 
-  /** Only transfer the installer's original Core hostname from its own Core Worker. */
-  async attach(accountId, id, hostname, zoneId, { migrateCore = false } = {}) {
+  /** Connects the address. It may move between the Workers of this install, and `moving` hears first which one had it. */
+  async attach(accountId, id, hostname, zoneId, moving) {
     const base = `/accounts/${accountId}/workers/scripts/${workerName(id)}/domains`
     const changes = await this.api('POST', base + '/changeset?replace_state=true', [{ hostname, zone_id: zoneId }])
     const moves = (changes.updated ?? []).filter(row => row.modified)
     const taken = () => new Stop('addressesTaken', { domain: hostname })
-    const change = write('judge.move', { id, migrateCore, blocked: Boolean(changes.conflicting?.length || changes.removed?.length),
-      moves: moves.map(row => row.id ?? '') })
+    const change = write('judge.move', { blocked: Boolean(changes.conflicting?.length || changes.removed?.length), moves: moves.map(row => row.id ?? '') })
     if (change === 'taken') throw taken()
     if (change === 'owner') {
       const current = await this.api('GET', `/accounts/${accountId}/workers/domains/records/${moves[0].id}`)
-      const saved = strings({ service: current.service, hostname: current.hostname, zone_id: current.zone_id })
-      if (!ask('judge.ownAddress', { saved, chosen: { hostname, zone: zoneId } })) throw taken()
+      const saved = strings({ hostname: current.hostname, zone_id: current.zone_id })
+      const created = this.store.state.deployed?.[current.service] === true
+      if (!ask('judge.ownAddress', { saved, chosen: strings({ hostname, zone: zoneId, created }) })) throw taken()
+      moving?.(current.service.slice(workerName('').length))
     }
     await this.api('PUT', base + '/records', ask('ask.address', strings({ hostname, zone: zoneId, moved: change === 'owner' })))
   }

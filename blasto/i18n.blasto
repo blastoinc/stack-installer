@@ -27,7 +27,6 @@ export function filledText(template: string, values: Map<string, string>): strin
 /// How a problem names the app it is about.
 /// The billing database belongs to the website, which is not one of the apps.
 export function problemApp(id: string): string {
-    if (id === "core-safety") { return id; }
     const name = appName(id);
     return name === "" ? "Blasto" : name;
 }

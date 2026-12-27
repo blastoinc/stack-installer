@@ -7,7 +7,6 @@ const { workerSettings, nodeSettings } = require('../src/engine/services')
 const { composeFile } = require('../src/engine/compose')
 const { workerConfig } = require('../src/engine/cloudflare')
 const { hostnames, publicUrls } = require('../src/engine/services')
-const { safetySettings } = require('../src/engine/core-safety')
 const { grant, tempDir } = require('./helpers')
 
 const code = expected => error => error.code === expected
@@ -115,7 +114,7 @@ test('on-premise Gmail writes SMTP settings and keeps the password out of the ex
   const access = await grant(dir)
   const email = normalize(gmail, { target: 'on-premise', domain: null })
   const file = JSON.parse(composeFile({
-    safety: safetySettings(new Store(dir)), grant: access, hosts: null, urls: publicUrls(null), secret, email,
+    grant: access, hosts: null, urls: publicUrls(null), secret, email,
   }).replaceAll('$$', '$'))
   assert.equal(file.services.core.environment.SMTP_HOST, 'smtp.gmail.com')
   assert.equal(file.services.core.environment.SMTP_USERNAME, gmail.user)

@@ -12,14 +12,13 @@ The user knows at most their domain. Never add a question for a key, token, conn
 - Report expected problems as `Stop` codes with one plain sentence in both languages. Spanish uses formal usted. No em dashes.
 - Blasto Node installs compute and AI workers. Refer to its app and its command line, and do not install it here.
 - Everything customers receive is compiled and minified production output: no raw source, source maps, tests or specs. This covers the installers (`scripts/bundle-app.js`) and the app packages (`scripts/build-release.js`). `scripts/verify-compiled.js` enforces it in CI. Never weaken or skip that check to make a build pass.
-- Always put [core-safety](https://github.com/blastoinc/core-safety) in front of every Blasto Core install, including retries and upgrades. Temporarily, by owner decision, it runs in `shadow` mode with fail mode `open` while false positives are tested. It logs what it would block and lets it pass, except child sexual abuse material, which is always blocked. Switch back in `blasto/install.blasto`. Keep Core private and route every caller through core-safety, including Command Center. Generate Ed25519 keys and require signed attestations. Never trust client-supplied `X-Core-Safety-*` headers or ask for signing keys.
 
 - Pull request builds stay unsigned. A signed installer build, every `v*` tag release and every stack package release must fail without their settings. Keep `scripts/signing.js`, `.github/workflows/package.yml`, `.github/workflows/stack-release.yml`, `.github/workflows/release.yml` and `docs/CODE_SIGNING.md` in step.
 - Update `docs/ACCOUNT_API.md` and `spec/service.blastospec` together with the wire contract. Keep `spec/i18n.blastospec` in step with the locale catalogs.
 
 ## Language Requirement (Blasto Only)
 
-- Installer business logic lives only in `blasto/*.blasto`: the app catalog, validation, settings, generated files, encryption choices, the core-safety policy, clients and roles in Core, and which problem a person is told about. It compiles to `generated/blasto/program.wasm`.
+- Installer business logic lives only in `blasto/*.blasto`: the app catalog, validation, settings, generated files, encryption choices, clients and roles in Core, and which problem a person is told about. It compiles to `generated/blasto/program.wasm`.
 - Do not write, port back or duplicate such logic in JavaScript or TypeScript, including for a quick fix.
 - JavaScript is allowed only where the module cannot run: files, processes, network and database connections, the clock, random keys, waiting and retrying, the order of those calls, command-line arguments, the Electron window, the programs that run inside containers and Workers (`src/engine/workers`, the two scripts in `src/engine/compose.js`), build scripts and tests.
 - `src/blasto-runtime.js` is the only way into the module. It passes JSON in memory. Never put secrets into its error texts.

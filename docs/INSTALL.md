@@ -94,22 +94,6 @@ If you chose **Set up later**, the setup lists inside the apps can still show an
 
 If you run the installer with `XAI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_KEY` in its environment, it supplies those keys to Core as shared defaults. Remove any keys you want to keep private from the installer's environment before starting. Keys saved in Core take priority.
 
-## Core-safety front door
-
-[core-safety](https://github.com/blastoinc/core-safety) is always on. Every request to Blasto Core goes through it. For now it runs in `shadow` mode with fail mode `open` while false positives are tested. It logs what it would block and lets it pass, except child sexual abuse material, which is always blocked. Core stays private and verifies each request with an Ed25519 public key. The installer generates the matching keys and reuses them on retries.
-
-To upgrade an older installation, run the installer again from the same account with your saved installer folder. Confirm the review screen to put core-safety in front of Core at the same address. Allow for a brief interruption during the switch. If the release lacks core-safety, the installer stops before creating databases.
-
-No settings are needed. Remove `BLASTO_CORE_SAFETY=0` or any settings that conflict with `CORE_SAFETY_MODE=shadow` and `CORE_SAFETY_FAIL_MODE=open` before starting the installer.
-
-### Cloudflare
-
-Choose Cloudflare and your domain as usual. Review Worker and AI usage charges under your Cloudflare plan before installing. The core-safety Worker gets the public Core address and calls the private Core Worker through a service binding. Keep using the displayed address for apps and Blasto Node.
-
-### On-premise with Docker
-
-Choose this computer or your team domain. On localhost, core-safety listens at `http://localhost:8765`. For a domain, Caddy forwards the Core hostname to core-safety on port 8765. Core listens only at `127.0.0.1:8766` inside Docker. Leave that port unpublished. Use the displayed Core address for every client.
-
 ## Update Blasto
 
 Open the installer on the computer you installed Blasto from. It shows your version and **Check for updates**. On the command line, run `blasto-stack update`. `blasto-stack update --check` only tells you whether there is a new version.

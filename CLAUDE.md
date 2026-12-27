@@ -8,8 +8,6 @@ The rules of the installer are written in [Blasto](https://github.com/blastoinc/
 
 After every change in `blasto/`, run `npm run build:blasto` and `npm run test:blasto` and commit `generated/blasto` with it. `npm run check` fails when they do not match.
 
-## Customer packages and core-safety
+## Customer packages
 
 Customer packages contain only compiled, minified output, with no raw source, source maps, tests or specs. CI enforces this with `scripts/verify-compiled.js`.
-
-Always put [core-safety](https://github.com/blastoinc/core-safety) in front of every Blasto Core install, including retries and upgrades. Use `enforce` mode and fail closed on content requests. Keep Core private and route every caller through core-safety, including Command Center. Generate Ed25519 keys and require signed attestations. Never trust client-supplied `X-Core-Safety-*` headers or ask for signing keys.

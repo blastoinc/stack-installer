@@ -39,7 +39,7 @@ test('Cloudflare moves to the next release after a backup, one app at a time', a
   const result = await installer.update()
   assert.equal(result.version, '1.1.0')
   assert.deepEqual(steps.filter(step => step.endsWith(':active')).map(step => step.split(':')[0]), installer.updateSteps())
-  assert.deepEqual(deploys(place), ['blasto-core', 'blasto-core-safety', 'blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-vibe',
+  assert.deepEqual(deploys(place), ['blasto-core', 'blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-vibe',
     'blasto-vibe-heartbeat', 'blasto-command-center'])
   // Each app passes its check before the next one is uploaded, and the databases were noted before the first upload.
   const { backup, phase } = installer.store.state.update
@@ -59,7 +59,7 @@ test('undo brings the previous version back and keeps what was saved since', asy
   place.requests.length = 0
   const result = await place.create().undo()
   assert.equal(result.version, '1.0.0')
-  for (const name of ['core', 'core-safety', ...apps.slice(1), 'vibe-heartbeat']) assert.equal(place.live['blasto-' + name], `blasto-${name}#1`)
+  for (const name of [...apps, 'vibe-heartbeat']) assert.equal(place.live['blasto-' + name], `blasto-${name}#1`)
   assert.ok(!place.requests.some(({ url }) => url.includes('time_travel/restore')))
   const again = place.create()
   assert.equal(again.updateStatus.undo, null)
@@ -428,7 +428,7 @@ test('only the package variant for the chosen database decides whether an update
 test('an install from before the choices for files and email is updated with the defaults of a repair', async () => {
   const place = await installed(server)
   const { store } = place.installer
-  const { storage, storageDir, fileServers, email, safetyMode, ...first } = store.state.install
+  const { storage, storageDir, fileServers, email, ...first } = store.state.install
   store.update({ install: first, emailDelivery: undefined })
   assert.equal((await place.create({ run: keepsCopies(place) }).update()).version, '1.1.0')
   store.reload()

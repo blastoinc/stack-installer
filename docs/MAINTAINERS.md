@@ -34,13 +34,13 @@ State lives in `~/.blasto/stack`. `state.json` records what was created, `secret
 1. Wrangler signs in through the browser. Cloudflare variables already set in the environment are ignored.
 2. Packages are downloaded and checked against their SHA-256.
 3. The database is created. For MySQL, `pscale` (a pinned download) signs in through the browser and creates a `PS_10` database billed to the Cloudflare account. Hyperdrive caching is off, because the apps must read their own writes. All apps share one database and one Hyperdrive configuration, since their table names differ. With **Use my own MySQL** there is no `pscale` step. Hyperdrive points at the customer's server, also without caching.
-4. Wrangler uploads each app and the installer connects its public address. Core goes first, with core-safety in front of it at the Core address, and receives the only owner account immediately. The installer registers the other apps there through core-safety, and opens each one as the owner once it runs. See [Shared sign-in](#shared-sign-in). If the customer left **Also connect Cloudflare to Blasto Core** on, the installer then saves a lasting Cloudflare token in Core with `GET` and `POST /api/connectors/accounts`, authorized by `CORE_API_TOKEN`. A Wrangler browser sign-in expires, so the installer creates a Cloudflare API token for the permissions this sign-in can use. If that sign-in cannot create tokens, the installer signs in with the Cloudflare tool, which can. Core needs `BLASTO_CONNECTOR_KEY`, which the installer generates once and keeps. A repair of an install from before this key sends the value of `CORE_SECRET_KEY` instead, because Core sealed saved sign-ins with it. A repair never sends `BLASTO_CONNECTOR_KEY` again when the Core Worker already has one, because the customer may have changed it. The Account ID is sent only when it is 32 hexadecimal characters. The installer records which Cloudflare permissions the sign-in can use. A missing permission or a refused Core request is a warning. The stack install still finishes. A repair does not replace a lasting Cloudflare connection already in Core, does not replace a connection the customer added, and does not restore one the customer disconnected. A repair does replace a short-lived sign-in that this installer saved earlier, and only when Core still has the same connection ID.
+4. Wrangler uploads each app and the installer connects its public address. Core goes first and receives the only owner account immediately. The installer registers the other apps there, and opens each one as the owner once it runs. See [Shared sign-in](#shared-sign-in). If the customer left **Also connect Cloudflare to Blasto Core** on, the installer then saves a lasting Cloudflare token in Core with `GET` and `POST /api/connectors/accounts`, authorized by `CORE_API_TOKEN`. A Wrangler browser sign-in expires, so the installer creates a Cloudflare API token for the permissions this sign-in can use. If that sign-in cannot create tokens, the installer signs in with the Cloudflare tool, which can. Core needs `BLASTO_CONNECTOR_KEY`, which the installer generates once and keeps. A repair of an install from before this key sends the value of `CORE_SECRET_KEY` instead, because Core sealed saved sign-ins with it. A repair never sends `BLASTO_CONNECTOR_KEY` again when the Core Worker already has one, because the customer may have changed it. The Account ID is sent only when it is 32 hexadecimal characters. The installer records which Cloudflare permissions the sign-in can use. A missing permission or a refused Core request is a warning. The stack install still finishes. A repair does not replace a lasting Cloudflare connection already in Core, does not replace a connection the customer added, and does not restore one the customer disconnected. A repair does replace a short-lived sign-in that this installer saved earlier, and only when Core still has the same connection ID.
 5. With D1, the installer reads the table names of each database and stops with `databaseIncomplete` if an app has not created its tables. Command Center creates them on its first signed-in request, so the installer opens `GET /api/home` as the owner first. A new app or table belongs in `d1Tables` in `blasto/catalog.blasto`.
 6. The final check runs. See below.
 
 A new install uses MySQL with Hyperdrive, files in R2, and leaves email for later unless Change or a command-line option picks something else.
 
-`wrangler deploy --domain` replaces existing DNS records without asking when it runs unattended. The installer attaches addresses through the API instead, with DNS replacement disabled.
+`wrangler deploy --domain` replaces existing DNS records without asking when it runs unattended. The installer attaches addresses through the API instead, with DNS replacement disabled. An address may move only between the Workers that this install created. An update records where the address of Core was, and going back returns it there before the older programs return.
 
 ### Companion Worker
 
@@ -70,7 +70,7 @@ Each person has one account, in Core. Core is an OpenID Connect provider and dec
 | `CORE_SSO_URL` | The public address of Core, which is also the issuer |
 | `CORE_SSO_CLIENT_ID` | `admin`, `bots`, `pulse`, `vibe` or `command-center` |
 | `CORE_SSO_CLIENT_SECRET` | `sso-<app>` in `secrets.json` |
-| `CORE` | Service binding to `blasto-core-safety`, only on Cloudflare. Never bind an app to `blasto-core` |
+| `CORE` | Service binding to `blasto-core`, only on Cloudflare |
 
 Older phone and desktop apps still send the email and password to the app, which lets Core check them. The step that links Bots and Pulse signs in this way.
 
@@ -136,18 +136,6 @@ The installer writes its own Compose file. The one in the Core repository passes
 
 Local disk is the default object store on your own server. Each app mounts `/data/objects`, or a folder the customer chose. No S3 or R2 account is required. On Cloudflare the default is R2. With the `node` backend the installer starts `file-server-1` and more nodes, and Caddy load balances `127.0.0.1:8090` across them. Apps receive `OBJECT_STORAGE_BACKEND`, and for local disk `OBJECT_STORAGE_PATH`.
 
-## Core-safety deployment
-
-[core-safety](https://github.com/blastoinc/core-safety) is always on in front of every Blasto Core install. The installer temporarily sets `CORE_SAFETY_MODE=shadow` and `CORE_SAFETY_FAIL_MODE=open` while false positives are tested. S1 still blocks. To switch back, change `gatewayMode` and `gatewayFailMode` in `blasto/install.blasto`. Supply matched artifacts through the [grant](ACCOUNT_API.md). Preserve the Workers AI binding in both compiled variants. The Docker image must provide a working classifier without customer configuration. With fail mode `open`, a missing classifier does not block content requests.
-
-The proxy must strip client `X-Core-Safety-*` headers and sign every upstream request, including health checks. Protect the installer directory and backups. The installer saves an Ed25519 private JWK in `secrets.json` and supplies it as `SIGNING_JWK` through a temporary Wrangler secrets file or private Compose configuration. Core receives the raw base64url public key in `BLASTO_CORE_SAFETY_PUBLIC_KEY` and requires verification with `BLASTO_CORE_SAFETY_REQUIRED=true`.
-
-**Placement.** On Cloudflare, only `blasto-core-safety` owns the Core hostname. Its `CORE_SERVICE` binding reaches `blasto-core` without a public route, preview or workers.dev address. Every other app, including Command Center, binds `CORE` to the proxy. Docker shares the gateway network. The proxy listens on port 8765 and uses `UPSTREAM_CORE_URL=http://127.0.0.1:8766`. Override Core's image command to keep it on loopback. Preserve public URLs for owner setup and all callers.
-
-**Upgrades and retries.** Back up state and secrets. Rerun the installer during a maintenance window. It moves older settings to the current mode, reuses the signing key if present and deploys Core before the proxy. Cloudflare transfers the saved hostname only after verifying the previous Worker, hostname and zone. Docker moves Core to loopback and gives the proxy the original port. Check that the public `/api/capabilities` works and an unsigned internal request returns 403.
-
-**Rollback.** Pause ingress, restore a compatible proxy and Core release with matching keys and bindings, then repeat both probes before reopening. Keep all direct routes closed.
-
 ## Email delivery
 
 `blasto/email.blasto` owns the providers, presets, settings and templates. `src/engine/email.js` keeps the choice and its secret. The app and the command line only ask and show. A guided install and `--yes` without `--email` store `later`, so an unattended install still finishes. `--email` accepts `later`, `cloudflare`, `gmail`, `microsoft`, `icloud` or `smtp`.
@@ -186,7 +174,7 @@ Host, port and database are fixed once an install has started. A changed user or
 
 `src/engine/update.js` moves a finished install to the next release and back. The rules are in `blasto/update.blasto`. An update is an install of the new release over the old one, with three additions: a signature check, a backup and a check of each app before the next one.
 
-1. **One release.** The apps are tested together, so they move together, in the install order. Core and core-safety go first because the others depend on them.
+1. **One release.** The apps are tested together, so they move together, in the install order. Core goes first because the others depend on it.
 2. **Signature.** Blasto signs the version, the package hashes and the image digests with Ed25519. The installer takes hashes and images only from the signed text. Without `releaseKey`, updates are refused and installs work as before. An older version is never installed, even when it is signed.
 3. **Download first.** All packages or images are there before anything stops.
 4. **Backup.** See the table. `update.phase` in `state.json` is `preparing` while a server is stopped for its backup, and `running` only when the backup is complete. The Compose files of the new release replace the old ones after that.

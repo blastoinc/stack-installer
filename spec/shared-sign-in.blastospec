@@ -81,7 +81,7 @@
   "settings": {
     "variables": ["CORE_SSO_URL", "CORE_SSO_CLIENT_ID"],
     "secrets": ["CORE_SSO_CLIENT_SECRET"],
-    "cloudflareBinding": { "binding": "CORE", "service": "blasto-core-safety" }
+    "cloudflareBinding": { "binding": "CORE", "service": "blasto-core" }
   },
   "exceptions": [
     { "app": "vibe", "when": "on-premise", "reason": "the Docker proxy does not forward sign-in cookies", "instead": "password at the gateway" },

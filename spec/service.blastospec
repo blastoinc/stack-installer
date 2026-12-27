@@ -14,7 +14,7 @@
     "storage": { "cloudflare": "r2", "on-premise": "local" },
     "email": "later",
     "change": ["database", "storage", "email"],
-    "gui": "Show effective defaults and safety summary; collapse optional changes. On completion show the desktop Node link before the optional command line."
+    "gui": "Show effective defaults; collapse optional changes. On completion show the desktop Node link before the optional command line."
   },
   "databases": {
     "options": ["mysql", "d1", "own-mysql"],
@@ -33,7 +33,7 @@
     "asksForCloudSignIn": false
   },
   "email": "spec/email.blastospec",
-  "installs": ["core", "core-safety", "admin", "bots", "pulse", "vibe", "command-center"],
+  "installs": ["core", "admin", "bots", "pulse", "vibe", "command-center"],
   "signIn": "spec/shared-sign-in.blastospec",
   "appLinks": {
     "all": ["CORE_URL", "VIBE_URL", "BOTS_URL", "PULSE_URL", "COMMAND_CENTER_URL"],
@@ -49,16 +49,9 @@
     "delivery": "Worker secrets or private Compose settings on the current run",
     "bots": "uses Core's AI key API"
   },
-  "coreSafety": {
-    "repository": "https://github.com/blastoinc/core-safety",
-    "enabledByDefault": true,
-    "required": true,
-    "requiredArtifact": "core-safety",
-    "attestation": { "algorithm": "Ed25519", "privateKey": "SIGNING_JWK" },
-    "defaults": { "CORE_SAFETY_MODE": "shadow", "CORE_SAFETY_FAIL_MODE": "open" },
-    "core": { "publicKey": "BLASTO_CORE_SAFETY_PUBLIC_KEY", "BLASTO_CORE_SAFETY_REQUIRED": "true" },
-    "cloudflare": { "publicWorker": "blasto-core-safety", "CORE_SERVICE": "blasto-core", "commandCenterCore": "blasto-core-safety", "publicCoreRoute": false },
-    "on-premise": { "proxyPort": 8765, "UPSTREAM_CORE_URL": "http://127.0.0.1:8766", "publishCorePort": false }
+  "core": {
+    "address": { "cloudflare": "Worker blasto-core", "on-premise": "Port 8765, published only by the gateway" },
+    "addressMoves": "Only between the Workers of the same install. Undoing an update moves it back first."
   },
   "account": {
     "server": "https://admin.blasto.dev",

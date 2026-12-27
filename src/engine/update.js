@@ -145,7 +145,9 @@ class Updates {
       // A new version that does not start within three minutes counts as broken.
       this.owners.attempts = 36
       await this.greet()
-      const steps = { prepare: work => this.prepare(work, confirm), passed: id => this.passed(id) }
+      const steps = { prepare: work => this.prepare(work, confirm), passed: id => this.passed(id),
+        // Written down before the address moves, so that the way back knows where it was.
+        moving: moved => this.record({ moved }) }
       this.changing = true
       try {
         const result = await this.installer.apply(this.installer.completed(state.install), grant, steps)
@@ -333,6 +335,9 @@ class Updates {
   async programsBack({ dir, workers }) {
     const { install } = this.store.state
     if (!cloudTarget(install.target)) return this.onpremise.startSaved(dir)
+    // The address goes back first. The Worker that had it before still runs.
+    const { moved } = this.store.state.update
+    if (moved) await this.cloudflare.attach(install.accountId, moved.from, moved.hostname, moved.zoneId)
     // Newest first, because the other apps rely on Core.
     for (const [name, version] of Object.entries(workers).reverse())
       if (await this.cloudflare.liveVersion(install.accountId, name) !== version) await this.cloudflare.rollBack(install.accountId, name, version)
