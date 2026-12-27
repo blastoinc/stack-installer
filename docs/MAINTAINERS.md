@@ -241,7 +241,7 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 
 ## Known limits
 
-- Customers cannot update until `releaseKey` is set and a signed release is published.
+- Customers cannot update until a signed release is published. Installers built before `releaseKey` was set refuse every update, so those customers need a new installer.
 - Customers cannot finish an install until the [sign-in service in Admin](https://github.com/blastoinc/admin/pull/9) is deployed and configured and a release is published there.
 - A license must include every app. Blasto Complete on the website does not include Command Center, so its customers would be told that their plan is not enough.
 - Admin returns no registry login, so on-premise images must be readable without one.
