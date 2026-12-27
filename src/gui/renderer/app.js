@@ -497,6 +497,7 @@ function finish(result) {
       open.setAttribute('aria-label', t('action.open') + ' ' + name)
       return el('li', {}, el('span', { className: 'grow' }, name, el('div', { className: 'url' }, url)), open)
     })), result.commandCenterClosed ? text('finish.commandCenter', {}, 'muted') : ''),
+    el('h2', {}, t('finish.apps')), text('finish.appsBody'), actions(button('finish.appsLink', () => call('open', 'apps'))),
     el('h2', {}, t('finish.node')), text('finish.nodeBody'),
     actions(button('finish.nodeLink', () => call('open', 'node'), 'primary'), button('action.back', async () => {
       await refreshed()
