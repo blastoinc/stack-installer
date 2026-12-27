@@ -89,7 +89,8 @@
     },
     "access": "Runs on the computer that installed the stack with the sign-in that is already there. Blasto gets no access."
   },
-  "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js" },
+  "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js",
+    "downloads": {"address": "https://downloads.blasto.dev/stack-installer/", "source": "published GitHub Release, signature and checksums verified", "versions": "v<version>/ is immutable", "latest": ["latest/Blasto-Stack-mac-arm64.dmg", "latest/Blasto-Stack-mac-x64.dmg", "latest/Blasto-Stack-windows-x64.exe", "latest/Blasto-Stack-linux-x64.AppImage", "latest/Blasto-Stack-linux-x64.deb"], "rule": "blasto.dev links to the names under latest/. Never rename them."} },
   "i18n": "spec/i18n.blastospec",
   "theme": "spec/theme.blastospec",
   "cloudflareCore": {

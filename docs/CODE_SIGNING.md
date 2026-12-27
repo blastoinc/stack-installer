@@ -127,36 +127,48 @@ The name in the certificate is public. Everyone who downloads the installer can 
 
 ## Give the installers to customers
 
-This repository is private. Customers cannot open its Actions artifacts or releases, so signed installers need a public place. Nothing publishes them automatically. **This download location does not exist yet.** The recommended setup is a separate Cloudflare R2 bucket at `downloads.blasto.dev`, linked from blasto.dev.
+This repository is private, so customers cannot open its GitHub Releases. Keep those releases as the internal record of what was built, signed and approved. Never put a GitHub token in a public link or in the app.
 
-### Set it up once
+Customers download from a public Cloudflare R2 bucket. [blasto.dev/download](https://blasto.dev/download/) links to it.
 
-1. In the Cloudflare account that has `blasto.dev`, open **R2** and create the bucket `blasto-downloads`. Use it only for public files. The app packages of Blasto Admin stay in their own private bucket.
-2. In the bucket, open **Settings → Custom Domains → Add** and enter `downloads.blasto.dev`. Leave the public `r2.dev` address off.
-3. Put the file `blasto-release-key.asc` on blasto.dev, not in the bucket. Someone who could replace a download then could not replace the key as well. Publish the fingerprint of `LINUX_GPG_FINGERPRINT` on the same page.
+| Part | Value |
+| --- | --- |
+| Bucket | `blasto-downloads`, used only for public files |
+| Address | `https://downloads.blasto.dev`, connected as the bucket's custom domain |
+| Current version | `/stack-installer/latest/` with `Blasto-Stack-mac-arm64.dmg`, `Blasto-Stack-mac-x64.dmg`, `Blasto-Stack-windows-x64.exe`, `Blasto-Stack-linux-x64.AppImage`, `Blasto-Stack-linux-x64.deb` |
+| Every version | `/stack-installer/v1.0.0/Blasto-Stack-1.0.0-mac-arm64.dmg` and so on, with `SHA256SUMS` and the signatures |
+
+The names under `latest/` stay the same for every version, so a new version needs no website change. Never rename them.
+
+### Set up once
+
+Create an R2 account token with **Object Read & Write** for the `blasto-downloads` bucket only. Store its two values in this repository as the secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. The Linux signing secrets must be set too.
+
+### Create the draft
+
+1. Run **Actions > Release** on the tag `v<version>`. Every platform must finish signed.
+2. Run **Actions > Draft release** on `main` with the number at the end of that run's address. It checks the Linux signatures, writes and signs `SHA256SUMS` for every file, and saves a draft release. It refuses unsigned runs and versions that already have a release.
+3. Install and test the packages from the draft, then publish the draft in GitHub. This is the approval.
 
 ### Publish a version
 
-1. Test the signed packages on each system. Install them the way a customer would, after downloading them in a browser.
-2. Put the `.dmg`, `.exe`, `.AppImage`, `.deb`, `.tgz`, `.asc`, `SHA256SUMS` and `SHA256SUMS.asc` files in one folder and upload them:
+Run **Actions > Publish download** on `main` and enter the version, such as `1.0.0`. The workflow:
 
-```sh
-version=1.0.0
-for file in Blasto-Stack-$version-* SHA256SUMS SHA256SUMS.asc blasto-*.tgz blasto-*.tgz.asc; do
-  npx wrangler r2 object put "blasto-downloads/stack/$version/$file" --file "$file" --remote \
-    --content-type application/octet-stream --cache-control "public, max-age=31536000, immutable"
-done
-```
+1. Downloads the files of the published release. It refuses a draft.
+2. Checks the signature of `SHA256SUMS` against `LINUX_GPG_FINGERPRINT` and every file against `SHA256SUMS`.
+3. Uploads the version to its own folder. A published version is never replaced with other files.
+4. Points the names under `latest/` to this version, checks that the public address serves them, and leaves `SHA256SUMS` next to them.
 
-3. Open one link in a private browser window, for example `https://downloads.blasto.dev/stack/1.0.0/<file name>`.
-4. Link the files from a download page on blasto.dev, one button per system: Mac with Apple chip (`arm64`), Mac with Intel chip (`x64`), Windows and Linux. The page belongs to the website repository. The README and the installation guide can then point to it.
+To go back, run the workflow again with the earlier version. Correct a faulty release with a higher version. To withdraw a version, go back first, then delete its folder and purge it from the Cloudflare cache.
 
-Never replace a file of a published version. Raise the version in `package.json` instead and keep the previous version available. To withdraw a version, remove its links first, then its files, and purge them from the Cloudflare cache.
+The app does not update itself. `.blockmap` and `latest*.yml` files are not uploaded.
+
+The app packages (`.tgz`) stay in the private storage of Blasto Admin.
 
 ### What becomes public
 
 - Anyone can download and open the installer, including people without an account. It installs nothing until they sign in with a Blasto account that has a license.
-- The packages contain the readable source code of the installer. They contain no credentials.
+- The packages contain compiled, minified code and no credentials.
 
 ### Show Linux customers how to verify
 
@@ -166,7 +178,7 @@ gpg --import blasto-release-key.asc
 gpg --fingerprint
 gpg --verify SHA256SUMS.asc SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-gpg --verify Blasto-Stack-1.0.0-<type>.deb.asc Blasto-Stack-1.0.0-<type>.deb
+gpg --verify Blasto-Stack-1.0.0-linux-amd64.deb.asc Blasto-Stack-1.0.0-linux-amd64.deb
 ```
 
 The result must say `Good signature`. Compare the fingerprint with the one on the download page, so customers can confirm it is the Blasto key.
