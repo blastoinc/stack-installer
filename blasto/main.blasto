@@ -636,16 +636,16 @@ test(versionRefused("updateUndone") === true);
 test(versionRefused("dockerStopped") === false);
 test(dataVolumes(["gateway-data", "mysql-data", "core-data"]).items.join(",") === "mysql-data,core-data");
 
-// Core-safety is never optional
+// Core-safety is always installed. Screening is paused in shadow mode
 function safety(name: string, value: string): string {
     const env = new Map<string, string>();
     env.set(name, value);
     return safetyMode(env);
 }
-test(safetyMode(new Map<string, string>()) === "{\"mode\":\"enforce\"}");
+test(safetyMode(new Map<string, string>()) === "{\"mode\":\"shadow\"}");
 test(safety("BLASTO_CORE_SAFETY", "0") === "{\"problem\":\"safetyConfig\"}");
-test(safety("CORE_SAFETY_MODE", "shadow") === "{\"problem\":\"safetyConfig\"}");
-test(safety("CORE_SAFETY_FAIL_MODE", "open") === "{\"problem\":\"safetyConfig\"}");
+test(safety("CORE_SAFETY_MODE", "enforce") === "{\"problem\":\"safetyConfig\"}");
+test(safety("CORE_SAFETY_FAIL_MODE", "closed") === "{\"problem\":\"safetyConfig\"}");
 test(safetySettings("private", "public").includes("\"BLASTO_CORE_SAFETY_REQUIRED\":\"true\"") === true);
 test(safetySettings("private", "public").includes("\"core\":{\"BLASTO_CORE_SAFETY_PUBLIC_KEY\":\"private\"") === false);
 

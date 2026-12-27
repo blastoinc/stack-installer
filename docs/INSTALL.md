@@ -96,11 +96,11 @@ If you run the installer with `XAI_API_KEY`, `OPENAI_API_KEY` or `ANTHROPIC_API_
 
 ## Core-safety front door
 
-[core-safety](https://github.com/blastoinc/core-safety) is always on. Every request to Blasto Core goes through it in `enforce` mode. It blocks harmful content and refuses content requests when screening is unavailable. Core stays private and verifies each request with an Ed25519 public key. The installer generates the matching keys and reuses them on retries.
+[core-safety](https://github.com/blastoinc/core-safety) is always on. Every request to Blasto Core goes through it. For now it runs in `shadow` mode with fail mode `open` while false positives are tested. It logs what it would block and lets it pass, except child sexual abuse material, which is always blocked. Core stays private and verifies each request with an Ed25519 public key. The installer generates the matching keys and reuses them on retries.
 
 To upgrade an older installation, run the installer again from the same account with your saved installer folder. Confirm the review screen to put core-safety in front of Core at the same address. Allow for a brief interruption during the switch. If the release lacks core-safety, the installer stops before creating databases.
 
-No settings are needed. Remove `BLASTO_CORE_SAFETY=0` or any settings that conflict with `CORE_SAFETY_MODE=enforce` and `CORE_SAFETY_FAIL_MODE=closed` before starting the installer.
+No settings are needed. Remove `BLASTO_CORE_SAFETY=0` or any settings that conflict with `CORE_SAFETY_MODE=shadow` and `CORE_SAFETY_FAIL_MODE=open` before starting the installer.
 
 ### Cloudflare
 
