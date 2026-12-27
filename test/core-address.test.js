@@ -54,7 +54,7 @@ test('missing artifacts and Worker conflicts stop before provisioning', async ()
   const { installer, requests, release } = await setup()
   delete release.images.core
   delete release.packages.core
-  for (const choice of [local, cloud]) await assert.rejects(installer.install(choice), { code: 'packageMissing' })
+  for (const choice of [local, cloud]) await assert.rejects(installer.install(choice), { code: 'packageMissing', vars: { app: 'core' } })
   assert.ok(!requests.some(({ method }) => method === 'POST'))
   const conflict = await setup({ scripts: ['blasto-core'] })
   await assert.rejects(conflict.installer.check(cloud), { code: 'appExists' })

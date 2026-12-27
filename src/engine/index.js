@@ -238,8 +238,7 @@ class Installer {
   checked(grant, target, { signed = Boolean(this.releaseKey) && !this.account.grant } = {}) {
     const release = signed ? trustedRelease(grant.release, target, this.releaseKey) : grant.release
     const parts = target === 'cloudflare' ? release.packages : release.images
-    const missing = workers.find(id => !parts?.[id])
-    if (missing) throw new Stop('packageMissing', { app: missing })
+    ask('judge.parts', { items: Object.keys(parts ?? {}).filter(id => parts[id]) })
     return { ...grant, release }
   }
 

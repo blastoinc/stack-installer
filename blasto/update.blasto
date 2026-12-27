@@ -1,4 +1,4 @@
-import { textField, record, stop } from "./json.blasto";
+import { textField, record, stop, missing } from "./json.blasto";
 import { Names, digits, only, word } from "./text.blasto";
 import { appIds, d1Tables } from "./catalog.blasto";
 import { requiredArtifacts } from "./install.blasto";
@@ -40,6 +40,14 @@ export function releaseChecked(input: ReleaseIn): string {
         if (!(cloud ? sha256(item) : pinned(item))) { return stop("releaseIncomplete"); }
     }
     return record([textField("version", statement.version)]);
+}
+
+/// A release that nobody signed, as in a local file, must still hold every part. `parts` names what it has.
+export function partsChecked(parts: string[]): string {
+    for (const id of requiredArtifacts().items) {
+        if (!parts.includes(id)) { return missing(id); }
+    }
+    return "true";
 }
 
 export function versionPart(version: string, at: u32): i64 {
