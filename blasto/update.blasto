@@ -15,7 +15,7 @@ export function releaseSchema(): string { return "blasto.stack.release.v1"; }
 
 /// The public key that every release must be signed with, as base64 of its SPKI form. Without one, installs work as before
 /// and updates are refused, because an update runs without anybody looking at it.
-export function releaseKey(): string { return ""; }
+export function releaseKey(): string { return "MCowBQYDK2VwAyEAGKgdVxPMCR6rFWLuPFp6K4sHW+fGlGzTUihsl26zz94="; }
 
 /// Three numbers, as in 1.12.0.
 export function versionValid(version: string): boolean {
