@@ -2,7 +2,7 @@ const readline = require('node:readline/promises')
 const { Writable } = require('node:stream')
 const { spawn } = require('node:child_process')
 const { parseArgs } = require('node:util')
-const { Installer, Stop, services, targets, databases, storages, emailProviders } = require('../engine')
+const { Installer, Stop, cloudSignup, services, targets, databases, storages, emailProviders } = require('../engine')
 const { fields, defaults } = require('../engine/email')
 const { DemoInstaller } = require('../engine/demo')
 const { Agent } = require('../engine/agent')
@@ -132,7 +132,9 @@ async function gather({ ui, t, installer, options }) {
   const target = options.target ?? (options.local ? 'on-premise' : await ui.pick(t('place.title'), [
     { value: 'cloudflare', label: `${t('place.cloudflare')} (${t('place.recommended')})`, hint: t('place.cloudflareHint') },
     { value: 'on-premise', label: t('place.on-premise'), hint: t('place.on-premiseHint') },
+    { value: 'cloud', label: t('place.cloud'), hint: t('place.cloudHint') },
   ]))
+  if (target === 'cloud') return { target }
   const choice = { target, domain: options.domain ?? null }
   if (target === 'cloudflare') {
     const { accounts } = await installer.connectCloudflare()
@@ -294,7 +296,9 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
         !['on', 'off', undefined].includes(positionals[1]) ||
         !['install', 'show', 'update', 'undo', 'agent', undefined].includes(positionals[0]) ||
         values.check && positionals[0] !== 'update' ||
-        values.target && !targets.includes(values.target) || values.database && !databases.includes(values.database) ||
+        values.target === 'cloud' && ((positionals[0] && positionals[0] !== 'install') ||
+          Object.keys(values).some(key => !['target', 'language', 'demo', 'yes', 'help', 'version'].includes(key))) ||
+        values.target && values.target !== 'cloud' && !targets.includes(values.target) || values.database && !databases.includes(values.database) ||
         values.storage && !storages.includes(values.storage) ||
         values.email && !emailProviders.includes(values.email) ||
         values.local && (values.domain || values.target === 'cloudflare')) throw Error()
@@ -308,6 +312,13 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
   if (values.help) { output.write(t('cli.usage') + '\n'); return 0 }
   if (values.version) { output.write(require('../../package.json').version + '\n'); return 0 }
 
+  function useCloud() {
+    const url = cloudSignup(code)
+    output.write(t('place.cloudNext') + '\n  ' + url + '\n')
+    if (!values.demo) open(url)
+    return 0
+  }
+  if (values.target === 'cloud') return useCloud()
   if (positionals[0] === 'agent' && !positionals[1] && !values.demo) {
     await new Agent().run()
     return 0
@@ -344,6 +355,7 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     const { email } = await installer.signIn(language(values.language ?? env.LANG))
     ui.print('\n' + t('place.signedIn', { email }))
     const choice = await gather({ ui, t, installer, options: values })
+    if (choice.target === 'cloud') return useCloud()
     const { urls } = await installer.check(choice)
     ui.print('\n' + t('review.title'))
     ui.print(`  ${t('review.place')}: ${t('place.' + choice.target)}`)

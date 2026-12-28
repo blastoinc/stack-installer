@@ -1,5 +1,7 @@
 # Blasto Stack Installer
 
+Select **Blasto Cloud** or run `blasto-stack --target cloud` to check pilot access in your browser. Blasto manages hosting for a base fee plus a fee per paid user. Your address looks like `acme.core.blasto.dev`. The installer makes no changes to your computer. The remaining steps apply to installations you operate yourself.
+
 Installs the whole Blasto stack: Core, Admin, Bots, Pulse, Vibe and Command Center, plus the billing table used by the website. It runs as an app with windows or on the command line. Both install on Cloudflare or on your own computer or server.
 
 You sign in with your browser and choose where Blasto runs. The installer uses MySQL, files in Cloudflare R2 on Cloudflare or on local disk on your own server, and leaves email for later. Change any of those on the review screen before you install. The most you need to know is your domain name. The installer creates and stores every password and key itself. If you choose a MySQL server you already have, it asks for that server's sign-in. If you choose Gmail, Microsoft 365, Apple iCloud, custom SMTP, or Cloudflare Email Sending on your own computer or server, it asks for that mail sign-in and never shows it again.

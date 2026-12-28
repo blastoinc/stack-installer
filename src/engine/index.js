@@ -1,6 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const { ask, strings, constants } = require('../blasto-runtime')
+const { ask, write, strings, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 const { Store, readablePassword, writePrivate } = require('./store')
 const { createRunner, aiKeyNames } = require('./run')
@@ -423,4 +423,6 @@ class Installer {
   }
 }
 
-module.exports = { Installer, Stop, normalizeDomain, targets, databases, storages, emailProviders, services, installDefaults }
+// A browser handoff, never a provisioning target or a value written to state.
+const cloudSignup = lang => write('text.cloudSignup', lang)
+module.exports = { Installer, Stop, cloudSignup, normalizeDomain, targets, databases, storages, emailProviders, services, installDefaults }
