@@ -105,7 +105,7 @@ test('the workflow passes every setting and the guide explains it', () => {
   assert.doesNotMatch(tagged, /environment:/)
   assert.match(ci, /default: true/)
   assert.match(ci, /sign: false/)
-  assert.match(tagged, /^on:\n  workflow_dispatch:/m)
+  assert.match(tagged, /^on:\r?\n  workflow_dispatch:/m)
   assert.match(tagged, /sign: true/)
   assert.match(read('docs/SIGNING.md'), /CODE_SIGNING\.md/)
 })

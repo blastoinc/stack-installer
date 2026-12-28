@@ -10,6 +10,23 @@ const code = expected => error => error.code === expected
 const failed = (expected, app) => error => error.code === expected && error.vars.app === app
 const appDeploys = commands => commands.filter(({ args, config }) => args[0] === 'deploy' && config.name !== 'blasto-vibe-heartbeat')
 
+test('the owner sign-in check keeps Core authorization parameters in the query', async () => {
+  const requests = []
+  const owners = new Owners({ fetch: async (url, options) => {
+    requests.push(new Request(url, options))
+    return json({})
+  } })
+  const origin = 'https://acme.core.blasto.dev'
+  await owners.request(origin, '/authorize?client_id=vibe&state=example')
+  await owners.request(origin, '/auth/logout', { body: {} })
+  const [authorize, logout] = requests
+  assert.equal(authorize.method, 'GET')
+  assert.equal(authorize.headers.has('Content-Type'), false)
+  assert.equal(new URL(authorize.url).searchParams.get('client_id'), 'vibe')
+  assert.equal(logout.headers.get('Content-Type'), 'application/json')
+  assert.deepEqual(await logout.json(), {})
+})
+
 test('Cloudflare with D1 installs every app without asking anything', async () => {
   const { create, commands, requests, questions, steps } = await world()
   const installer = create()

@@ -101,6 +101,7 @@ function welcome() {
   show(() => [
     heading('welcome.title'), text('welcome.body'), text('welcome.need'),
     actions(button('action.start', signIn, 'primary'),
+      !info.saved && button('place.cloud', () => useCloud(welcome)),
       info.finished && button('action.showSignIn', async () => finish(await call('result')))),
     info.update ? [updateCard(), remoteCard()] : el('div', { className: 'card' }, text('welcome.noAccount'), button('action.signUp', () => call('open', 'signUp'))),
   ])
@@ -196,14 +197,25 @@ function browserScreen({ service, code, canOpen }) {
   ], service === 'blasto' ? 0 : state.installing ? 2 : 1)
 }
 
+async function useCloud(back) {
+  const url = await call('cloudSignup')
+  show(() => [
+    heading('place.cloud'), text('place.cloudHint'), text('place.cloudNext'),
+    el('p', { className: 'code' }, url),
+    actions(button('action.openAgain', () => useCloud(back), 'primary'), button('action.back', back)),
+  ])
+}
+
 function place() {
   show(() => [
     heading('place.title'), text('place.signedIn', { email: state.user.email }, 'muted'),
     options('target', [
       { value: 'cloudflare', label: t('place.cloudflare'), hint: t('place.cloudflareHint'), tag: t('place.recommended') },
       { value: 'on-premise', label: t('place.on-premise'), hint: t('place.on-premiseHint') },
+      { value: 'cloud', label: t('place.cloud'), hint: t('place.cloudHint') },
     ], state.choice.target),
     actions(button('action.continue', () => {
+      if (picked('target') === 'cloud') return useCloud(place)
       state.choice = { target: picked('target') }
       return state.choice.target === 'cloudflare' ? cloudflare() : audience()
     }, 'primary')),

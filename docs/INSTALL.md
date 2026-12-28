@@ -1,5 +1,7 @@
 # Install Blasto
 
+Select **Blasto Cloud** or run `blasto-stack --target cloud` to check pilot access in your browser. Blasto manages hosting for a base fee plus a fee per paid user. Your address looks like `acme.core.blasto.dev`. The installer makes no changes to your computer. The remaining steps apply to installations you operate yourself.
+
 ## 1. Get an account
 
 Go to [blasto.dev](https://blasto.dev). Request early access, or sign up with your invite code. You need this account once, to sign in to the installer.
