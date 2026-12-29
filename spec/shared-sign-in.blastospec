@@ -93,7 +93,7 @@
     "GET /api/users/owner in Core returns a nonempty email",
     "the owner can sign in to Core",
     "GET /api/auth/session of each app reports sso_enabled true and sso_login_url /api/auth/sso/login",
-    "the sign-in address of each app leads to /authorize in Core with its client_id and redirect_uri in the query. Send Content-Type application/json only with a JSON body",
+    "the sign-in address of each app leads to /authorize in Core with its client_id and redirect_uri",
     "the owner arrives in each app with the session of Core"
   ],
   "problems": { "sharedSignIn": "ssoFailed", "ownerNotCreated": "ownerFailed", "ownerRefusedOrUnfinished": "verifyFailed" }

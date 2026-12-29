@@ -2,7 +2,7 @@ const { app, BrowserWindow, clipboard, dialog, ipcMain, nativeTheme, session, sh
 const fs = require('node:fs')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
-const { Installer, services, cloudSignup } = require('../engine')
+const { Installer, services } = require('../engine')
 const { DemoInstaller } = require('../engine/demo')
 const { Agent } = require('../engine/agent')
 const { Background } = require('../engine/background')
@@ -98,11 +98,6 @@ const handlers = {
   },
   theme: value => saveTheme(value),
   signIn: () => installer.signIn(lang),
-  async cloudSignup() {
-    const url = cloudSignup(lang)
-    if (!demo) await shell.openExternal(url).catch(() => {})
-    return url
-  },
   connectCloudflare: change => installer.connectCloudflare({ change: change === true }),
   domains: accountId => installer.domains(String(accountId)),
   connectMysql: details => installer.connectMysql(details),

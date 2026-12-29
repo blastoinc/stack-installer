@@ -8,12 +8,6 @@
   "platforms": ["macOS", "Windows", "Linux"],
   "modes": ["gui", "cli"],
   "targets": ["cloudflare", "on-premise"],
-  "managedHandoff": {
-    "choice": "cloud",
-    "en": "https://blasto.dev/signup/?hosting=cloud",
-    "es": "https://blasto.dev/es/signup/?hosting=cloud",
-    "behavior": "Open browser signup only. Never install, store state, provision, collect a domain or charge. In demo mode only display the link."
-  },
   "steps": ["account", "place", "install"],
   "defaults": {
     "database": "mysql",

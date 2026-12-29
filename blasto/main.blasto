@@ -10,7 +10,7 @@ import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSup
 import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, recoverable, ssoLogin, ssoReturn } from "./owners.blasto";
 import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
-import { cloudSignup, domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid } from "./install.blasto";
+import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid } from "./install.blasto";
 import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, savedConnection, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
@@ -33,7 +33,6 @@ function main(op: string, input: string): void {
 /// The input is one plain text.
 function plain(op: string, input: string): void {
     if (op === "text.serviceStatus") { console.log(serviceStatus(input)); }
-    if (op === "text.cloudSignup") { console.log(cloudSignup(input)); }
     if (op === "text.language") { console.log(language(input)); }
     if (op === "text.problemApp") { console.log(problemApp(input)); }
     if (op === "text.task") { console.log(taskText(input)); }
@@ -711,7 +710,3 @@ test(connectorSecret("").size === 0);
 test((connectorSecret("key").get("BLASTO_CONNECTOR_KEY") ?? "") === "key");
 test(node("core", "BLASTO_CONNECTOR_KEY") === "connectorKey$");
 test(workerSettings(settings("cloudflare", "https://core.example.com")).includes("\"BLASTO_CONNECTOR_KEY\":\"connectorKey$\"") === true);
-
-test(cloudSignup("en") === "https://blasto.dev/signup/?hosting=cloud");
-test(cloudSignup("es") === "https://blasto.dev/es/signup/?hosting=cloud");
-test(cloudSignup("elsewhere") === cloudSignup("en"));

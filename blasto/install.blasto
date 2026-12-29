@@ -69,9 +69,3 @@ export function domainPointed(address: string, answers: string[]): string {
 export function packageValid(schema: string, id: string, wanted: string): boolean {
     return schema === "blasto.stack.package.v1" && id === wanted;
 }
-
-/// Managed workspaces never enter the two local install targets.
-export function cloudSignup(lang: string): string {
-    const prefix = lang === "es" ? "/es" : "";
-    return "https://blasto.dev" + prefix + "/signup/?hosting=cloud";
-}
