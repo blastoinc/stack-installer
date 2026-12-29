@@ -26,8 +26,7 @@ class Owners {
   async request(url, path, { body, method = body ? 'POST' : 'GET', cookie, authorization } = {}) {
     const response = await this.fetch(url + path, {
       method, redirect: 'manual', signal: AbortSignal.timeout(30000),
-      headers: { Accept: 'application/json', Origin: url, ...(body && { 'Content-Type': 'application/json' }),
-        ...(cookie && { Cookie: cookie }),
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json', Origin: url, ...(cookie && { Cookie: cookie }),
         ...(authorization && { Authorization: authorization }) },
       body: body && JSON.stringify(body),
     })

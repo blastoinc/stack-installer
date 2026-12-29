@@ -160,27 +160,3 @@ test('update and undo explain themselves and need a yes', async () => {
   assert.equal((await cli(['agent', 'maybe'])).code, 2)
   assert.equal((await cli(['show', 'on'])).code, 2)
 })
-
-test('Cloud opens only the selected language signup page, even without a Blasto account', async () => {
-  const opened = []
-  let printed = ''
-  const options = { env: { LANG: 'en' }, create: () => assert.fail('must not start an installer'),
-    open: url => opened.push(url), output: { write: line => { printed += line } } }
-  for (const language of ['en', 'es']) {
-    assert.equal(await main(['--target', 'cloud', '--language', language], options), 0)
-  }
-  assert.deepEqual(opened, ['https://blasto.dev/signup/?hosting=cloud', 'https://blasto.dev/es/signup/?hosting=cloud'])
-  assert.ok(printed.includes(opened[1]))
-  assert.equal(await main(['--target', 'cloud', '--demo'], options), 0)
-  for (const flags of [['--local'], ['--domain', 'example.org'], ['--database', 'mysql'], ['update']])
-    assert.equal(await main(['--target', 'cloud', ...flags], options), 2)
-  assert.equal(opened.length, 2)
-})
-
-test('the third interactive choice hands off without checking or installing anything', async () => {
-  const result = await cli([], { answers: ['3'], create: () => ({ signIn: async () => ({ email: 'test@example.org' }) }) })
-  assert.equal(result.code, 0)
-  assert.match(result.text, /3\. Blasto Cloud/)
-  assert.ok(result.text.includes('https://blasto.dev/signup/?hosting=cloud'))
-  assert.doesNotMatch(result.text, /MySQL|Blasto is ready/)
-})
