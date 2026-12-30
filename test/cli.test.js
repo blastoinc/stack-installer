@@ -5,6 +5,8 @@ const { main } = require('../src/cli')
 const { DemoInstaller } = require('../src/engine/demo')
 const { world } = require('./helpers')
 
+const owner = 'owner@example.com'
+
 async function cli(args, { answers, create = ui => new DemoInstaller({ ui, speed: 0 }) } = {}) {
   const input = new PassThrough(), output = new PassThrough()
   let text = ''
@@ -21,7 +23,7 @@ async function cli(args, { answers, create = ui => new DemoInstaller({ ui, speed
 }
 
 test('guided install with default answers uses Cloudflare and MySQL', async () => {
-  const { code, text, answers } = await cli([], { answers: ['', '', '', '', 'y', 'y'] })
+  const { code, text, answers } = await cli([], { answers: [owner, '', '', '', '', 'y', 'y'] })
   assert.equal(code, 0)
   assert.deepEqual(answers, [])
   assert.match(text, /MySQL with Hyperdrive/)
@@ -38,9 +40,10 @@ test('guided install with default answers uses Cloudflare and MySQL', async () =
 })
 
 test('guided on-premise install asks for nothing but the domain', async () => {
-  const { code, text } = await cli([], { answers: ['2', '2', 'https://www.example.org', '', 'y'] })
+  const { code, text } = await cli([], { answers: [owner, '2', '2', 'https://www.example.org', '', 'y'] })
   assert.equal(code, 0)
-  assert.match(text, /https:\/\/admin\.example\.org/)
+  assert.match(text, /https:\/\/bots\.example\.org/)
+  assert.doesNotMatch(text, /admin/i)
   assert.match(text, /https:\/\/command\.example\.org\n/)
   assert.doesNotMatch(text, /without your own domain/)
 })
@@ -48,20 +51,20 @@ test('guided on-premise install asks for nothing but the domain', async () => {
 const own = ['db.example.com', '', 'blasto', 'app', 'p@ss:w0rd']
 
 test('the customer\'s own MySQL server is asked for only when chosen', async () => {
-  const { code, text, answers } = await cli([], { answers: ['', '', '', '2', '3', ...own, '', 'y'] })
+  const { code, text, answers } = await cli([], { answers: [owner, '', '', '', '2', '3', ...own, '', 'y'] })
   assert.equal(code, 0, text)
   assert.deepEqual(answers, [])
   assert.match(text, /3\. Use my own MySQL/)
   assert.match(text, /MySQL at db\.example\.com, port 3306, database blasto/)
   assert.ok(!text.includes('p@ss:w0rd'))
-  assert.doesNotMatch((await cli([], { answers: ['', '', '', '', 'y', 'y'] })).text, /Server address/)
+  assert.doesNotMatch((await cli([], { answers: [owner, '', '', '', '', 'y', 'y'] })).text, /Server address/)
 })
 
 test('wrong MySQL details can be corrected, and a changed password later too', async () => {
   let accepted = 'p@ss:w0rd'
   const { create } = await world({ mysql: ({ password }) => password !== accepted && { code: 'ER_ACCESS_DENIED_ERROR', errno: 1045 } })
   const make = ui => create({ ui: { ...ui, browser() {} } })
-  const args = ['--target', 'cloudflare', '--domain', 'example.com', '--database', 'own-mysql', '--yes']
+  const args = ['--target', 'cloudflare', '--domain', 'example.com', '--database', 'own-mysql', '--yes', '--owner', owner]
   const first = await cli(args, { create: make, answers: [...own.slice(0, 4), 'wrong', '', '', '', '', accepted] })
   assert.equal(first.code, 0, first.text)
   assert.match(first.text, /did not accept the username or password/)
@@ -73,13 +76,13 @@ test('wrong MySQL details can be corrected, and a changed password later too', a
 })
 
 test('the MySQL password needs a terminal', async () => {
-  const { code, text } = await cli(['--local', '--database', 'own-mysql', '--yes'])
+  const { code, text } = await cli(['--local', '--database', 'own-mysql', '--yes', '--owner', owner])
   assert.equal(code, 2)
   assert.match(text, /needs an answer/)
 })
 
 test('options replace the questions', async () => {
-  const { code, text } = await cli(['--local', '--database', 'd1', '--yes', '--language', 'es'])
+  const { code, text } = await cli(['--local', '--database', 'd1', '--yes', '--language', 'es', '--owner', owner])
   assert.equal(code, 0)
   assert.match(text, /Blasto está listo/)
   assert.match(text, /http:\/\/localhost:8765/)
@@ -88,22 +91,43 @@ test('options replace the questions', async () => {
 })
 
 test('costs need an answer even with --yes', async () => {
-  const { code, text } = await cli(['--target', 'cloudflare', '--domain', 'example.com', '--database', 'mysql', '--yes'])
+  const { code, text } = await cli(['--target', 'cloudflare', '--domain', 'example.com', '--database', 'mysql', '--yes', '--owner', owner])
   assert.equal(code, 2)
   assert.match(text, /needs an answer/)
+})
+
+test('the owner is asked for once, and a wrong address can be corrected', async () => {
+  const { create } = await world()
+  const make = ui => create({ ui })
+  const args = ['--target', 'cloudflare', '--domain', 'example.com', '--database', 'd1', '--yes']
+  const first = await cli(args, { create: make, answers: ['me', 'a{b@example.com', ' Owner@Example.com '] })
+  assert.equal(first.code, 0, first.text)
+  assert.deepEqual(first.answers, [])
+  assert.equal(first.text.match(/does not look like an email address/g).length, 2)
+  assert.match(first.text, /Owner: owner@example\.com/)
+  assert.match(first.text, /Blasto is free/)
+  // The repair keeps the owner, whatever somebody passes.
+  const again = await cli([...args, '--owner', 'other@example.com'], { create: make })
+  assert.equal(again.code, 0, again.text)
+  assert.match(again.text, /Email or username: owner@example\.com/)
+  const wrong = await cli(['--local', '--yes', '--owner', 'nobody'])
+  assert.equal(wrong.code, 1)
+  assert.match(wrong.text, /does not look like an email address/)
+  const missing = await cli(['--local', '--yes'])
+  assert.equal(missing.code, 2)
 })
 
 test('wrong options and expected problems return clear messages', async () => {
   for (const args of [['--database', 'oracle'], ['--storage', 'disk'], ['--email', 'outlook'], ['--nope'], ['remove'], ['--local', '--domain', 'example.com']])
     assert.equal((await cli(args)).code, 2)
-  const { code, text } = await cli(['--target', 'cloudflare', '--domain', 'nope', '--database', 'd1', '--yes'])
+  const { code, text } = await cli(['--target', 'cloudflare', '--domain', 'nope', '--database', 'd1', '--yes', '--owner', owner])
   assert.equal(code, 1)
   assert.match(text, /does not look like a domain/)
 })
 
 test('Gmail details stay hidden and the install can use them', async () => {
   const { code, text, answers } = await cli(['--local', '--database', 'd1', '--email', 'gmail'], {
-    answers: ['mail@example.com', 'gmail-app-password', '', '', 'y'],
+    answers: [owner, 'mail@example.com', 'gmail-app-password', '', '', 'y'],
   })
   assert.equal(code, 0, text)
   assert.deepEqual(answers, [])
@@ -115,7 +139,7 @@ test('Gmail details stay hidden and the install can use them', async () => {
 test('self-hosted Cloudflare email uses the signed-in account and hides the sending secret', async () => {
   const { create, commands } = await world()
   const { code, text, answers } = await cli(['--local', '--database', 'mysql', '--email', 'cloudflare'], {
-    create: ui => create({ ui }), answers: ['from@example.com', 'sending-secret', '', 'y'],
+    create: ui => create({ ui }), answers: [owner, 'from@example.com', 'sending-secret', '', 'y'],
   })
   assert.equal(code, 0, text)
   assert.deepEqual(answers, [])
@@ -127,7 +151,7 @@ test('self-hosted Cloudflare email uses the signed-in account and hides the send
 test('the real engine runs through the CLI and show repeats the sign-in', async () => {
   const { create } = await world()
   const make = ui => create({ ui })
-  const args = ['--target', 'cloudflare', '--domain', 'example.com', '--database', 'd1', '--yes']
+  const args = ['--target', 'cloudflare', '--domain', 'example.com', '--database', 'd1', '--yes', '--owner', owner]
   const first = await cli(args, { create: make })
   assert.equal(first.code, 0, first.text)
   const password = first.text.match(/Password: (\S+)/)[1]

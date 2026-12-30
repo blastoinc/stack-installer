@@ -50,12 +50,12 @@ jobs:
           mkdir release
           find artifacts -type f -exec mv -n -t release {} +
           echo "VERSION=$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
-      - name: Check the packages and sign the checksums of every file
+      - name: Check the packages, copy them to their fixed names and sign the checksums of every file
         env:
           LINUX_GPG_PRIVATE_KEY: ${{ secrets.LINUX_GPG_PRIVATE_KEY }}
           LINUX_GPG_PASSPHRASE: ${{ secrets.LINUX_GPG_PASSPHRASE }}
           LINUX_GPG_FINGERPRINT: ${{ secrets.LINUX_GPG_FINGERPRINT || vars.LINUX_GPG_FINGERPRINT }}
-        run: node scripts/publish-downloads.js checksums release "$VERSION"
+        run: node scripts/release-files.js checksums release "$VERSION"
       - name: Save the packages in a draft release
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,21 +1,20 @@
 import { field, textField, record, stop } from "./json.blasto";
 import { Names, percent, units, hostLike, controlled, spaced } from "./text.blasto";
-import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady, appIds } from "./catalog.blasto";
+import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady, appIds, leftAlone } from "./catalog.blasto";
 import { StorageIn, fileServerIds, storageChoice, objectVars, objectSecrets } from "./storage.blasto";
-import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress } from "./email.blasto";
+import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress, ownerEmail } from "./email.blasto";
 import { Server, SettingsIn, secretNames, heartbeatTokens, workerVars, workerSettings, nodeSettings, nodeEnvironment } from "./settings.blasto";
 import { ComposeIn, GatewayIn, composeFile, caddyfile, initSql } from "./compose.blasto";
 import { WorkerIn, CompanionIn, AddressChange, workerConfig, companionConfig, reservedWorkers, zoneFor, addressesTaken, addressChange, ownAddress, addressRequest, hyperdriveConfig, d1Policy } from "./cloudflare.blasto";
 import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSupported, loopback } from "./mysql.blasto";
 import { managedCommand } from "./planetscale.blasto";
 import { Client, RegisterIn, OwnerIn, Progress, serviceStatus, displayName, nativeClients, registrations, nativeClientsReady, ownerUpdate, setupFinished, recoverable, ssoLogin, ssoReturn } from "./owners.blasto";
-import { Download, Grant, checkedGrant, grantValid, signInHost, signInAnswer, grantAnswer } from "./account.blasto";
 import { domainChoice, installDefaults, chosenStorage, installSteps, sameInstall, gatewayPorts, domainPointed, packageValid } from "./install.blasto";
 import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccountId, scopeNames, scopeRoute, activeScopes, hasCloudflare, savedConnection, connectPlan, connectorRequest, connectStatus, lastingSignIn, signInSecret, permissionName, tokenPolicies, tokenName } from "./connectors.blasto";
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { AgentIn, agentAction, requestDone, agentProblem, lookProblem, agentStop, versionRefused } from "./agent.blasto";
-import { Statement, ReleaseIn, mayUpdate, mayUndo, updateProblem, healthy, releaseKey, releaseSchema, releaseChecked, partsChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes } from "./update.blasto";
+import { Statement, ReleaseIn, manifestUrl, packageUrl, manifestAnswer, mayInstall, mayUpdate, mayUndo, updateProblem, healthy, releaseKey, releaseSchema, releaseChecked, partsChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes } from "./update.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
 import { StatusIn, ConnectorIn, TokenPolicyIn } from "./connectors.blasto";
@@ -54,7 +53,9 @@ function plain(op: string, input: string): void {
     if (op === "text.fileServers") {
         if (const count = u32(input)) { console.log(JSON.stringify(fileServerIds(count).items)); } else { console.log("[]"); }
     }
-    if (op === "text.initSql") { console.log(initSql(input)); }
+    if (op === "text.initSql") { console.log(initSql()); }
+    if (op === "text.ownerEmail") { console.log(ownerEmail(input)); }
+    if (op === "text.manifest") { console.log(manifestAnswer(input)); }
     if (op === "text.accountId") { console.log(cloudflareAccountId(input)); }
     if (op === "text.connectPlan") {
         const request: Map<string, string> = JSON.parse(input);
@@ -110,11 +111,7 @@ function ask(op: string, input: string): void {
         console.log(addressRequest(part(request, "hostname"), part(request, "zone"), part(request, "moved") === "true"));
     }
     if (op === "ask.d1Policy") { console.log(d1Policy(part(request, "account"), part(request, "group"))); }
-    if (op === "ask.signInHost") { console.log(signInHost(part(request, "host"), part(request, "server")).toString()); }
-    if (op === "ask.signIn") {
-        console.log(signInAnswer(part(request, "status"), part(request, "token") === "true", part(request, "error")));
-    }
-    if (op === "ask.grant") { console.log(grantAnswer(part(request, "status"), part(request, "error"))); }
+    if (op === "ask.packageUrl") { console.log(packageUrl(part(request, "version"), part(request, "id"))); }
     if (op === "ask.package") {
         console.log(packageValid(part(request, "schema"), part(request, "id"), part(request, "wanted")).toString());
     }
@@ -245,10 +242,6 @@ function judge(op: string, input: string): void {
         const request: Pair = JSON.parse(input);
         console.log(sameInstall(request.saved, request.chosen).toString());
     }
-    if (op === "judge.grant") {
-        const grant: Grant = JSON.parse(input);
-        console.log(checkedGrant(grant));
-    }
     if (op === "judge.release") {
         const release: ReleaseIn = JSON.parse(input);
         console.log(releaseChecked(release));
@@ -260,6 +253,10 @@ function judge(op: string, input: string): void {
     if (op === "judge.mayUpdate") {
         const request: Map<string, string> = JSON.parse(input);
         console.log(mayUpdate(part(request, "interrupted") === "true", part(request, "version"), part(request, "offered")));
+    }
+    if (op === "judge.mayInstall") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(mayInstall(part(request, "version"), part(request, "offered")));
     }
     if (op === "judge.mayUndo") {
         const request: Map<string, string> = JSON.parse(input);
@@ -327,13 +324,13 @@ test(spaced("a\nb") === true);
 test(spaced("ab") === false);
 
 // The apps and their addresses
-test(byApp(hostnames("example.com", "")).startsWith("{\"core\":\"core.example.com\",\"admin\":\"admin.example.com\"") === true);
+test(byApp(hostnames("example.com", "")).startsWith("{\"core\":\"core.example.com\",\"bots\":\"bots.example.com\"") === true);
 test((hostnames("example.com", "blasto-").get("command-center") ?? "") === "blasto-command.example.com");
 test((publicUrls(new Map<string, string>()).get("vibe") ?? "") === "http://localhost:8085");
 test((publicUrls(hostnames("example.com", "")).get("vibe") ?? "") === "https://vibe.example.com");
-test(ssoApps("cloudflare", "https://core.example.com").items.join(",") === "admin,bots,pulse,vibe,command-center");
-test(ssoApps("on-premise", "https://core.example.com").items.join(",") === "admin,bots,pulse,command-center");
-test(ssoApps("on-premise", "http://localhost:8765").items.join(",") === "admin,bots,pulse");
+test(ssoApps("cloudflare", "https://core.example.com").items.join(",") === "bots,pulse,vibe,command-center");
+test(ssoApps("on-premise", "https://core.example.com").items.join(",") === "bots,pulse,command-center");
+test(ssoApps("on-premise", "http://localhost:8765").items.join(",") === "bots,pulse");
 test(tablesReady("core", ["x_state", "x_checkpoints", "x_health"]) === true);
 test(tablesReady("core", ["x_state", "x_checkpoints"]) === false);
 test(tablesReady("vibe", ["my_vibe_documents", "vibe_document_parts"]) === false);
@@ -368,6 +365,10 @@ test(emailAddress(" Me@Example.com ") === "me@example.com");
 test(emailAddress("me@example") === "");
 test(emailAddress("a@b@c.de") === "");
 test(emailAddress("a b@c.de") === "");
+test(ownerEmail(" Me+blasto@Example.com ") === "{\"email\":\"me+blasto@example.com\"}");
+test(ownerEmail("me") === "{\"problem\":\"ownerEmail\"}");
+test(ownerEmail("a{b@example.com") === "{\"problem\":\"ownerEmail\"}");
+test(ownerEmail("a\"b@example.com") === "{\"problem\":\"ownerEmail\"}");
 test(mailResult("later", "", "") === "{\"provider\":\"later\"}");
 test(mailResult("gmail", "", "app password").includes("\"host\":\"smtp.gmail.com\",\"port\":587,\"secure\":false") === true);
 test(mailResult("gmail", "", "") === "{\"problem\":\"emailPassword\"}");
@@ -377,18 +378,11 @@ test(mailResult("cloudflare", "", "") === "{\"problem\":\"emailDetails\"}");
 test(mailResult("pigeon", "", "") === "{\"problem\":\"emailDetails\"}");
 test(mailTemplate(mail("gmail", "587", "never-shown")).includes("never-shown") === false);
 
-test(serviceStatus("402") === "{\"problem\":\"licenseRefused\"}");
 test(serviceStatus("503") === "{\"problem\":\"serviceUnavailable\"}");
 test(serviceStatus("500") === "true");
-test(checkedGrant({ tenant: " tenant-1 ", texts: ["a"], https: true, local: false, packages: [], images: [] }) === "{\"tenant_id\":\"tenant-1\"}");
-test(checkedGrant({ tenant: " ", texts: ["a"], https: true, local: false, packages: [], images: [] }) === "{}");
 
 // Settings
 function settings(target: string, core: string): SettingsIn {
-    const license = new Map<string, string>();
-    license.set("key", "license");
-    if (target === "cloudflare") { license.set("tenant_id", "tenant-1"); }
-    license.set("server", "https://admin.blasto.dev");
     const secrets = new Map<string, string>();
     for (const name of secretNames(target, core, "node", false).items) { secrets.set(name, name + "$"); }
     const keys = new Map<string, string>();
@@ -396,7 +390,7 @@ function settings(target: string, core: string): SettingsIn {
     const urls = core.startsWith("https:") ? publicUrls(hostnames("example.com", "")) : publicUrls(new Map<string, string>());
     const none = new Map<string, string>();
     return {
-        target: target, database: "hyperdrive", local: !core.startsWith("https:"), accountId: "account", license: license, urls: urls,
+        target: target, database: "hyperdrive", local: !core.startsWith("https:"), accountId: "account", tenant: target === "cloudflare" ? "tenant-1" : "", urls: urls,
         secrets: secrets, aiKeys: keys, storage: { storage: "node", dir: "", servers: "2" }, cloud: none, mail: mail("", "", ""),
         mysql: { host: "", port: "", database: "", user: "", password: "", encryption: "", address: "", ca: false }, d1: none
     };
@@ -404,15 +398,21 @@ function settings(target: string, core: string): SettingsIn {
 function node(id: string, name: string): string {
     return nodeEnvironment(id, settings("on-premise", "http://localhost:8765")).get(name) ?? "";
 }
-test(node("bots", "BLASTO_ADMIN_URL") === "https://admin.blasto.dev");
-test(node("vibe", "BLASTO_ADMIN_URL") === "https://admin.blasto.dev");
-test(node("bots", "LICENSE_TENANT_ID") === "");
-function botVars(): Map<string, string> {
-    const input = settings("cloudflare", "https://core.example.com");
-    return workerVars("bots", input);
+function cloudVar(id: string, name: string): string {
+    return workerVars(id, settings("cloudflare", "https://core.example.com")).get(name) ?? "";
 }
-test((botVars().get("BLASTO_ADMIN_URL") ?? "") === "https://admin.blasto.dev");
-test((botVars().get("LICENSE_TENANT_ID") ?? "") === "tenant-1");
+test(cloudVar("core", "LICENSE_TENANT_ID") === "tenant-1");
+test(cloudVar("bots", "LICENSE_TENANT_ID") === "");
+test(cloudVar("command-center", "LICENSE_TENANT_ID") === "");
+test(node("core", "LICENSE_TENANT_ID") === "");
+test(node("bots", "BLASTO_SETUP_CODE") === "setupCode$");
+test(node("pulse", "BLASTO_SETUP_CODE") === "setupCode$");
+test(node("core", "BLASTO_SETUP_CODE") === "");
+test(node("vibe", "BLASTO_SETUP_CODE") === "");
+test(workerSettings(settings("cloudflare", "https://core.example.com")).split("\"BLASTO_SETUP_CODE\":\"setupCode$\"").length === 3);
+test(workerSettings(settings("cloudflare", "https://core.example.com")).includes("ADMIN") === false);
+test(nodeSettings(settings("on-premise", "http://localhost:8765")).includes("ADMIN") === false);
+test(nodeSettings(settings("on-premise", "http://localhost:8765")).includes("LICENSE") === false);
 test(node("core", "CORE_API_TOKEN") === "coreToken$");
 test(node("vibe", "VIBE_CORE_TOKEN") === "coreToken$");
 test(node("core", "OPENAI_API_KEY") === "ai");
@@ -420,7 +420,7 @@ test(node("bots", "OPENAI_API_KEY") === "");
 test(node("command-center", "CORE_API_TOKEN") === "");
 test(node("command-center", "CORE_SSO_CLIENT_SECRET") === "");
 test(node("pulse", "CORE_SSO_CLIENT_SECRET") === "sso-pulse$");
-test(node("admin", "DATABASE_URL") === "mysql://blasto:mysql%24@mysql:3306/admin?allowPublicKeyRetrieval=true");
+test(node("vibe", "VIBE_DATABASE_URL") === "mysql://blasto:mysql%24@mysql:3306/vibe?allowPublicKeyRetrieval=true");
 test(workerSettings(settings("cloudflare", "https://core.example.com")).includes("\"secrets\":{\"VIBE_WORKER_TOKEN\":\"vibeWorkerToken$\",\"VIBE_CORE_TOKEN\":\"coreToken$\",\"VIBE_BOTS_TOKEN\":\"vibeBotsToken$\"}") === true);
 
 // Docker files
@@ -501,55 +501,41 @@ test(versionSupported("5.7.44") === false);
 test(versionSupported("11.4.2-MariaDB") === false);
 
 // Accounts in Core
-test(displayName(["", "x".repeat(101)], "ann@example.com") === "ann");
-test(displayName([" Ann "], "a@b.co") === "Ann");
+test(displayName("ann@example.com") === "ann");
+test(displayName("x".repeat(101) + "@example.com") === "Blasto");
 function registered(saved: Client[]): string {
-    return registrations({ apps: ["admin"], urls: publicUrls(hostnames("example.com", "")), saved: saved });
+    return registrations({ apps: ["bots"], urls: publicUrls(hostnames("example.com", "")), saved: saved });
 }
 function renamed(): string {
-    return registered([{ client_id: "admin", app: "", name: "Ours", public: false, redirect_uris: ["https://extra.example.com/cb"],
+    return registered([{ client_id: "bots", app: "", name: "Ours", public: false, redirect_uris: ["https://extra.example.com/cb"],
         post_logout_redirect_uris: [], backchannel_logout_uri: "" }]);
 }
 test(renamed().includes("\"name\":\"Ours\"") === true);
 test(renamed().includes("https:\\/\\/extra.example.com\\/cb") === true);
-test(renamed().startsWith("[{\"secret\":\"sso-admin\"") === true);
+test(renamed().startsWith("[{\"secret\":\"sso-bots\"") === true);
 test(renamed().includes("{\"secret\":\"\",\"client\":{\"client_id\":\"vibe-desktop\"") === true);
 test(nativeClients().items.length === 8);
 test(nativeClients().items.every(client => client.public) === true);
 test(nativeClientsReady(["vibe-desktop"]) === false);
-test(setupFinished({ app: "core", steps: ["owner", "storage"], checklist: [], authenticated: false, answered: true }) === true);
-test(setupFinished({ app: "bots", steps: ["owner", "storage"], checklist: [], authenticated: false, answered: true }) === false);
+test(setupFinished({ app: "core", steps: ["owner", "storage"], checklist: [], answered: true }) === true);
+test(setupFinished({ app: "bots", steps: ["owner", "storage"], checklist: [], answered: true }) === false);
 
+test(appIds().items.every(id => !leftAlone().items.includes(id)) === true);
 test(recoverable().items.every(id => appIds().items.includes(id)) === true);
 
-// License, release and domain
-function grant(sha256: string, https: boolean, file: boolean, local: boolean): boolean {
-    return grantValid({ tenant: "", texts: ["a"], https: true, local: local, packages: [{ https: https, file: file, sha256: sha256 }], images: ["reg/core:1"] });
-}
-test(grant("0a".repeat(32), true, false, false) === true);
-test(grant("0a".repeat(32), false, true, true) === true);
-test(grant("0a".repeat(32), false, true, false) === false);
-test(grant("0A".repeat(32), true, false, false) === false);
-test(grant("0a", true, false, false) === false);
-test(signInHost("admin.blasto.dev", "other.example") === true);
-test(signInHost("evilblasto.dev", "other.example") === false);
-test(signInAnswer("400", false, "slow_down") === "slower");
-test(signInAnswer("500", false, "") === "accountResponse");
-test(grantAnswer("401", "") === "signInFirst");
-test(grantAnswer("200", "") === "");
-test(grantAnswer("403", "no_license") === "noLicense");
+// Domain and steps
 test(domainChoice("www.example.com") === "{\"domain\":\"example.com\"}");
 test(domainChoice("localhost") === "{\"problem\":\"domainInvalid\"}");
 test(domainChoice("1.2.3.4") === "{\"problem\":\"domainInvalid\"}");
 test(domainPointed("1.1.1.1", ["1.1.1.1 2.2.2.2", "1.1.1.1"]) === "{\"pointed\":true,\"type\":\"A\"}");
 test(domainPointed("::1", ["::1", ""]) === "{\"pointed\":false,\"type\":\"AAAA\"}");
-test(installSteps("on-premise").items.join(",") === "database,start,core,admin,bots,pulse,vibe,command-center,verify");
+test(installSteps("on-premise").items.join(",") === "database,start,core,bots,pulse,vibe,command-center,verify");
 
 // Updates
 function release(target: string, version: string, signed: boolean, missing: string): string {
     const packages = new Map<string, string>();
     const images = new Map<string, string>();
-    for (const id of ["core", "admin", "bots", "pulse", "vibe", "command-center"]) {
+    for (const id of ["core", "bots", "pulse", "vibe", "command-center"]) {
         if (id !== missing) {
             packages.set(id, "0a".repeat(32));
             images.set(id, "registry/" + id + "@sha256:" + "0a".repeat(32));
@@ -564,8 +550,17 @@ test(release("cloudflare", "1.1.0", false, "") === "{\"problem\":\"releaseUnsign
 test(release("cloudflare", "1.0.9", true, "") === "{\"problem\":\"releaseUnsigned\"}");
 test(release("cloudflare", "1.1.0", true, "core") === "{\"problem\":\"releaseIncomplete\"}");
 test(release("on-premise", "1.1.0", true, "vibe") === "{\"problem\":\"releaseIncomplete\"}");
-test(partsChecked(["core", "admin", "bots", "pulse", "vibe", "command-center", "other"]) === "true");
-test(partsChecked(["admin", "bots", "pulse", "vibe", "command-center"]) === "{\"problem\":\"packageMissing\",\"app\":\"core\"}");
+test(partsChecked(["core", "bots", "pulse", "vibe", "command-center", "other"]) === "true");
+test(partsChecked(["bots", "pulse", "vibe", "command-center"]) === "{\"problem\":\"packageMissing\",\"app\":\"core\"}");
+test(manifestUrl() === "https://github.com/blastoinc/stack-installer/releases/download/stack/release.json");
+test(packageUrl("1.1.0", "core") === "https://github.com/blastoinc/stack-installer/releases/download/stack-v1.1.0/blasto-core-1.1.0.tgz");
+test(manifestAnswer("200") === "true");
+test(manifestAnswer("404") === "{\"problem\":\"releaseUnavailable\"}");
+test(manifestAnswer("") === "{\"problem\":\"releaseOffline\"}");
+test(mayInstall("", "1.0.0") === "true");
+test(mayInstall("1.1.0", "1.1.0") === "true");
+test(mayInstall("1.1.0", "1.2.0") === "true");
+test(mayInstall("1.1.0", "1.0.9") === "{\"problem\":\"releaseOlder\"}");
 test(pinned("registry/core:1") === false);
 test(pinned("registry:5000/core:1@sha256:" + "0a".repeat(32)) === true);
 test(pinned("$(id)@sha256:" + "0a".repeat(32)) === false);
@@ -597,8 +592,10 @@ test(healthy(200, false, false) === true);
 test(healthy(200, true, false) === false);
 test(healthy(401, false, true) === true);
 test(healthy(401, false, false) === false);
+test(healthy(402, false, false) === true);
+test(healthy(402, true, false) === false);
 test(healthy(503, false, true) === false);
-test(updateSteps().items.join(",") === "download,backup,core,admin,bots,pulse,vibe,command-center,verify");
+test(updateSteps().items.join(",") === "download,backup,core,bots,pulse,vibe,command-center,verify");
 test(undoSteps().items.join(",") === "restore");
 test(appTables("core", ["shop_state", "a_state", "a_health", "a_checkpoints", "orders"]).items.join(",") === "a_state,a_checkpoints,a_health");
 test(appTables("core", ["shop_state"]).items.length === 0);
@@ -635,8 +632,8 @@ test(agentProblem("mysqlLogin") === "agentSignIn");
 test(agentProblem("updateUndone") === "updateUndone");
 test(agentProblem("toolFailed") === "failed");
 test(agentProblem("") === "");
-test(lookProblem("licenseRefused") === "agentSignIn");
-test(lookProblem("accountOffline") === "");
+test(lookProblem("cloudflareSignIn") === "agentSignIn");
+test(lookProblem("releaseOffline") === "");
 test(agentStop("empty") === "{\"problem\":\"nothingInstalled\"}");
 test(agentStop("running") === "{\"problem\":\"updateBusy\"}");
 test(agentStop("place") === "{\"problem\":\"agentPlace\"}");
@@ -657,7 +654,7 @@ function sentence(template: string): string {
 }
 test(sentence("Open {app} at {url}.") === "Open {b} at .");
 test(sentence("{a b} {}") === "{a b} {}");
-test(problemApp("website") === "Blasto");
+test(problemApp("") === "Blasto");
 test(problemApp("core") === "Blasto Core");
 
 // Cloudflare in Core

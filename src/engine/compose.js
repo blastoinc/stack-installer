@@ -1,10 +1,6 @@
-const fs = require('node:fs')
-const path = require('node:path')
 const { write, strings } = require('../blasto-runtime')
 const { settingsRequest } = require('./services')
 const { fileServerPort, objectPath, storageIn } = require('./storage')
-
-const billing = fs.readFileSync(path.join(__dirname, 'sql/billing.mysql.sql'), 'utf8')
 
 // blasto/compose.blasto writes the files. These two programs run in Node inside the containers, so they stay JavaScript.
 
@@ -38,10 +34,10 @@ http.createServer((req,res)=>{
 }).listen(Number(process.env.PORT||${fileServerPort + 1}),"0.0.0.0")`
 
 /** `mysql` is a server that the customer already has. It replaces the database container. */
-function composeFile({ grant, hosts, ...options }) {
+function composeFile({ images, hosts, ...options }) {
   const text = write('make.compose', {
-    settings: settingsRequest({ ...options, grant, target: 'on-premise', local: !hosts }),
-    images: strings(grant.release.images), hosts: strings(hosts),
+    settings: settingsRequest({ ...options, target: 'on-premise', local: !hosts }),
+    images: strings(images), hosts: strings(hosts),
     scripts: { heartbeat, fileServer },
   })
   return JSON.stringify(JSON.parse(text), null, 2) + '\n'
@@ -50,6 +46,6 @@ function composeFile({ grant, hosts, ...options }) {
 const caddyfile = ({ hosts, email, passwordHash, storage }) =>
   write('make.caddyfile', { hosts: strings(hosts), email, passwordHash, storage: storageIn(storage) })
 
-const initSql = () => write('text.initSql', billing)
+const initSql = () => write('text.initSql')
 
 module.exports = { composeFile, caddyfile, initSql }

@@ -7,10 +7,11 @@ const { workerSettings, nodeSettings } = require('../src/engine/services')
 const { composeFile } = require('../src/engine/compose')
 const { workerConfig } = require('../src/engine/cloudflare')
 const { hostnames, publicUrls } = require('../src/engine/services')
-const { grant, tempDir } = require('./helpers')
+const { ids, tempDir } = require('./helpers')
 
 const code = expected => error => error.code === expected
 const secret = name => name + '$ecret'
+const images = Object.fromEntries(ids.map(id => [id, `ghcr.io/blastoinc/${id}:1.0.0`]))
 const gmail = {
   provider: 'gmail', user: 'mail@example.com', password: 'gmail-app-password', from: 'noreply@example.com',
 }
@@ -80,15 +81,14 @@ test('saved email secrets stay out of state.json and the public choice', () => {
   assert.equal(email.current.password, gmail.password)
 })
 
-test('all six apps receive the Cloudflare email binding or self-hosted account and sender settings', async () => {
+test('all five apps receive the Cloudflare email binding or self-hosted account and sender settings', async () => {
   const dir = tempDir()
-  const access = await grant(dir)
   const urls = publicUrls(hostnames('example.com'))
   const email = { provider: 'cloudflare', from: 'noreply@example.com', fromName: 'Example', replyTo: 'help@example.com' }
-  const cloud = workerSettings({ grant: access, database: 'd1', urls, secret, email })
+  const cloud = workerSettings({ database: 'd1', urls, secret, email })
   const delivery = { ...email, emailSecret: 'cf-email-secret' }
-  const node = nodeSettings({ grant: access, urls: publicUrls(null), secret, local: true, email: delivery, accountId: 'account-1' })
-  assert.deepEqual(mailApps, ['admin', 'core', 'bots', 'pulse', 'vibe', 'command-center'])
+  const node = nodeSettings({ urls: publicUrls(null), secret, local: true, email: delivery, accountId: 'account-1' })
+  assert.deepEqual(mailApps, ['core', 'bots', 'pulse', 'vibe', 'command-center'])
   for (const id of mailApps) {
     const config = workerConfig({
       id, accountId: '0'.repeat(32), variant: { dir: 'd1', main: 'index.js',
@@ -110,16 +110,14 @@ test('all six apps receive the Cloudflare email binding or self-hosted account a
 })
 
 test('on-premise Gmail writes SMTP settings and keeps the password out of the example file', async () => {
-  const dir = tempDir()
-  const access = await grant(dir)
   const email = normalize(gmail, { target: 'on-premise', domain: null })
   const file = JSON.parse(composeFile({
-    grant: access, hosts: null, urls: publicUrls(null), secret, email,
+    images, hosts: null, urls: publicUrls(null), secret, email,
   }).replaceAll('$$', '$'))
   assert.equal(file.services.core.environment.SMTP_HOST, 'smtp.gmail.com')
   assert.equal(file.services.core.environment.SMTP_USERNAME, gmail.user)
   assert.equal(file.services.core.environment.APP_PASSWORD, gmail.password)
-  for (const id of ['admin', 'bots', 'pulse']) {
+  for (const id of ['bots', 'pulse']) {
     const env = file.services[id].environment
     assert.equal(env.SMTP_PORT, '465')
     assert.equal(env.SMTP_SECURE, 'true')
@@ -151,7 +149,7 @@ test('Core gets its own SMTP provider and credential names on both targets', () 
 
 test('STARTTLS settings do not prevent implicit TLS apps from starting', () => {
   const email = normalize({ ...gmail, provider: 'microsoft' })
-  for (const id of ['admin', 'bots', 'pulse']) {
+  for (const id of ['bots', 'pulse']) {
     const { vars, secrets } = appEmail(email, { id, target: 'on-premise' })
     assert.equal(vars.EMAIL_FROM, gmail.from)
     assert.equal(vars.SMTP_HOST, undefined)

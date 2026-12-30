@@ -9,7 +9,7 @@ const { Stop } = require('./stop')
 const { writePrivate } = require('./store')
 const { toolEnv } = require('./run')
 const { composeFile, caddyfile, initSql } = require('./compose')
-const { services, hostnames, dockerHost } = require('./services')
+const { hostnames, dockerHost } = require('./services')
 const { template } = require('./email')
 const { prepareConnectorKey } = require('./connectors')
 
@@ -90,7 +90,7 @@ class OnPremise {
     return hosts
   }
 
-  /** Keys that only the environment of the install had, read back from the apps that run now. */
+  /** Settings that only the environment of the install had, read back from the apps that run now. */
   installedKeys(names) {
     const file = this.store.path('server', 'compose.json')
     if (!fs.existsSync(file)) return {}
@@ -101,14 +101,16 @@ class OnPremise {
     return Object.fromEntries(keys)
   }
 
+  /** One setting of the Core that runs now: '' when it has none, and undefined when there is no Core yet. */
+  setting(name) {
+    if (fs.existsSync(this.store.path('server', 'compose.json'))) return this.installedKeys([name])[name] ?? ''
+  }
+
   compose(args, options, file = this.store.path('server', 'compose.json')) {
     return this.run('docker', ['compose', '--file', file, ...args], options)
   }
 
-  async start({ grant, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, before }) {
-    const missing = services.find(({ id }) => !grant.release.images?.[id])
-    if (missing) throw new Stop('packageMissing', { app: missing.id })
-    const { registry } = grant.release
+  async start({ images, tenant, hosts, urls, email, password, d1, mysql, storage, delivery, accountId, aiKeys, before }) {
     prepareConnectorKey(this.store)
     const secret = name => this.store.secret(name)
     if (!this.store.secrets.vibeHash) {
@@ -117,12 +119,12 @@ class OnPremise {
       if (!hash) throw new Stop('toolFailed', { tool: 'docker' })
       this.store.secret('vibeHash', () => hash)
     }
-    const compose = composeFile({ grant, hosts, urls, secret, d1, mysql, storage, email: delivery, accountId, aiKeys })
+    const compose = composeFile({ images, tenant, hosts, urls, secret, d1, mysql, storage, email: delivery, accountId, aiKeys })
     if (before) {
       // The running files stay as they are until every image is here and the backup is complete.
       const next = this.store.path('next.json')
       writePrivate(next, compose)
-      try { await this.pull(registry, next) } finally { fs.rmSync(next, { force: true }) }
+      try { await this.pull(next) } finally { fs.rmSync(next, { force: true }) }
       await before()
     }
     writePrivate(this.store.path('server', 'compose.json'), compose)
@@ -136,21 +138,18 @@ class OnPremise {
     }
     if (!mysql) publish('init.sql', initSql())
     if (mysql?.ca) publish('mysql-ca.pem', mysql.ca)
-    if (!before) await this.pull(registry)
+    if (!before) await this.pull()
     this.store.update({ started: true })
     await this.up()
   }
 
-  async pull(registry, file) {
-    if (registry) {
-      this.remember(registry.password)
-      await this.run('docker', ['login', registry.host, '--username', registry.username, '--password-stdin'], { input: registry.password })
-    }
+  /** The images are public, so Docker needs no sign-in for them. */
+  async pull(file) {
     try {
       await this.compose(['pull', '--quiet'], undefined, file)
     } catch (error) {
       throw error.code === 'toolFailed' ? new Stop('downloadFailed') : error
-    } finally { if (registry) await this.run('docker', ['logout', registry.host], { allowFailure: true }) }
+    }
   }
 
   async up() {

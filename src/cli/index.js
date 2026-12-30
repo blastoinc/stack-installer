@@ -41,14 +41,13 @@ function terminalUi({ t, input, output, open }) {
   const ui = {
     print, ask, secret,
     close: () => reader?.close(),
-    browser({ service, url, code, opened, demo }) {
+    browser({ service, url, opened, demo }) {
       if (!shown.has(service)) {
         shown.add(service)
         print('\n' + t('browser.' + service))
         if (service === 'planetscale') print(t('browser.planetscaleHint'))
         print(t('browser.wait'))
       }
-      if (code) print(t('browser.code') + ' ' + code)
       if (url) print(t('cli.openPage') + '\n  ' + url)
       if (url && !opened && !demo) open(url)
     },
@@ -117,6 +116,20 @@ async function connectMysql({ ui, t, installer, target, saved }) {
     const password = await ui.secret(t('mysql.password') + ':')
     ui.print(t('mysql.testing'))
     try { return await installer.connectMysql({ ...known, target, password }) } catch (error) { explained(error) }
+  }
+}
+
+/** Asks for the address of the owner until it is one. An install that already has an owner keeps it. */
+async function askOwner({ ui, t, installer, options }) {
+  if (installer.owner) return installer.owner
+  if (options.owner !== undefined) return installer.setOwner(options.owner).email
+  ui.print('\n' + t('owner.title') + '\n' + t('owner.body'))
+  for (;;) {
+    const typed = await ui.ask(t('owner.label') + ':')
+    try { return installer.setOwner(typed).email } catch (error) {
+      if (error.code !== 'ownerEmail') throw error
+      ui.print('\n' + explain(t, error))
+    }
   }
 }
 
@@ -208,7 +221,7 @@ async function revise({ ui, t, installer, choice, target }) {
 }
 
 async function connectEmail({ ui, t, installer, target, domain, provider }) {
-  const suggested = defaults({ target, domain, ownerEmail: installer.user?.email })
+  const suggested = defaults({ target, domain, ownerEmail: installer.owner })
   const chosen = provider ?? await ui.pick(t('email.title') + '\n' + t('email.body'), emailProviders.map(value => ({
     value, label: t('email.' + value) + (value === 'later' ? ` (${t('place.recommended')})` : ''),
     hint: t('email.' + value + 'Hint'),
@@ -286,7 +299,7 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     ({ values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       target: { type: 'string' }, domain: { type: 'string' }, local: { type: 'boolean' }, database: { type: 'string' },
       storage: { type: 'string' }, 'storage-dir': { type: 'string' }, 'file-servers': { type: 'string' },
-      email: { type: 'string' },
+      email: { type: 'string' }, owner: { type: 'string' },
       language: { type: 'string' }, yes: { type: 'boolean' }, check: { type: 'boolean' }, demo: { type: 'boolean' },
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
     } }))
@@ -340,9 +353,9 @@ async function main(args, { input = process.stdin, output = process.stdout, env 
     }
     ui.print(t('app.name'))
     if (values.demo) ui.print(t('app.demo'))
-    ui.print('\n' + t('welcome.body') + '\n' + t('welcome.noAccount'))
-    const { email } = await installer.signIn(language(values.language ?? env.LANG))
-    ui.print('\n' + t('place.signedIn', { email }))
+    ui.print('\n' + t('welcome.body') + '\n' + t('welcome.free'))
+    const email = await askOwner({ ui, t, installer, options: values })
+    ui.print('\n' + t('place.owner', { email }))
     const choice = await gather({ ui, t, installer, options: values })
     const { urls } = await installer.check(choice)
     ui.print('\n' + t('review.title'))

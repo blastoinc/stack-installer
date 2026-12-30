@@ -5,7 +5,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
-const { grant, tempDir } = require('../helpers')
+const { ids, localRelease, tempDir } = require('../helpers')
 const { composeFile, caddyfile, initSql } = require('../../src/engine/compose')
 const { hostnames, publicUrls, workerSettings } = require('../../src/engine/services')
 const { workerConfig, companionConfig } = require('../../src/engine/cloudflare')
@@ -16,11 +16,12 @@ const { Store } = require('../../src/engine/store')
 
 const docker = (args, options) => execFileSync('docker', args, { encoding: 'utf8', ...options })
 const secret = name => name + '$ecret'
+const images = Object.fromEntries(ids.map(id => [id, `ghcr.io/blastoinc/${id}:1.0.0`]))
 
 for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy accept the files (${hosts ? 'domain' : 'local'})`, dockerOptions, async () => {
   const dir = tempDir()
   const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
-  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir), hosts, urls: publicUrls(hosts), secret }))
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ images, hosts, urls: publicUrls(hosts), secret }))
   fs.writeFileSync(path.join(dir, 'Caddyfile'), caddyfile({ hosts, email: 'owner@example.com', passwordHash: hash }))
   fs.writeFileSync(path.join(dir, 'init.sql'), initSql())
   docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
@@ -31,7 +32,7 @@ for (const hosts of [null, hostnames('example.com')]) test(`compose and Caddy ac
 test('Docker accepts Compose with Gmail delivery', dockerOptions, async () => {
   const dir = tempDir()
   const email = normalize({ provider: 'gmail', user: 'mail@example.com', password: 'gmail-app-password', from: 'noreply@example.com' })
-  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir),
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ images,
     hosts: null, urls: publicUrls(null), secret, email }))
   docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
 })
@@ -39,13 +40,13 @@ test('Docker accepts Compose with Gmail delivery', dockerOptions, async () => {
 test('Docker accepts the files for the customer\'s own MySQL server', dockerOptions, async () => {
   const dir = tempDir()
   const mysql = { address: 'host.docker.internal', port: 3306, user: 'app', password: 'p$ss', database: 'blasto', encryption: 'verified', ca: 'certificate' }
-  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret, mysql }))
+  fs.writeFileSync(path.join(dir, 'compose.json'), composeFile({ images, hosts: null, urls: publicUrls(null), secret, mysql }))
   docker(['compose', '--file', path.join(dir, 'compose.json'), 'config', '--quiet'])
 })
 
 test('the gateway protects Vibe and MySQL creates every database', dockerOptions, async () => {
   const dir = tempDir()
-  const full = JSON.parse(composeFile({ grant: await grant(dir), hosts: null, urls: publicUrls(null), secret }))
+  const full = JSON.parse(composeFile({ images, hosts: null, urls: publicUrls(null), secret }))
   const hash = docker(['run', '--rm', '-i', 'caddy:2', 'caddy', 'hash-password'], { input: 'password\n' }).match(/\$2[aby]\$\S+/)[0]
   // Stands in for Vibe and also lists the heartbeats that arrive.
   const vibe = 'let beats=[];require("http").createServer((q,r)=>q.method==="POST"?(q.on("data",d=>beats.push(q.headers.authorization+" "+d)),r.end()):r.end(q.url==="/beats"?beats.join():[q.headers["x-blasto-user-id"],q.headers.authorization,process.env.TOKEN].join())).listen(3000,"127.0.0.1")'
@@ -60,8 +61,8 @@ test('the gateway protects Vibe and MySQL creates every database', dockerOptions
   try {
     compose(['up', '--detach', '--wait'])
     const tables = compose(['exec', '-T', 'mysql', 'sh', '-c', 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -ublasto -N -e "$1"', 'mysql',
-      'SHOW DATABASES; SHOW TABLES FROM website'])
-    for (const name of ['core', 'admin', 'bots', 'pulse', 'command_center', 'vibe', 'billing_records']) assert.match(tables, new RegExp(`^${name}$`, 'm'))
+      'SHOW DATABASES'])
+    for (const name of ['core', 'bots', 'pulse', 'command_center', 'vibe']) assert.match(tables, new RegExp(`^${name}$`, 'm'))
     let response
     for (let attempt = 0; attempt < 20; attempt++) {
       response = await fetch('http://localhost:8085/', { headers: { 'X-Blasto-User-Id': 'someone@else',
@@ -86,9 +87,9 @@ for (const [id, database] of [['core', 'hyperdrive'], ['core', 'd1'], ['command-
   test(`Wrangler accepts the generated configuration of ${id} for ${database}`, async () => {
     const dir = tempDir()
     const store = new Store(path.join(dir, 'state'))
-    const access = await grant(dir)
-    const pack = await unpackPackage({ store }, id, access.release.packages[id])
-    const settings = workerSettings({ grant: access, database, urls: publicUrls(hostnames('example.com')), secret,
+    const { packages } = await localRelease(dir)
+    const pack = await unpackPackage({ store }, id, packages[id])
+    const settings = workerSettings({ database, urls: publicUrls(hostnames('example.com')), secret,
       email: normalize({ provider: 'cloudflare', from: 'noreply@example.com' }) })[id]
     const file = path.join(dir, id + '.json'), secrets = path.join(dir, id + '.secrets.json')
     fs.writeFileSync(file, JSON.stringify(workerConfig({ id, accountId: '0'.repeat(32), variant: pack.manifest.variants[database],
@@ -103,7 +104,7 @@ for (const [id, database] of [['core', 'hyperdrive'], ['core', 'd1'], ['command-
 
 test('Wrangler accepts the companion Worker vibe-heartbeat', async () => {
   const id = 'vibe-heartbeat', dir = tempDir()
-  const settings = workerSettings({ grant: await grant(dir), database: 'd1', urls: publicUrls(hostnames('example.com')), secret })[id]
+  const settings = workerSettings({ database: 'd1', urls: publicUrls(hostnames('example.com')), secret })[id]
   const main = path.join(dir, id, 'index.mjs'), file = path.join(dir, id + '.json'), secrets = path.join(dir, id + '.secrets.json')
   fs.mkdirSync(path.dirname(main))
   fs.copyFileSync(path.join(__dirname, '../../src/engine/workers', id + '.mjs'), main)

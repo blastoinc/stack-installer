@@ -5,6 +5,7 @@ const path = require('node:path')
 const tar = require('tar')
 const { sha256 } = require('../src/engine/packages')
 const { Installer, services } = require('../src/engine')
+const { constants } = require('../src/blasto-runtime')
 const { d1Tables, workerName } = require('../src/engine/services')
 
 const ids = services.map(({ id }) => id)
@@ -40,9 +41,9 @@ async function packages(dir, apps = ids, version = '1.0.0', change = () => ({}))
 
 const keys = crypto.generateKeyPairSync('ed25519')
 const releaseKey = keys.publicKey.export({ type: 'spki', format: 'der' }).toString('base64')
-const pinned = (id, version) => `registry.blasto.dev/${id}@sha256:${sha256(id + version)}`
+const pinned = (id, version) => `ghcr.io/blastoinc/${id}@sha256:${sha256(id + version)}`
 
-/** A release as Admin hands it out, signed like the real one. */
+/** A release that is signed like the real one. */
 async function release(dir, version, { change, key = keys.privateKey } = {}) {
   const list = await packages(dir, ids, version, change)
   const images = Object.fromEntries(ids.map(id => [id, pinned(id, version)]))
@@ -51,17 +52,12 @@ async function release(dir, version, { change, key = keys.privateKey } = {}) {
   return { version, packages: list, images, signed: { statement, signature: crypto.sign(null, Buffer.from(statement), key).toString('base64') } }
 }
 
-async function grant(dir) {
-  return {
-    account: { email: 'owner@example.com' },
-    license: { key: 'license-key-value', public_key: 'public-key-value', tenant_id: 'tenant-1', server: 'https://admin.blasto.dev' },
-    release: {
-      version: '1.0.0', packages: await packages(dir),
-      images: Object.fromEntries(ids.map(id => [id, `registry.blasto.dev/${id}:1.0.0`])),
-      registry: { host: 'registry.blasto.dev', username: 'install', password: 'registry-password' },
-    },
-  }
-}
+/** A release from a local file, which needs no signature. */
+const localRelease = async dir => ({
+  version: '1.0.0', packages: await packages(dir), images: Object.fromEntries(ids.map(id => [id, `ghcr.io/blastoinc/${id}:1.0.0`])),
+})
+
+const owner = 'owner@example.com'
 
 /** The setup checklist right after an install. Workers and email are still open, as in the real apps. */
 function checklist({ host }) {
@@ -93,7 +89,7 @@ function sharedSignIn(settings, builtin) {
       return json({ issuer: env.BLASTO_PUBLIC_URL, authorization_endpoint: env.BLASTO_PUBLIC_URL + '/authorize' })
     if (url.pathname === '/auth/setup') {
       if (core.owner) return json({}, 409)
-      if (body.setup_token !== env.CORE_API_TOKEN || body.invite_code !== env.BLASTO_INVITE_CODES) return json({}, 403)
+      if (body.setup_token !== env.CORE_API_TOKEN) return json({}, 403)
       core.owner = { email: body.email, password: body.password }
       return json({})
     }
@@ -174,8 +170,6 @@ function sharedSignIn(settings, builtin) {
       return accepted ? redirect('/', appCookie) : json({}, 400)
     }
     if (['/api/setup/walkthrough', '/api/settings', '/api/home'].includes(url.pathname) && !signedIn) return json({}, 401)
-    // Command Center serves only the tenant of its license.
-    if (url.pathname === '/api/home' && core.profile.apps.command_center?.scopes?.tenant_id !== env.LICENSE_TENANT_ID) return json({}, 402)
   }
   return { core, answer: (id, request) => id === 'core' ? answerCore(request) : answerApp(id, request) }
 }
@@ -186,13 +180,15 @@ function sharedSignIn(settings, builtin) {
  * `tables` changes the tables of a D1 database, and `answer` may replace the response of an app.
  * `routes` are the Worker routes of the domain, and `core` in the result is the state of the fake Core.
  * `builtin` are the clients that a newer Core has before the installer registers any.
+ * The release comes from a local file. `github.release` is the one that GitHub offers, for installers without that file.
  */
 async function world({ conflicts = false, scripts = [], accept = true, domains = ['example.com'],
   mysql = () => undefined, hyperdriveError, coreDomain, tables = (id, names) => names, answer = () => undefined, routes = [],
   builtin = [], refuseCloudflare = [], refuseConnectors = false, coreSecrets, wranglerAuth, refuseTokenMint = false, refuseCfMint = false } = {}) {
   const dir = tempDir()
-  const grantFile = path.join(dir, 'grant.json')
-  fs.writeFileSync(grantFile, JSON.stringify(await grant(dir)))
+  const releaseFile = path.join(dir, 'release.json')
+  fs.writeFileSync(releaseFile, JSON.stringify(await localRelease(dir)))
+  const github = { release: undefined }
   const uploads = {}, requests = [], commands = [], steps = [], questions = [], deployed = []
   // Wrangler keeps a secret that is not sent again.
   const uploadedSecrets = {}
@@ -211,6 +207,12 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     const method = options.method ?? 'GET'
     const body = options.body && JSON.parse(options.body)
     requests.push({ url: url.href, method, body, headers: options.headers })
+    if (url.hostname === 'github.com') {
+      const { release: offered } = github
+      if (url.href === constants().manifestUrl) return offered ? json(offered) : json({}, 404)
+      const [, version, id] = url.pathname.match(/\/stack-v([\d.]+)\/blasto-([\w-]+)-\1\.tgz$/) ?? []
+      return offered?.version === version && offered.packages[id] ? new Response(fs.readFileSync(offered.packages[id].file)) : json({}, 404)
+    }
     if (url.hostname === 'api.cloudflare.com') {
       const route = url.pathname.replace('/client/v4', '')
       const reply = result => json({ success: true, result, result_info: { total_pages: 1 } })
@@ -224,6 +226,8 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
         return reply(list.splice(list.findIndex(item => (item.id ?? item) === name), 1))
       }
       if (route.endsWith('/workers/scripts')) return reply([...scripts, ...deployed].map(id => ({ id })))
+      if (route.endsWith('/settings')) return reply({ bindings: Object.entries(uploads[route.split('/').at(-2)]?.config.vars ?? {})
+        .map(([name, text]) => ({ type: 'plain_text', name, text })) })
       if (route.endsWith('/deployments')) {
         const name = route.split('/').at(-2)
         if (method === 'POST') live[name] = body.versions[0].version_id
@@ -315,7 +319,7 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
   const queries = []
   const nowhere = { resolve4: () => Promise.reject(Error()), resolve6: () => Promise.reject(Error()), resolveCname: () => Promise.reject(Error()) }
   const options = (extra = {}) => ({
-    dir: path.join(dir, 'state'), env: { BLASTO_STACK_GRANT: grantFile }, fetch, run, sleep: async () => {},
+    dir: path.join(dir, 'state'), env: { BLASTO_STACK_RELEASE: releaseFile }, fetch, run, sleep: async () => {},
     resolverFor: async () => nowhere, busy: async () => false,
     releaseKey,
     resolver: { resolve4: async () => ['203.0.113.9'], resolve6: () => Promise.reject(Error()) },
@@ -337,7 +341,33 @@ async function world({ conflicts = false, scripts = [], accept = true, domains =
     installer.planetscale.tool = async () => 'pscale'
     return installer
   }
-  return { dir, create, options, requests, commands, steps, questions, queries, grantFile, routes, deployed, live, versions, core: shared.core }
+  /** Turns a finished install into one from before Blasto was free, with a license, Blasto Admin and the table of the website. */
+  function licensed(installer, { tenant, noted = tenant } = {}) {
+    const { store } = installer, { state } = store, cloud = state.install.target === 'cloudflare'
+    const { tenant: later, ...rest } = state
+    const url = cloud ? 'https://admin.example.com' : 'http://localhost:8081'
+    fs.writeFileSync(store.stateFile, JSON.stringify({ ...rest,
+      license: { public_key: 'public-key-value', server: 'https://admin.blasto.dev', ...(noted && { tenant_id: noted }) },
+      result: { ...state.result, urls: { ...state.result.urls, admin: url } }, opened: { ...state.opened, admin: true },
+      ...(cloud && { hosts: { ...state.hosts, admin: 'admin.example.com' }, deployed: { ...state.deployed, 'blasto-admin': true } }),
+      ...(state.d1 && { d1: { ...state.d1, 'blasto-admin': 'd1-blasto-admin', 'blasto-website': 'd1-blasto-website' } }) }))
+    fs.writeFileSync(store.secretsFile, JSON.stringify({ ...store.secrets, licenseKey: 'license-key-value', inviteService: 'invite-service-value',
+      coreInvite: 'core-invite-value', 'sso-admin': 'sso-admin-value' }))
+    const old = { LICENSE_ED25519_PUBLIC_KEY: 'public-key-value', ADMIN_PUBLIC_URL: url, ...(tenant && { LICENSE_TENANT_ID: tenant }) }
+    if (cloud) {
+      deployed.push('blasto-admin')
+      versions['blasto-admin'] = [live['blasto-admin'] = 'blasto-admin#1']
+      for (const name of Object.keys(uploads)) Object.assign(uploads[name].config.vars ??= {}, old)
+      return
+    }
+    const file = store.path('server', 'compose.json'), compose = JSON.parse(fs.readFileSync(file, 'utf8'))
+    for (const id of ids) Object.assign(compose.services[id].environment, old, { BLASTO_LICENSE_KEY: 'license-key-value' })
+    compose.services.admin = { image: 'ghcr.io/blastoinc/admin:1.0.0', environment: old, volumes: ['admin-data:/data'] }
+    compose.volumes['admin-data'] = {}
+    fs.writeFileSync(file, JSON.stringify(compose))
+  }
+
+  return { dir, create, options, requests, commands, steps, questions, queries, releaseFile, github, licensed, routes, deployed, live, versions, core: shared.core }
 }
 
-module.exports = { world, grant, release, releaseKey, packages, checklist, json, tempDir, ids }
+module.exports = { world, owner, localRelease, release, releaseKey, packages, checklist, json, tempDir, ids }

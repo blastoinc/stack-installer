@@ -150,12 +150,12 @@ test('a whole server is updated and goes back with real containers, volumes and 
   const digests = new Map(ids.flatMap(id => versions.map(version => [require('node:crypto').createHash('sha256').update(id + version).digest('hex'), version])))
   /** The images come from this computer, no port is opened, and the names cannot meet a real install. */
   const run = async (command, args, options) => {
-    if (command !== 'docker' || ['login', 'logout', 'info'].includes(args[0])) return place.create().shared.run(command, args, options)
+    if (command !== 'docker' || ['info'].includes(args[0])) return place.create().shared.run(command, args, options)
     if (args.at(-2) === 'pull') return { code: 0, stdout: '', stderr: '' }
     args = args.map(value => value.replaceAll('source=blasto-stack_', `source=${project}_`))
     if (args[1] === '--file') {
       const file = args[2], text = fs.readFileSync(file, 'utf8')
-      const config = JSON.parse(text.replace(/registry\.blasto\.dev\/[\w-]+(?::([\d.]+)|@sha256:(\w+))/g, (_, tag, digest) => `${image}:${tag ?? digests.get(digest)}`))
+      const config = JSON.parse(text.replace(/ghcr\.io\/blastoinc\/[\w-]+(?::([\d.]+)|@sha256:(\w+))/g, (_, tag, digest) => `${image}:${tag ?? digests.get(digest)}`))
       config.name = project
       for (const service of Object.values(config.services)) { delete service.ports; service.stop_grace_period = service.image.startsWith('mysql') ? '20s' : '2s' }
       const copy = path.join(build, 'compose.json')
@@ -165,10 +165,7 @@ test('a whole server is updated and goes back with real containers, volumes and 
     return real(command, args, options)
   }
   const create = () => place.create({ run, sleep: ms => wait(Math.min(ms, 500) / 1000) })
-  const offer = async version => {
-    const grant = JSON.parse(fs.readFileSync(place.grantFile, 'utf8'))
-    fs.writeFileSync(place.grantFile, JSON.stringify({ ...grant, release: await release(place.dir, version) }))
-  }
+  const offer = async version => fs.writeFileSync(place.releaseFile, JSON.stringify(await release(place.dir, version)))
   const sql = async text => {
     for (let attempt = 0; ; attempt++) try {
       return docker(['exec', project + '-mysql-1', 'sh', '-c', 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -h127.0.0.1 -ublasto -N -e "$1"', 'mysql', text], { stdio: 'pipe' }).trim()
@@ -177,11 +174,11 @@ test('a whole server is updated and goes back with real containers, volumes and 
       await wait(0.5)
     }
   }
-  const running = () => ['core', 'admin', 'bots', 'pulse', 'vibe', 'command-center'].map(app => status(app).version)
-  const all = version => Array(6).fill(version)
+  const running = () => ['core', 'bots', 'pulse', 'vibe', 'command-center'].map(app => status(app).version)
+  const all = version => Array(5).fill(version)
   try {
     const installer = create()
-    await installer.signIn('en')
+    installer.setOwner('owner@example.com')
     await installer.install({ target: 'on-premise', database: 'mysql' })
     assert.deepEqual(running(), all('1.0.0'))
     await sql("CREATE TABLE core.notes (note VARCHAR(80)); INSERT INTO core.notes VALUES ('before')")

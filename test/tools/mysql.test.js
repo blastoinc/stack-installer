@@ -6,7 +6,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const tls = require('node:tls')
 const { execFileSync } = require('node:child_process')
-const { grant, tempDir } = require('../helpers')
+const { tempDir } = require('../helpers')
 const { OwnMysql } = require('../../src/engine/mysql')
 const { OnPremise } = require('../../src/engine/onpremise')
 const { nodeSettings, publicUrls } = require('../../src/engine/services')
@@ -57,14 +57,14 @@ test.after(() => !dockerOptions.skip && docker(['rm', '--force', '--volumes', na
 /** Connects from a container with the address and files that an app would get. */
 async function checkApps(server, encrypted) {
   const mysql = { ...server, ca: fs.readFileSync(path.join(certificates, 'ca.pem'), 'utf8') }
-  const settings = nodeSettings({ grant: await grant(tempDir()), urls: publicUrls(null), secret: value => value, local: true, mysql })
+  const settings = nodeSettings({ urls: publicUrls(null), secret: value => value, local: true, mysql })
   const inside = (image, url, args, volumes = []) => docker(['run', '--rm', '--add-host', 'host.docker.internal:host-gateway',
     '--volume', path.join(certificates, 'ca.pem') + ':/etc/blasto/mysql-ca.pem:ro', '--env', 'NODE_EXTRA_CA_CERTS=/etc/blasto/mysql-ca.pem',
     '--env', 'URL', ...volumes, image, ...args], { env: { ...process.env, URL: url } }).trim().split('\n').at(-1)
   const script = `require("/tools/node_modules/mysql2/promise").createConnection({ uri: process.env.URL }).then(async db => {
     console.log("cipher:" + (await db.query("SHOW STATUS LIKE 'Ssl_cipher'"))[0][0].Value); await db.end() })`
   const cipher = encrypted ? /^cipher:\S+$/ : /^cipher:$/
-  for (const url of [settings.admin.DATABASE_URL, settings.vibe.VIBE_DATABASE_URL])
+  for (const url of [settings.vibe.VIBE_DATABASE_URL])
     assert.match(inside('node:22-alpine', url, ['node', '-e', script], ['--volume', path.resolve('node_modules') + ':/tools/node_modules:ro']), cipher)
   const python = `import os, sqlalchemy
 url = os.environ["URL"].replace("mysql://", "mysql+pymysql://", 1)
@@ -78,10 +78,6 @@ test('a server with an unknown certificate works on a private network', dockerOp
   const mysql = create()
   assert.deepEqual(await mysql.test({ target: 'on-premise', ...details }),
     { host: 'localhost', port: 33306, database: 'blasto', user: 'app', encryption: 'plain' })
-  await mysql.createBilling()
-  const tables = docker(['exec', '--env', 'MYSQL_PWD', name, 'mysql', '-uapp', '-N', '-e', 'SHOW TABLES FROM blasto'],
-    { env: { ...process.env, MYSQL_PWD: details.password } }).trim()
-  assert.equal(tables, 'billing_records')
   await checkApps(mysql.current, false)
 })
 

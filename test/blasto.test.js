@@ -52,7 +52,7 @@ test('the specs name the same choices as the rules', () => {
   assert.deepEqual(spec.storage.options, storages)
   assert.deepEqual(spec.defaults.storage, { cloudflare: 'r2', 'on-premise': 'local' })
   assert.equal(spec.defaults.email, 'later')
-  assert.deepEqual(spec.steps, ['account', 'place', 'install'])
+  assert.deepEqual(spec.steps, ['owner', 'place', 'install'])
   assert.deepEqual(spec.aiKeys.optionalEnvironment, aiKeyNames)
   assert.deepEqual([...spec.installs].sort(), [...artifacts].sort())
 })

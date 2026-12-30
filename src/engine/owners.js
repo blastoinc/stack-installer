@@ -11,7 +11,7 @@ const basicAuth = ({ email, password }) => 'Basic ' + Buffer.from(`${email}:${pa
 
 /** Whether the page of an app reports a finished setup. */
 const finished = (app, data) => ask('judge.setup', {
-  app, answered: Boolean(data), authenticated: data?.authenticated === true,
+  app, answered: Boolean(data),
   steps: (Array.isArray(data?.steps) ? data.steps : []).filter(step => step?.status === 'complete').map(({ id }) => String(id)),
   checklist: Object.entries(data?.checklist ?? {}).filter(([, value]) => value === true).map(([name]) => name),
 })
@@ -81,13 +81,13 @@ class Owners {
     else this.guest = true
   }
 
-  /** Creates the owner in Core. Admin cannot issue an invite yet, so Core accepts a generated code together with its token. */
+  /** Creates the owner in Core. Its token shows that the request comes from whoever installed it. */
   async claim(url, { email, password }) {
     const { store } = this, { claimed } = store.state
     await this.waitFor(url, 'core')
     if (claimed?.core) return
     const { status } = await this.request(url, '/auth/setup', { body: { username: email, email, password,
-      invite_code: store.secret('coreInvite'), setup_token: store.secret('coreToken') } })
+      setup_token: store.secret('coreToken') } })
     // An earlier run may have stopped between the setup and saving it. The password then still works.
     if (status >= 300) await this.signInCore({ core: url }, { email, password }, new Stop('ownerFailed', { app: 'core' }))
     store.update({ claimed: { ...claimed, core: true } })
@@ -101,7 +101,7 @@ class Owners {
   }
 
   /** Setup saves the login separately. Fill gaps in the Core user without resetting an existing role or profile. */
-  async completeOwner(urls, email, account, tenant) {
+  async completeOwner(urls, email, tenant) {
     const problem = new Stop('ownerFailed', { app: 'core' })
     const user = await this.askCore(urls, ownerPath, { problem, accepts: data => data?.id === 'owner' &&
       (data.email == null || typeof data.email === 'string') && (data.display_name == null || typeof data.display_name === 'string') &&
@@ -109,7 +109,7 @@ class Owners {
     const saved = user.apps ?? {}
     const { email: login, display_name, roles, tenant: assigned } = ask('make.owner', {
       email: user.email?.trim() ?? '', displayName: user.display_name?.trim() ?? '', login: email,
-      names: texts([account.display_name, account.name]), tenant: tenant ?? '', savedTenant: String(saved.command_center?.scopes?.tenant_id ?? ''),
+      tenant: tenant ?? '', savedTenant: String(saved.command_center?.scopes?.tenant_id ?? ''),
       roles: Object.fromEntries(Object.entries(saved).map(([app, value]) => [app, String(value?.role || '')])),
     })
     const body = { ...(login && { email: login }), ...(display_name && { display_name }) }
@@ -204,8 +204,6 @@ class Owners {
   async checkHealth(target, app, urls, owner, apps, { attempts } = {}) {
     const answers = options => this.until(new Stop('verifyFailed', { app }), urls[app], checks[app].health, { ...(attempts && { attempts }), ...options,
       ready: (status, data) => ask('judge.health', strings({ status, safe: data?.safe_mode === true, open: !options.cookie && !options.authorization })) })
-      // An app that asks for a license runs. Neither another version nor older data would change that.
-      .catch(error => { if (error.code !== 'licenseRefused') throw error })
     if (target === 'on-premise' && app === 'vibe') return void await answers({ authorization: basicAuth(owner) })
     if (app === 'core') return void await answers({ authorization: 'Bearer ' + this.store.secret('coreToken') })
     // The app has to run before it can take part in the shared sign-in.

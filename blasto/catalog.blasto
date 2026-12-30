@@ -8,13 +8,16 @@ export interface Apps { items: App[]; }
 export function apps(): Apps {
     return { items: [
         { id: "core", name: "Blasto Core", host: "core", port: 8765 },
-        { id: "admin", name: "Blasto Admin", host: "admin", port: 8081 },
         { id: "bots", name: "Blasto Bots", host: "bots", port: 8082 },
         { id: "pulse", name: "Blasto Pulse", host: "pulse", port: 8083 },
         { id: "vibe", name: "Blasto Vibe", host: "vibe", port: 8085 },
         { id: "command-center", name: "Blasto Command Center", host: "command", port: 8084 }
     ] };
 }
+
+/// Parts that earlier versions installed and new ones do not need. They hold data of the customer, so the installer never
+/// changes, copies or deletes them.
+export function leftAlone(): Names { return { items: ["admin", "website"] }; }
 
 export function appIds(): Names {
     return { items: apps().items.map(app => app.id) };
@@ -94,31 +97,27 @@ export function linksFor(id: string, urls: Map<string, string>): Map<string, str
     if (id === "bots") { links.set("PUBLIC_URL", urls.get("bots") ?? ""); }
     if (id === "vibe") {
         for (const [name, value] of appLinks(urls)) { links.set(name.replace("_URL", "_PUBLIC_URL"), value); }
-        links.set("ADMIN_PUBLIC_URL", urls.get("admin") ?? "");
     }
     return links;
 }
 
-/// One database per app, and one for the website.
+/// One database per app.
 export function databaseNames(): Names {
-    return { items: ["core", "admin", "bots", "pulse", "command_center", "vibe", "website"] };
+    return { items: ["core", "bots", "pulse", "command_center", "vibe"] };
 }
 
 /// Tables that show that an app has set up its D1 database. A name that starts with _ is an ending.
 export function d1Tables(app: string): Names {
-    if (app === "admin") { return { items: ["blasto_admin_records", "blasto_admin_meta"] }; }
     if (app === "core") { return { items: ["_state", "_checkpoints", "_health"] }; }
     if (app === "bots") { return { items: ["bots_kv", "bots_meta"] }; }
     if (app === "pulse") { return { items: ["pulse_kv", "pulse_meta"] }; }
     if (app === "vibe") { return { items: ["vibe_documents", "vibe_document_parts"] }; }
-    if (app === "command-center") { return { items: ["cc_tenant", "cc_snapshot", "cc_audit", "cc_license"] }; }
-    return { items: ["billing_records"] };
+    return { items: ["cc_tenant", "cc_snapshot", "cc_audit"] };
 }
 
 export function d1TablesJson(): string {
     let fields: string[] = [];
     for (const id of appIds().items) { fields.push(field(id, JSON.stringify(d1Tables(id).items))); }
-    fields.push(field("website", JSON.stringify(d1Tables("website").items)));
     return record(fields);
 }
 

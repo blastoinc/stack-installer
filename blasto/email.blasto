@@ -13,7 +13,7 @@ export interface MailFor { mail: Mail; id: string; target: string; accountId: st
 
 export function providers(): Names { return { items: ["later", "cloudflare", "gmail", "microsoft", "icloud", "smtp"] }; }
 export function microsoftModes(): Names { return { items: ["smtp", "graph"] }; }
-export function mailApps(): Names { return { items: ["admin", "core", "bots", "pulse", "vibe", "command-center"] }; }
+export function mailApps(): Names { return { items: ["core", "bots", "pulse", "vibe", "command-center"] }; }
 /// These never leave secrets.json.
 export function mailSecretFields(): Names { return { items: ["password", "clientSecret", "emailSecret"] }; }
 
@@ -44,6 +44,14 @@ export function emailAddress(value: string): string {
         }
         return "";
     } else { return ""; }
+}
+
+/// The address of the person who will own the install. It is also the sign-in for Core and for the gateway in front of Vibe,
+/// whose file has its own meaning for quotes and brackets.
+export function ownerEmail(typed: string): string {
+    const address = emailAddress(typed);
+    if (address === "" || !only(address, word() + "@.+-'%&=~")) { return stop("ownerEmail"); }
+    return record([textField("email", address)]);
 }
 
 /// The first text that is not empty.
@@ -139,9 +147,9 @@ export function providerName(mail: Mail): string {
 export function delivers(mail: Mail): boolean { return mail.provider !== "" && mail.provider !== "later"; }
 export function graph(mail: Mail): boolean { return mail.provider === "microsoft" && mail.microsoft === "graph"; }
 
-/// These Node adapters require implicit TLS for authentication. Admin and Pulse reject STARTTLS at startup.
+/// These Node adapters require implicit TLS for authentication. Pulse rejects STARTTLS at startup.
 export function implicitTls(request: MailFor): boolean {
-    const strict = request.id === "admin" || request.id === "bots" || request.id === "pulse";
+    const strict = request.id === "bots" || request.id === "pulse";
     return strict && request.target === "on-premise" && request.mail.secure !== "true";
 }
 
@@ -232,7 +240,7 @@ export function mailTemplate(mail: Mail): string {
         "# Gmail uses smtp.gmail.com on port 587 or port 465 for implicit TLS. Use an app password.",
         "# Microsoft 365 SMTP uses smtp.office365.com on port 587.",
         "# Apple iCloud SMTP uses smtp.mail.me.com on port 587. Use an app-specific password.",
-        "# Admin, Bots and Pulse require implicit TLS with a password.",
+        "# Bots and Pulse require implicit TLS with a password.",
         "# Core uses SMTP_USERNAME with SMTP_PASSWORD for custom SMTP or APP_PASSWORD for Gmail and Microsoft.",
         "# For iCloud, self-hosted Core uses EMAIL_PROVIDER=apple with EMAIL and APP_PASSWORD.",
         "SMTP_HOST=" + mail.host,

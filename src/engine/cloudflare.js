@@ -198,7 +198,7 @@ class Cloudflare {
     return ask('judge.taken', { name: wildcard, items: answers.map(answer => answer.join()) })
   }
 
-  /** Finds the zone for a domain and six free addresses under it. Existing addresses are never replaced. */
+  /** Finds the zone for a domain and a free address for every app under it. Existing addresses are never replaced. */
   async plan(accountId, domain) {
     const zones = await this.domains(accountId)
     const closest = write('judge.zone', { name: domain, values: Object.fromEntries(zones.map(({ id, name }) => [id, name])) })
@@ -314,6 +314,14 @@ class Cloudflare {
     const name = workerName(id), scripts = `/accounts/${accountId}/workers/scripts`
     if (!this.store.state.deployed?.[name] || !(await this.api('GET', scripts)).some(script => script.id === name)) return []
     return (await this.api('GET', `${scripts}/${name}/secrets`)).map(secret => secret.name)
+  }
+
+  /** A setting of a Worker that runs now. Empty when it has none, and undefined when there is no such Worker. */
+  async setting(accountId, id, wanted) {
+    const name = workerName(id), scripts = `/accounts/${accountId}/workers/scripts`
+    if (!this.store.state.deployed?.[name] || !(await this.api('GET', scripts)).some(script => script.id === name)) return
+    const { bindings } = await this.api('GET', `${scripts}/${name}/settings`)
+    return bindings?.find(({ type, name }) => type === 'plain_text' && name === wanted)?.text ?? (bindings && '')
   }
 
   /** Removes a Worker that only earlier installer versions used, with its routes. Others are left alone. */

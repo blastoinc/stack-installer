@@ -127,47 +127,43 @@ The name in the certificate is public. Everyone who downloads the installer can 
 
 ## Give the installers to customers
 
-This repository is private, so customers cannot open its GitHub Releases. Keep those releases as the internal record of what was built, signed and approved. Never put a GitHub token in a public link or in the app.
+Customers download from the GitHub Releases of this repository. [blasto.dev/download](https://blasto.dev/download/) links to the latest one:
 
-Customers download from a public Cloudflare R2 bucket. [blasto.dev/download](https://blasto.dev/download/) links to it.
+`https://github.com/blastoinc/stack-installer/releases/latest/download/<name>`
 
-| Part | Value |
+| System | Name |
 | --- | --- |
-| Bucket | `blasto-downloads`, used only for public files |
-| Address | `https://downloads.blasto.dev`, connected as the bucket's custom domain |
-| Current version | `/stack-installer/latest/` with `Blasto-Stack-mac-arm64.dmg`, `Blasto-Stack-mac-x64.dmg`, `Blasto-Stack-windows-x64.exe`, `Blasto-Stack-linux-x64.AppImage`, `Blasto-Stack-linux-x64.deb` |
-| Every version | `/stack-installer/v1.0.0/Blasto-Stack-1.0.0-mac-arm64.dmg` and so on, with `SHA256SUMS` and the signatures |
+| Mac with Apple silicon | `Blasto-Stack-mac-arm64.dmg` |
+| Mac with Intel | `Blasto-Stack-mac-x64.dmg` |
+| Windows | `Blasto-Stack-windows-x64.exe` |
+| Linux | `Blasto-Stack-linux-x64.AppImage`, `Blasto-Stack-linux-x64.deb` |
 
-The names under `latest/` stay the same for every version, so a new version needs no website change. Never rename them.
-
-### Set up once
-
-Create an R2 account token with **Object Read & Write** for the `blasto-downloads` bucket only. Store its two values in this repository as the secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`. The Linux signing secrets must be set too.
+These names stay the same for every version, so a new version needs no website change. Never rename them. GitHub serves a file only under its own name, so each release has these packages twice, once with the version in the name. `SHA256SUMS` covers both. The links work once the repository is public. Never put a GitHub token in a public link or in the app.
 
 ### Create the draft
 
 1. Run **Actions > Release** on the tag `v<version>`. Every platform must finish signed.
-2. Run **Actions > Draft release** on `main` with the number at the end of that run's address. It checks the Linux signatures, writes and signs `SHA256SUMS` for every file, and saves a draft release. It refuses unsigned runs and versions that already have a release.
-3. Install and test the packages from the draft, then publish the draft in GitHub. This is the approval.
+2. Run **Actions > Draft release** on `main` with the number at the end of that run's address. It checks the Linux signatures, adds the copies with the fixed names, writes and signs `SHA256SUMS` for every file, and saves a draft release. It refuses unsigned runs and versions that already have a release.
+3. Install and test the packages from the draft.
 
 ### Publish a version
 
-Run **Actions > Publish download** on `main` and enter the version, such as `1.0.0`. The workflow:
+Run **Actions > Publish the app** on `main` and enter the version, such as `1.0.0`. Starting it is the approval. The workflow:
 
-1. Downloads the files of the published release. It refuses a draft.
-2. Checks the signature of `SHA256SUMS` against `LINUX_GPG_FINGERPRINT` and every file against `SHA256SUMS`.
-3. Uploads the version to its own folder. A published version is never replaced with other files.
-4. Points the names under `latest/` to this version, checks that the public address serves them, and leaves `SHA256SUMS` next to them.
+1. Downloads the files of the release.
+2. Checks the signature of `SHA256SUMS` and of the Linux packages against `LINUX_GPG_FINGERPRINT`, every file against `SHA256SUMS`, and each copy against its package.
+3. Publishes the release as the latest one.
+4. Checks that the public links serve these files.
 
-To go back, run the workflow again with the earlier version. Correct a faulty release with a higher version. To withdraw a version, go back first, then delete its folder and purge it from the Cloudflare cache.
+To go back, run the workflow again with the earlier version. Correct a faulty release with a higher version. Never replace the files of a published release.
 
-The app does not update itself. `.blockmap` and `latest*.yml` files are not uploaded.
+The app does not update itself, so a release has no `.blockmap` and `latest*.yml` files.
 
-The app packages (`.tgz`) stay in the private storage of Blasto Admin.
+The app packages (`.tgz`) that the installer downloads have their own prereleases, `stack-v<version>` and `stack`. They never become the latest release. [Release the stack](MAINTAINERS.md#release-the-stack) explains them.
 
 ### What becomes public
 
-- Anyone can download and open the installer, including people without an account. It installs nothing until they sign in with a Blasto account that has a license.
+- Anyone can download the installer and install Blasto with it. It needs no account.
 - The packages contain compiled, minified code and no credentials.
 
 ### Show Linux customers how to verify

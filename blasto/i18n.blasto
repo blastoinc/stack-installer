@@ -24,8 +24,7 @@ export function filledText(template: string, values: Map<string, string>): strin
     return out.join("");
 }
 
-/// How a problem names the app it is about.
-/// The billing database belongs to the website, which is not one of the apps.
+/// How a problem names the app it is about, or Blasto when it is about none.
 export function problemApp(id: string): string {
     const name = appName(id);
     return name === "" ? "Blasto" : name;

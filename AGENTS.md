@@ -1,6 +1,6 @@
 # Blasto Stack Installer development
 
-The user knows at most their domain. Never add a question for a key, token, connection string, ID or invite. Provision or discover it instead. The exceptions are **Use my own MySQL**: host, port, database, username and password of a server the customer already has, asked only after they pick that choice, and **Email delivery**: the username, password or application secret of Gmail, Microsoft 365, Apple iCloud, custom SMTP or Cloudflare Email Sending on a self-hosted install, asked only after they pick that provider.
+The user knows at most their domain. Never add a question for a key, token, connection string, ID or invite. Provision or discover it instead. The exceptions are the **email address of the owner**, asked once and kept in the install, **Use my own MySQL**: host, port, database, username and password of a server the customer already has, asked only after they pick that choice, and **Email delivery**: the username, password or application secret of Gmail, Microsoft 365, Apple iCloud, custom SMTP or Cloudflare Email Sending on a self-hosted install, asked only after they pick that provider.
 
 - Keep both front ends equal. New rules belong in `blasto`, and the input and output they need in `src/engine`. Front ends only ask, show and translate.
 - Offer MySQL first and mark it recommended. Show costs and get a clear yes before creating anything that is billed.
@@ -13,8 +13,11 @@ The user knows at most their domain. Never add a question for a key, token, conn
 - Blasto Node installs compute and AI workers. Refer to its app and its command line, and do not install it here.
 - Everything customers receive is compiled and minified production output: no raw source, source maps, tests or specs. This covers the installers (`scripts/bundle-app.js`) and the app packages (`scripts/build-release.js`). `scripts/verify-compiled.js` enforces it in CI. Never weaken or skip that check to make a build pass.
 
-- Pull request builds stay unsigned. A signed installer build, every `v*` tag release and every stack package release must fail without their settings. Keep `scripts/signing.js`, `.github/workflows/package.yml`, `.github/workflows/stack-release.yml`, `.github/workflows/release.yml` and `docs/CODE_SIGNING.md` in step.
-- Update `docs/ACCOUNT_API.md` and `spec/service.blastospec` together with the wire contract. Keep `spec/i18n.blastospec` in step with the locale catalogs.
+- Pull request builds stay unsigned. A signed installer build, every `v*` tag release and every stack package release must fail without their settings. Keep `scripts/signing.js`, `.github/workflows/package.yml`, `.github/workflows/stack-release.yml`, `.github/workflows/release.yml`, the publish workflows and `docs/CODE_SIGNING.md` in step. The installer app is always the latest GitHub Release. Releases of the stack packages are prereleases.
+- Blasto is free. Never add an account, a license, a plan, an identifier or a request to a host of Blasto. The only addresses are the ones of the customer, of the providers they chose and of GitHub.
+- An installed copy trusts a release only by its signature. Never use an address, hash or image from outside the signed statement, and never accept an older release.
+- Never read, change or delete the Admin app and the website database that an older install left behind. `leftAlone` in `blasto/catalog.blasto` lists them.
+- Update `docs/RELEASE_MANIFEST.md` and `spec/service.blastospec` together with the manifest and the report to Core. Keep `spec/i18n.blastospec` in step with the locale catalogs.
 
 ## Language Requirement (Blasto Only)
 

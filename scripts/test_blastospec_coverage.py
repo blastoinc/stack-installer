@@ -68,7 +68,7 @@ if (path === "/api/after") {}
 
     def test_repository_route_tables_are_scanned(self):
         routes = coverage.code_routes(REPO)
-        for route in ["/api/auth/sso", "/api/auth/session", "/api/capabilities", "/api/health", "/api/home", "/api/setup/walkthrough",
+        for route in ["/api/auth/sso", "/api/capabilities", "/api/health", "/api/home", "/api/setup/walkthrough",
                       "/api/login", "/api/auth/login"]:
             with self.subTest(route):
                 self.assertEqual(routes.get(route), "blasto/owners.blasto")

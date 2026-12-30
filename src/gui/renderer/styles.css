@@ -284,7 +284,6 @@ label.field input, label.field select { display: block; width: 100%; margin-top:
 .done .mark::after { content: "✓"; }
 li.active { font-weight: 600; }
 li.queued { color: var(--muted); }
-.code { font: 700 24px var(--font-mono); letter-spacing: .06em; }
 dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; margin: 0; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }

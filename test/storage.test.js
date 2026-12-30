@@ -5,7 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { world } = require('./helpers')
 const { composeFile, caddyfile } = require('../src/engine/compose')
-const { grant, tempDir } = require('./helpers')
+const { localRelease, tempDir } = require('./helpers')
 const { publicUrls } = require('../src/engine/services')
 const { normalizeStorage, installDefaults, chosenStorage } = require('../src/engine/storage')
 
@@ -31,7 +31,7 @@ test('the default storage choice is R2 on Cloudflare and local disk on your own 
 test('on-premise keeps files on local disk without a cloud account', async () => {
   const { create } = await world()
   const installer = create()
-  await installer.signIn('en')
+  installer.setOwner('owner@example.com')
   await installer.install(onPremise)
   const { services } = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8').replaceAll('$$', '$'))
   assert.equal(services.core.environment.OBJECT_STORAGE_BACKEND, 'local')
@@ -44,18 +44,18 @@ test('on-premise keeps files on local disk without a cloud account', async () =>
 test('a chosen local folder is mounted for the apps', async () => {
   const { create } = await world()
   const installer = create()
-  await installer.signIn('en')
+  installer.setOwner('owner@example.com')
   const storageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blasto-objects-'))
   await installer.install({ ...onPremise, storage: 'local', storageDir })
   const { services } = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8').replaceAll('$$', '$'))
-  assert.ok(services.admin.volumes.includes(storageDir + ':/data/objects'))
+  assert.ok(services.bots.volumes.includes(storageDir + ':/data/objects'))
   assert.equal(installer.saved.storageDir, storageDir)
 })
 
 test('file_server nodes are load balanced on-premise', async () => {
   const { create } = await world()
   const installer = create()
-  await installer.signIn('en')
+  installer.setOwner('owner@example.com')
   await installer.install({ ...onPremise, storage: 'node', fileServers: 2 })
   const { services } = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8').replaceAll('$$', '$'))
   assert.equal(services.core.environment.OBJECT_STORAGE_BACKEND, 'node')
@@ -69,18 +69,18 @@ test('file_server nodes are load balanced on-premise', async () => {
 
 test('Cloudflare defaults to R2 and can keep local disk or file-server Workers', async () => {
   const r2 = (await world()).create()
-  await r2.signIn('en')
+  r2.setOwner('owner@example.com')
   await r2.install(cloud)
   assert.equal(r2.saved.storage, 'r2')
 
   const local = (await world()).create()
-  await local.signIn('en')
+  local.setOwner('owner@example.com')
   await local.install({ ...cloud, storage: 'local' })
   assert.equal(local.saved.storage, 'local')
 
   const { create, commands, requests } = await world()
   const chosen = create()
-  await chosen.signIn('en')
+  chosen.setOwner('owner@example.com')
   await chosen.install({ ...cloud, storage: 'r2' })
   assert.ok(requests.some(({ url, method }) => method === 'POST' && url.endsWith('/r2/buckets')))
   const uploaded = commands.find(({ config }) => config?.name === 'blasto-core')
@@ -88,7 +88,7 @@ test('Cloudflare defaults to R2 and can keep local disk or file-server Workers',
   assert.deepEqual(uploaded.config.r2_buckets, [{ binding: 'R2_BUCKET', bucket_name: 'blasto-objects' }])
 
   const nodes = (await world()).create()
-  await nodes.signIn('en')
+  nodes.setOwner('owner@example.com')
   await nodes.install({ ...cloud, storage: 'node', fileServers: 2 })
   const names = nodes.store.state.deployed
   assert.ok(names['blasto-file-server'] && names['blasto-file-server-1'] && names['blasto-file-server-2'])
@@ -97,7 +97,7 @@ test('Cloudflare defaults to R2 and can keep local disk or file-server Workers',
 test('an older Cloudflare install without a file choice keeps local disk', async () => {
   const { create } = await world()
   const installer = create()
-  await installer.signIn('en')
+  installer.setOwner('owner@example.com')
   installer.store.update({ install: cloud, domain: cloud.domain })
   await installer.install(installer.saved)
   assert.equal(installer.saved.storage, 'local')
@@ -106,10 +106,10 @@ test('an older Cloudflare install without a file choice keeps local disk', async
 test('a later install cannot change the storage choice', async () => {
   const { create } = await world()
   const first = create()
-  await first.signIn('en')
+  first.setOwner('owner@example.com')
   await first.install(cloud)
   const second = create()
-  await second.signIn('en')
+  second.setOwner('owner@example.com')
   await assert.rejects(second.install({ ...cloud, storage: 'local' }), code('installDifferent'))
   await second.install(second.saved)
 })
@@ -117,7 +117,7 @@ test('a later install cannot change the storage choice', async () => {
 test('compose and Caddy accept file-server nodes', async () => {
   const dir = tempDir()
   const storage = { storage: 'node', fileServers: 2 }
-  const file = JSON.parse(composeFile({ grant: await grant(dir), hosts: null,
+  const file = JSON.parse(composeFile({ images: (await localRelease(dir)).images, hosts: null,
     urls: publicUrls(null), secret, storage }))
   assert.ok(file.services['file-server-1'])
   assert.match(caddyfile({ hosts: null, email: 'owner@example.com', passwordHash: 'hash', storage }), /reverse_proxy 127.0.0.1:8091 127.0.0.1:8092/)

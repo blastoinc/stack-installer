@@ -4,7 +4,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { ask, write, strings } = require('../blasto-runtime')
 const { Stop } = require('./stop')
-const { retired, services, ssoApps, workerName } = require('./services')
+const { retired, untouched, services, ssoApps, workerName } = require('./services')
 const { dumpMysql, restoreMysql } = require('./mysql-backup')
 
 const cloudTarget = target => target === 'cloudflare'
@@ -41,23 +41,16 @@ class Updates {
       undo: undo ? { version: update.from, at: update.at } : null }
   }
 
-  /** The current release from the account service, with only what Blasto signed. */
-  async grant() {
-    const { result, license } = this.store.state
+  /** The current release, with only what Blasto signed. */
+  async release() {
+    const { result } = this.store.state
     ask('judge.mayUpdate', strings({ interrupted: false, version: result?.version ?? '', offered: '' }))
-    const { target, email } = result
-    const key = this.store.secrets.licenseKey
-    const { account } = this.installer
-    if (!key && !account.token && !account.grant) await this.installer.signIn(this.installer.language)
-    const grant = key && license ? { account: { email }, license: { key, ...license }, release: await account.updates(key, target) }
-      : await account.entitlements(target)
-    this.installer.remember(grant.license.key)
-    return this.installer.checked(grant, target, { signed: true })
+    return this.installer.release(result.target, { update: true })
   }
 
   /** Whether a newer release exists. */
   async check() {
-    const { release } = await this.grant()
+    const release = await this.release()
     const { version: installed } = this.store.state.result
     return { installed, offered: release.version, newer: this.order(installed, release.version) === 'newer' }
   }
@@ -134,11 +127,11 @@ class Updates {
       const may = offered => ask('judge.mayUpdate', strings({ interrupted: this.status?.interrupted === true, version: state.result?.version ?? '', offered }))
       may('')
       const { target, database } = state.install
-      const grant = await this.grant()
-      may(grant.release.version)
-      accept?.(grant.release.version)
+      const release = await this.release()
+      may(release.version)
+      accept?.(release.version)
       this.from = state.result.version
-      this.to = grant.release.version
+      this.to = release.version
       this.final = false
       if (cloudTarget(target)) await this.installer.connectCloudflare()
       if (database === 'own-mysql') await this.installer.connectMysql({ target })
@@ -150,7 +143,7 @@ class Updates {
         moving: moved => this.record({ moved }) }
       this.changing = true
       try {
-        const result = await this.installer.apply(this.installer.completed(state.install), grant, steps)
+        const result = await this.installer.apply(this.installer.completed(state.install), release, steps)
         this.record({ phase: 'done' })
         this.clean()
         return result
@@ -223,12 +216,12 @@ class Updates {
     const backup = { snapshots, d1: {} }
     if (cloudTarget(target)) {
       backup.workers = {}
-      for (const name of Object.keys(state.deployed)) if (name !== workerName(retired)) {
+      for (const name of Object.keys(state.deployed)) if (name !== workerName(retired) && !untouched.has(name)) {
         const version = await cloudflare.liveVersion(accountId, name)
         if (!version) throw problem('backup')
         backup.workers[name] = version
       }
-      for (const id of Object.values(database === 'd1' ? state.d1 : {})) backup.d1[id] = await cloudflare.bookmarkD1(accountId, id)
+      for (const [name, id] of Object.entries(database === 'd1' ? state.d1 : {})) if (!untouched.has(name)) backup.d1[id] = await cloudflare.bookmarkD1(accountId, id)
     } else {
       const { coreD1 } = state
       if (database === 'd1') backup.d1[coreD1.id] = await cloudflare.bookmarkD1(coreD1.accountId, coreD1.id, { token: store.secrets.d1Token })

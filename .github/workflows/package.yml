@@ -159,7 +159,7 @@ jobs:
               cli=/usr/bin/blasto-stack ;;
           esac
           "$cli" --version | grep -F "$(node -p "require('./package.json').version")"
-          "$cli" --demo --yes --language en --target cloudflare --domain example.com --database d1 | grep -F "Blasto is ready"
+          "$cli" --demo --yes --language en --owner owner@example.com --target cloudflare --domain example.com --database d1 | grep -F "Blasto is ready"
       - uses: actions/upload-artifact@v4
         if: ${{ !inputs.sign || runner.os != 'Linux' }}
         with:

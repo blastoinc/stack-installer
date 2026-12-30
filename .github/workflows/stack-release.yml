@@ -6,8 +6,8 @@ on:
         description: Release version, for example 1.0.0
         required: true
       images:
-        description: 'Container images for on-premise installs as JSON, for example {"core": "registry.example/core@sha256:..."}. Leave empty for Cloudflare only.'
-        required: false
+        description: 'Container images of every app for on-premise installs as JSON, for example {"core": "ghcr.io/blastoinc/core@sha256:..."}.'
+        required: true
 permissions:
   contents: read
 jobs:
@@ -29,8 +29,8 @@ jobs:
       - run: npm run release:stack -- --version "$VERSION"
         env:
           VERSION: ${{ inputs.version }}
-          # Read-only access to the repositories listed in release.json.
-          GH_TOKEN: ${{ secrets.STACK_READ_TOKEN }}
+          # Read-only access to the repositories in release.json. Needed only while one of them is private.
+          GH_TOKEN: ${{ secrets.STACK_READ_TOKEN || github.token }}
       - name: Check that the packages contain only compiled output
         run: for file in out/release/*.tgz; do node scripts/verify-compiled.js --tarball "$file"; done
       - name: Sign the stack packages
@@ -54,3 +54,32 @@ jobs:
             out/release/release.json
             out/release/SHA256SUMS
             out/release/blasto-release-key.asc
+  # Only this job may write releases, and it has none of the signing secrets.
+  draft:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stack-${{ inputs.version }}
+          path: release
+      # A prerelease never becomes the latest release, so the links to the installer app keep working.
+      - name: Save the packages in a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            echo '::error::Enter a version such as 1.0.0.'
+            exit 1
+          fi
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "stack-v$VERSION" <<< "$existing"; then
+            echo "::error::A release for stack-v$VERSION already exists. Choose a new version or remove the old draft."
+            exit 1
+          fi
+          gh release create "stack-v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --draft --prerelease --latest=false \
+            --target "$GITHUB_SHA" --title "Blasto packages $VERSION" \
+            --notes "The packages that Blasto Stack installs. Download Blasto Stack itself from the latest release."

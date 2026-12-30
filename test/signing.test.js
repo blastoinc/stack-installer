@@ -18,14 +18,16 @@ test('a release is signed only with the pinned key and with every part', () => {
   const secret = text(pair.privateKey, 'pkcs8'), pinned = text(pair.publicKey, 'spki')
   const hash = '0a'.repeat(32)
   const packages = Object.fromEntries(artifacts.map(id => [id, { file: id + '.tgz', sha256: hash }]))
-  const images = Object.fromEntries(artifacts.map(id => [id, `registry.example/${id}@sha256:${hash}`]))
+  const images = Object.fromEntries(artifacts.map(id => [id, `ghcr.io/blastoinc/${id}@sha256:${hash}`]))
   const description = { version: '1.1.0', packages, images }
   const signed = signRelease(description, secret, pinned)
   assert.equal(trustedRelease(signed, 'on-premise', pinned).images.core, images.core)
-  assert.deepEqual(trustedRelease(signRelease({ version: '1.1.0', packages }, secret, pinned), 'cloudflare', pinned).packages, packages)
+  assert.deepEqual(trustedRelease(signRelease({ version: '1.1.0', packages }, secret, pinned), 'cloudflare', pinned).packages,
+    Object.fromEntries(artifacts.map(id => [id, { sha256: hash,
+      url: `https://github.com/blastoinc/stack-installer/releases/download/stack-v1.1.0/blasto-${id}-1.1.0.tgz` }])))
   assert.throws(() => signRelease(description, text(crypto.generateKeyPairSync('ed25519').privateKey, 'pkcs8'), pinned), /private half/)
   assert.throws(() => signRelease(description, secret), /private half/)
-  assert.throws(() => signRelease({ ...description, images: { ...images, core: 'registry.example/core:1.1.0' } }, secret, pinned), { code: 'releaseIncomplete' })
+  assert.throws(() => signRelease({ ...description, images: { ...images, core: 'ghcr.io/blastoinc/core:1.1.0' } }, secret, pinned), { code: 'releaseIncomplete' })
   assert.throws(() => signRelease({ ...description, packages: { ...packages, core: undefined } }, secret, pinned), { code: 'releaseIncomplete' })
   assert.throws(() => signRelease({ version: '1.1.0' }, secret, pinned), /neither/)
   const workflow = read('.github/workflows/stack-release.yml')

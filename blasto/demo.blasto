@@ -6,7 +6,7 @@ export function demoJson(): string {
     const zones = list([record([textField("id", "1"), textField("name", "example.com")]),
         record([textField("id", "2"), textField("name", "example.org")])]);
     return record([
-        textField("email", "you@example.com"), textField("page", "https://admin.blasto.dev/"), textField("code", "DEMO-1234"),
+        textField("email", "you@example.com"),
         field("accounts", list([account])), field("domains", zones),
         textField("password", "demo-only-not-a-real-password"), textField("version", "1.0.0"), textField("nextVersion", "1.1.0")
     ]);
