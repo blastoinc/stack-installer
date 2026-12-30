@@ -3,7 +3,7 @@
   "productName": "Blasto Stack",
   "version": "1.0.0",
   "description": "Install the whole Blasto stack on Cloudflare or on your own server",
-  "license": "SEE LICENSE IN LICENSE",
+  "license": "MIT",
   "author": "Blasto Inc <support@blasto.dev>",
   "homepage": "https://blasto.dev",
   "repository": "github:blastoinc/stack-installer",

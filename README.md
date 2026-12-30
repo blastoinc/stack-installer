@@ -70,4 +70,4 @@ This installer does not set up compute. [Blasto Node](https://blasto.dev/node/) 
 - [Release manifest](docs/RELEASE_MANIFEST.md): where the installer finds the packages and what it trusts
 - [Report a problem or ask for a feature](https://github.com/blastoinc/bugs)
 
-Use is governed by the [commercial license](LICENSE).
+The installer uses the [MIT license](LICENSE).
