@@ -1,6 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const crypto = require('node:crypto')
+const fs = require('node:fs')
 const { world, release, owner } = require('./helpers')
 const { constants } = require('../src/blasto-runtime')
 
@@ -36,7 +37,7 @@ test('an install needs no account, no sign-in at Blasto and no license', async (
     assert.equal(installer.store.state.license, undefined)
     assert.deepEqual(Object.keys(installer.store.secrets).filter(name => /licen|invite/i.test(name)), [])
     if (choice === cloud) continue
-    const { services } = JSON.parse(require('node:fs').readFileSync(installer.store.path('server', 'compose.json'), 'utf8'))
+    const { services } = JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8'))
     for (const id of ['core', 'bots', 'pulse', 'vibe', 'command-center'])
       assert.match(services[id].image, new RegExp(`^ghcr\\.io/blastoinc/${id}@sha256:[0-9a-f]{64}$`))
     assert.ok(!place.commands.some(({ args }) => args[0] === 'login'))
@@ -113,6 +114,24 @@ test('an older release that is offered again is refused, a newer one is fine', a
   assert.ok(!changed(place.commands))
   await place.offer('1.2.0')
   assert.equal((await repair()).version, '1.2.0')
+})
+
+test('a repair does not take back an update that another program finished in the meantime', async () => {
+  const place = await customer()
+  await place.make().install(cloud)
+  const installer = place.make(), { release } = installer, { stateFile } = installer.store
+  assert.equal(installer.store.state.result.version, '1.0.0')
+  // The program in the background finishes its update while this one still reads the old release.
+  installer.release = async (...args) => {
+    const found = await release.apply(installer, args)
+    const state = JSON.parse(fs.readFileSync(stateFile, 'utf8'))
+    fs.writeFileSync(stateFile, JSON.stringify({ ...state, result: { ...state.result, version: '1.1.0' } }))
+    return found
+  }
+  place.commands.length = 0
+  await assert.rejects(installer.install(installer.saved), code('releaseOlder'))
+  assert.ok(!changed(place.commands))
+  assert.equal(place.make().result.version, '1.1.0')
 })
 
 test('a manifest that cannot be read has its own reason', async () => {

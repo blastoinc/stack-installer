@@ -226,6 +226,10 @@ class Updates {
       const { coreD1 } = state
       if (database === 'd1') backup.d1[coreD1.id] = await cloudflare.bookmarkD1(coreD1.accountId, coreD1.id, { token: store.secrets.d1Token })
       backup.volumes = await this.onpremise.saveVolumes(dir)
+      if (!this.separateMysql) {
+        backup.databases = 'mysql.sql'
+        await this.onpremise.saveDatabases(dir, backup.databases)
+      }
     }
     if (this.separateMysql) {
       backup.mysql = 'mysql.jsonl.gz'
@@ -336,11 +340,13 @@ class Updates {
       if (await this.cloudflare.liveVersion(install.accountId, name) !== version) await this.cloudflare.rollBack(install.accountId, name, version)
   }
 
-  async dataBack({ dir, d1, volumes, mysql, workers }) {
+  async dataBack({ dir, d1, volumes: saved, databases, mysql, workers }) {
     const { store, cloudflare } = this
     const { target, accountId } = store.state.install
     const cloud = cloudTarget(target)
-    if (!cloud && !this.onpremise.hasVolumes(dir, volumes) || mysql && !fs.existsSync(path.join(dir, mysql))) throw problem('backup')
+    // An earlier installer also copied the volume of Admin.
+    const volumes = cloud ? [] : ask('judge.volumes', { items: saved, databases: Boolean(databases) })
+    if (!this.onpremise.hasVolumes(dir, volumes) || [databases, mysql].some(file => file && !fs.existsSync(path.join(dir, file)))) throw problem('backup')
     this.record({ data: true })
     if (!cloud) await this.onpremise.stop()
     if (mysql) await this.withMysql(connection => restoreMysql(connection, path.join(dir, mysql)))
@@ -348,6 +354,7 @@ class Updates {
       await cloudflare.restoreD1(cloud ? accountId : store.state.coreD1.accountId, id, bookmark, cloud ? {} : { token: store.secrets.d1Token })
     if (!cloud) {
       await this.onpremise.loadVolumes(dir, volumes)
+      if (databases) await this.onpremise.loadDatabases(dir, databases)
       return this.onpremise.startSaved(dir)
     }
     // A new deployment restarts the apps, so none of them keeps what it had read before.

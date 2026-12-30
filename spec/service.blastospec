@@ -74,9 +74,10 @@
     "from": "before Blasto was free",
     "ignored": ["license", "licenseKey", "inviteService", "coreInvite", "sso-admin"],
     "dataOwner": "LICENSE_TENANT_ID is the owner ID of the data in Core. Core keeps exactly the value that it has, no other app gets it, and new installs leave it unset. The running Core has the last word, then the note of the installer.",
-    "leftAlone": { "admin": "Cloudflare: Worker, address and database stay as they are. On-premise: the container ends, its volume and database stay.",
+    "leftAlone": { "admin": "Cloudflare: Worker, address and database stay as they are. On-premise: the container ends. Its volume and its database in the MySQL of the stack stay, are in no backup and are never replaced by one.",
       "website": "the database or table of the website stays as it is" },
-    "undo": "brings the previous release back, on-premise with its Admin container"
+    "undo": "brings the previous release back, on-premise with its Admin container, which finds its data as it left it",
+    "earlierBackup": "A backup that an installer from before made holds the MySQL of the stack only as one volume, so it returns as a whole. The volume of Admin in it is ignored."
   },
   "rules": {
     "language": "blasto",
@@ -95,7 +96,7 @@
       "withoutKey": "every downloaded release is refused", "images": "pinned by sha256 digest", "downgrade": "refused for updates and repairs" },
     "steps": ["download", "backup", "core", "bots", "pulse", "vibe", "command-center", "verify"],
     "backup": { "cloudflare": ["Worker version IDs", "D1 Time Travel bookmarks", "tables of the apps in MySQL"],
-      "on-premise": ["Compose files", "every data volume while the apps are stopped", "tables of the apps in an own MySQL server"],
+      "on-premise": ["Compose files", "the data volumes of the apps while they are stopped", "the databases of the apps in the MySQL of the stack, one by one", "tables of the apps in an own MySQL server"],
       "apps": "POST /api/recovery/snapshots in Bots and Pulse", "folder": "backups, readable by this user only", "kept": 1 },
     "failure": "The previous release comes back by itself. An interrupted update can only go back.",
     "undo": ["programs", "the note of the app itself", "the backup of the data, only when an app cannot use what is saved now"],

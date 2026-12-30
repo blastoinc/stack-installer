@@ -21,26 +21,26 @@ test('volumes and Compose files return exactly after a new version changed them'
   const write = version => {
     fs.mkdirSync(store.path('server'), { recursive: true, mode: 0o700 })
     fs.writeFileSync(store.path('server', 'compose.json'), JSON.stringify({ name: 'blasto-update-test',
-      volumes: { 'core-data': {}, 'admin-data': {}, 'gateway-data': {} },
+      volumes: { 'core-data': {}, 'bots-data': {}, 'admin-data': {}, 'gateway-data': {} },
       services: { app: { image: 'caddy:2', stop_grace_period: '1s', command: ['sh', '-c', `echo ${version} >> /core/log; exec tail -f /dev/null`],
-        volumes: ['core-data:/core', 'admin-data:/admin', 'gateway-data:/gateway'] } } }), { mode: 0o600 })
+        volumes: ['core-data:/core', 'bots-data:/bots', 'admin-data:/admin', 'gateway-data:/gateway'] } } }), { mode: 0o600 })
   }
   const inside = script => docker(['compose', '--file', store.path('server', 'compose.json'), 'exec', '-T', 'app', 'sh', '-c', script]).trim()
-  const listing = () => inside('cd / && find core admin -exec stat -c "%n %a %u:%g" {} + | sort; cat /core/binary | sha256sum; readlink /core/link')
+  const listing = () => inside('cd / && find core bots -exec stat -c "%n %a %u:%g" {} + | sort; cat /core/binary | sha256sum; readlink /core/link')
   const dir = tempDir()
   try {
     write('old')
     await onpremise.up()
     inside('mkdir -p /core/deep/er; head -c 300000 /dev/urandom > /core/binary; echo secret > /core/deep/er/.hidden; ' +
-      'chown -R 10001:10001 /core/deep; chmod 600 /core/deep/er/.hidden; ln -s binary /core/link; echo mine > /admin/note')
+      'chown -R 10001:10001 /core/deep; chmod 600 /core/deep/er/.hidden; ln -s binary /core/link; echo mine > /bots/note; echo mine > /admin/note')
     const before = listing()
     const names = await onpremise.saveVolumes(dir)
-    assert.deepEqual(names.sort(), ['blasto-update-test_admin-data', 'blasto-update-test_core-data'])
+    assert.deepEqual(names.sort(), ['blasto-update-test_bots-data', 'blasto-update-test_core-data'])
     assert.equal(fs.readdirSync(dir).filter(name => name.endsWith('.tar')).length, 2)
 
     write('new')
     await onpremise.up()
-    inside('rm -r /core/deep /core/binary; echo changed > /admin/note; echo extra > /admin/extra; echo certificate > /gateway/kept')
+    inside('rm -r /core/deep /core/binary; echo changed > /bots/note; echo extra > /bots/extra; echo changed > /admin/note; echo certificate > /gateway/kept')
     await onpremise.stop()
     await onpremise.loadVolumes(dir, names)
     await onpremise.startSaved(dir)
@@ -49,7 +49,9 @@ test('volumes and Compose files return exactly after a new version changed them'
     const changing = text => text.split('\n').filter(line => !line.startsWith('core/log ')).join('\n')
     assert.equal(changing(listing()), changing(before))
     assert.equal(inside('cat /gateway/kept'), 'certificate')
-    assert.equal(inside('cat /admin/note; cat /core/deep/er/.hidden; ls /admin'), 'mine\nsecret\nnote')
+    assert.equal(inside('cat /bots/note; cat /core/deep/er/.hidden; ls /bots'), 'mine\nsecret\nnote')
+    // The volume of the old Admin is neither copied nor replaced.
+    assert.equal(inside('cat /admin/note'), 'changed')
   } finally { docker(['compose', '--file', store.path('server', 'compose.json'), 'down', '--volumes', '--timeout', '1']) }
 })
 
@@ -138,12 +140,15 @@ test('a whole server is updated and goes back with real containers, volumes and 
   fs.writeFileSync(path.join(build, 'app.js'), standIn)
   fs.writeFileSync(path.join(build, 'Dockerfile'), 'FROM node:22-alpine\nARG VERSION\nENV VERSION=$VERSION\nCOPY app.js /app.js\nENTRYPOINT ["node", "/app.js"]\n')
   for (const version of versions) docker(['build', '--quiet', '--build-arg', 'VERSION=' + version, '--tag', `${image}:${version}`, build])
-  let broken = false
+  let broken = false, saved = false
+  const query = text => docker(['exec', project + '-mysql-1', 'sh', '-c', 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -h127.0.0.1 -ublasto -N -e "$1"', 'mysql', text], { stdio: 'pipe' }).trim()
   const status = app => JSON.parse(docker(['exec', `${project}-${app}-1`, 'cat', '/data/status']))
   const place = await world({ answer: ({ url, app }) => {
     if (url.pathname !== '/api/health' || !['bots', 'pulse'].includes(app)) return
     const { version, usable } = status(app)
     if (app === 'pulse') return json({}, broken && version === '1.2.0' ? 500 : 200)
+    // The old release runs again, and its Admin saves something before the data of the apps returns.
+    if (!usable && !saved) { query("INSERT INTO admin.records VALUES ('while going back')"); saved = true }
     return json({ safe_mode: !usable })
   } })
   const real = createRunner({ log: () => {} })
@@ -152,9 +157,11 @@ test('a whole server is updated and goes back with real containers, volumes and 
   const run = async (command, args, options) => {
     if (command !== 'docker' || ['info'].includes(args[0])) return place.create().shared.run(command, args, options)
     if (args.at(-2) === 'pull') return { code: 0, stdout: '', stderr: '' }
-    args = args.map(value => value.replaceAll('source=blasto-stack_', `source=${project}_`))
+    args = args.map(value => value.replaceAll('blasto-stack_', project + '_'))
     if (args[1] === '--file') {
-      const file = args[2], text = fs.readFileSync(file, 'utf8')
+      const file = args[2], text = fs.readFileSync(file, 'utf8'), init = path.join(path.dirname(file), 'init.sql')
+      // The database that an install from before Blasto was free also has.
+      if (!fs.readFileSync(init, 'utf8').includes('admin')) fs.appendFileSync(init, "CREATE DATABASE admin;\nGRANT ALL PRIVILEGES ON admin.* TO 'blasto'@'%';\n")
       const config = JSON.parse(text.replace(/ghcr\.io\/blastoinc\/[\w-]+(?::([\d.]+)|@sha256:(\w+))/g, (_, tag, digest) => `${image}:${tag ?? digests.get(digest)}`))
       config.name = project
       for (const service of Object.values(config.services)) { delete service.ports; service.stop_grace_period = service.image.startsWith('mysql') ? '20s' : '2s' }
@@ -168,7 +175,7 @@ test('a whole server is updated and goes back with real containers, volumes and 
   const offer = async version => fs.writeFileSync(place.releaseFile, JSON.stringify(await release(place.dir, version)))
   const sql = async text => {
     for (let attempt = 0; ; attempt++) try {
-      return docker(['exec', project + '-mysql-1', 'sh', '-c', 'MYSQL_PWD="$MYSQL_PASSWORD" exec mysql -h127.0.0.1 -ublasto -N -e "$1"', 'mysql', text], { stdio: 'pipe' }).trim()
+      return query(text)
     } catch (error) {
       if (attempt === 60) throw error
       await wait(0.5)
@@ -182,6 +189,7 @@ test('a whole server is updated and goes back with real containers, volumes and 
     await installer.install({ target: 'on-premise', database: 'mysql' })
     assert.deepEqual(running(), all('1.0.0'))
     await sql("CREATE TABLE core.notes (note VARCHAR(80)); INSERT INTO core.notes VALUES ('before')")
+    await sql("CREATE TABLE admin.records (note VARCHAR(80)); INSERT INTO admin.records VALUES ('before')")
 
     await offer('1.1.0')
     assert.equal((await create().update()).version, '1.1.0')
@@ -199,6 +207,8 @@ test('a whole server is updated and goes back with real containers, volumes and 
     assert.equal(status('bots').usable, true)
     assert.equal(create().store.state.update.data, true)
     assert.equal(await sql('SELECT note FROM core.notes'), 'before\nafter the update')
+    assert.equal(saved, true)
+    assert.equal(await sql('SELECT note FROM admin.records'), 'before\nwhile going back')
   } finally {
     const names = kind => docker([kind, 'ls', '--quiet', '--filter', 'label=com.docker.compose.project=' + project, ...(kind === 'container' ? ['--all'] : [])]).split('\n').filter(Boolean)
     for (const kind of ['container', 'volume', 'network']) { const found = names(kind); if (found.length) docker([kind, 'rm', ...(kind === 'network' ? [] : ['--force']), ...found]) }

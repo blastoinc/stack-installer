@@ -1,6 +1,6 @@
 import { textField, record, stop, missing } from "./json.blasto";
 import { Names, digits, only, sized, word } from "./text.blasto";
-import { appIds, d1Tables } from "./catalog.blasto";
+import { appIds, d1Tables, leftAlone } from "./catalog.blasto";
 import { requiredArtifacts } from "./install.blasto";
 
 /// Updates of an installed stack. One release holds every app, because the apps are tested together.
@@ -163,5 +163,17 @@ export function tablesUnclear(app: string, names: string[]): boolean {
     return starts.filter(start => known.every(ending => names.includes(start + ending))).length > 1;
 }
 
-/// The volumes with data. The gateway keeps only certificates, which it can request again.
-export function dataVolumes(names: string[]): Names { return { items: names.filter(name => name !== "gateway-data") }; }
+/// `databases` tells whether the databases of the apps have a copy of their own.
+export interface VolumesIn { items: string[]; databases: boolean; }
+
+/// Whether a volume belongs to `id`. Compose puts the name of the stack in front of its volumes.
+export function volumeOf(name: string, id: string): boolean { return name === id + "-data" || name.endsWith("_" + id + "-data"); }
+
+/// The volumes that a backup copies and the way back replaces. The gateway keeps only certificates, which it can request again.
+/// The volume of MySQL also holds the databases of the parts that are left alone. The way back starts the old Admin before it
+/// knows whether the data has to return, so replacing the whole volume could undo what Admin saved. The databases of the apps
+/// are copied one by one instead. Only a backup of an earlier installer has no such copy.
+export function dataVolumes(listed: VolumesIn): Names {
+    return { items: listed.items.filter(name => !volumeOf(name, "gateway") && !(listed.databases && volumeOf(name, "mysql")) &&
+        leftAlone().items.every(id => !volumeOf(name, id))) };
+}

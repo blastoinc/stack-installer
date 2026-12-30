@@ -15,8 +15,8 @@ export function apps(): Apps {
     ] };
 }
 
-/// Parts that earlier versions installed and new ones do not need. They hold data of the customer, so the installer never
-/// changes, copies or deletes them.
+/// Parts that earlier versions installed and new ones do not need. They hold data of the customer, so an update never
+/// changes, copies or deletes that data. A backup leaves it out, and the way back therefore cannot replace it.
 export function leftAlone(): Names { return { items: ["admin", "website"] }; }
 
 export function appIds(): Names {

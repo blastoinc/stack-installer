@@ -233,8 +233,11 @@ class Installer {
     if (files.storage === 'local') prepareLocalDir(files.storageDir)
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
     const release = await this.release(target)
-    ask('judge.mayInstall', { version: this.store.state.result?.version ?? '', offered: String(release.version) })
-    const result = await this.updates.install(() => this.apply(choice, release, undefined, plan))
+    const result = await this.updates.install(() => {
+      // Asked under the lock, because another program may have updated the stack while this one waited or downloaded.
+      ask('judge.mayInstall', { version: this.store.state.result?.version ?? '', offered: String(release.version) })
+      return this.apply(choice, release, undefined, plan)
+    })
     await this.tellCore()
     return result
   }

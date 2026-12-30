@@ -117,7 +117,7 @@ Download the newest installer and open it on the same computer. It finds your in
 Blasto Admin is no longer part of the stack:
 
 - **On Cloudflare** the Admin app, its address and its database stay in your account as they are. The installer does not use, change or delete them. You can remove `blasto-admin` in the Cloudflare dashboard when you no longer need it.
-- **On your own server** the Admin container stops. Its data stays in the Docker volume `blasto-stack_admin-data` and in the MySQL database `admin`. Going back to the previous version starts it again.
+- **On your own server** the Admin container stops. Its data stays in the Docker volume `blasto-stack_admin-data` and in the MySQL database `admin`. The backups of the installer leave that data out, so an update or a way back never changes it. Going back to the previous version starts Admin again.
 
 ### Update from Blasto Core
 

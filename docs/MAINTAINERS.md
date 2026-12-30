@@ -186,7 +186,7 @@ Host, port and database are fixed once an install has started. A changed user or
 | Cloudflare Workers | The ID of the version that runs | A deployment of that version, with its own settings and secrets |
 | D1 | A Time Travel bookmark. Cloudflare keeps the history for 30 days, or 7 on the free plan | Restore to the bookmark |
 | MySQL outside the server | A copy of the tables of the apps in `backups/`. Other tables in the same database are never read | A table that the new version changed first gets its old definition back. Then the rows return in one transaction for each app |
-| Your own server | The apps stop, then every volume and the Compose files are copied to `backups/` | The Compose files return, and the volumes if needed |
+| Your own server | The apps stop. The Compose files and the volumes of the apps are copied to `backups/`, and `mysqldump` writes the databases of the apps to `mysql.sql` there | The Compose files return. If needed, the volumes and each of those databases are replaced |
 | Bots and Pulse | A note in the app itself, `POST /api/recovery/snapshots` | `POST /api/recovery/rollback` |
 
 The way back keeps what people saved since the update when it can. First only the programs go back. If every app is healthy, that is all. Otherwise the apps that can go back to their own note. Only if an app still does not run or reports safe mode does the backup of the data return, and changes since then are lost. A refused sign-in or an open checklist never brings it back.
@@ -195,7 +195,9 @@ The way back keeps what people saved since the update when it can. First only th
 
 The first update takes Admin out of the stack without touching its data. `leftAlone` in `blasto/catalog.blasto` lists what the installer does not read, change, copy or delete any more: the Worker, address and D1 database of `admin`, and the D1 database or table of the website.
 
-On-premise the new Compose file has no `admin` service. `docker compose up --remove-orphans` ends its container, and Compose never deletes a volume there. The copy of the volumes still includes `admin-data`, because the list comes from the Compose files that were running. Going back therefore starts Admin again with its data.
+On-premise the new Compose file has no `admin` service. `docker compose up --remove-orphans` ends its container, and Compose never deletes a volume there. Going back returns the old Compose files, so Admin starts again with its own volume and database.
+
+`dataVolumes` in `blasto/update.blasto` keeps `admin-data` out of the backup and the way back. The volume `mysql-data` also holds the databases `admin` and `website`, and the way back starts the old release, with Admin, minutes before it knows whether the data has to return. Admin can save something in between. That is why `mysql-data` is never copied as a whole. MySQL starts without the apps, and only the databases in `databaseNames` are copied and replaced. A backup that an earlier installer made has no `mysql.sql`. MySQL then still returns as a whole volume, because that is the only copy.
 
 A release from before that asks for its license after a way back can answer with 402. That is not a problem with its data, so the update counts it as running.
 

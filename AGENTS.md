@@ -16,7 +16,7 @@ The user knows at most their domain. Never add a question for a key, token, conn
 - Pull request builds stay unsigned. A signed installer build, every `v*` tag release and every stack package release must fail without their settings. Keep `scripts/signing.js`, `.github/workflows/package.yml`, `.github/workflows/stack-release.yml`, `.github/workflows/release.yml`, the publish workflows and `docs/CODE_SIGNING.md` in step. The installer app is always the latest GitHub Release. Releases of the stack packages are prereleases.
 - Blasto is free. Never add an account, a license, a plan, an identifier or a request to a host of Blasto. The only addresses are the ones of the customer, of the providers they chose and of GitHub.
 - An installed copy trusts a release only by its signature. Never use an address, hash or image from outside the signed statement, and never accept an older release.
-- Never read, change or delete the Admin app and the website database that an older install left behind. `leftAlone` in `blasto/catalog.blasto` lists them.
+- Never read, change or delete the Admin app and the website database that an older install left behind. `leftAlone` in `blasto/catalog.blasto` lists them. Keep them out of every backup too, because the way back would replace them.
 - Update `docs/RELEASE_MANIFEST.md` and `spec/service.blastospec` together with the manifest and the report to Core. Keep `spec/i18n.blastospec` in step with the locale catalogs.
 
 ## Language Requirement (Blasto Only)

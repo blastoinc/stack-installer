@@ -28,6 +28,8 @@ const compose = ({ commands }) => commands.filter(({ name, args }) => name === '
   .map(({ args }) => args[3])
 const volumes = ({ commands }, part) => commands.filter(({ args }) => args[0] === 'run' && args.join(' ').includes(part))
   .map(({ args }) => args.join(' ').match(/source=(blasto-stack_[\w-]+)/)[1])
+/** The programs of MySQL that ran next to the database of a server. */
+const databases = ({ commands }) => commands.filter(({ args }) => args.includes('blasto-stack_default')).map(({ args }) => args.slice(args.indexOf('mysql:8.4') + 1))
 
 test('Cloudflare moves to the next release after a backup, one app at a time', async () => {
   const place = await installed(cloud)
@@ -261,10 +263,51 @@ test('a server from before Blasto was free loses the container of Admin, keeps i
   }
   // `up --remove-orphans` ends its container. Only `down --volumes` or `volume rm` would delete data.
   assert.ok(!place.commands.some(({ args }) => args.includes('down') || args.includes('rm') || args.includes('--volumes')))
-  assert.ok(volumes(place, '-cf').includes('blasto-stack_admin-data'))
+  // Its data is in no copy, neither as a volume nor as a database.
+  assert.deepEqual(volumes(place, '-cf'), apps.concat('objects').map(id => `blasto-stack_${id}-data`))
+  assert.deepEqual(databases(place).map(args => args.slice(args.indexOf('--databases') + 1)), [['core', 'bots', 'pulse', 'command_center', 'vibe']])
   assert.equal((await place.create().undo()).version, '1.0.0')
+  // The old Compose file starts Admin again with the volume that nobody touched.
   assert.equal(fs.readFileSync(file, 'utf8'), before)
+  assert.deepEqual(JSON.parse(before).services.admin.volumes, ['admin-data:/data'])
+  assert.equal(compose(place).at(-1), 'up')
   assert.deepEqual(volumes(place, '-xf'), [])
+})
+
+test('data that has to return never replaces what Admin saved', async () => {
+  let damaged = false
+  const answer = ({ url, app }) => app === 'bots' && url.pathname === '/api/health' ? json({ safe_mode: damaged }) : undefined
+  const place = await installed(server, { answer }, { old: { tenant: 'tenant-1' } })
+  const file = place.installer.store.path('server', 'compose.json'), before = fs.readFileSync(file, 'utf8')
+  await place.create({ run: keepsCopies(place) }).update()
+  const back = () => {
+    damaged = true
+    place.commands.length = 0
+    const { run } = place.create().shared
+    return place.create({ run: (command, args, options) => {
+      if (args.join(' ').includes('blasto-stack_objects-data.tar')) damaged = false
+      return run(command, args, options)
+    } }).undo()
+  }
+  const { stateFile } = place.installer.store, done = fs.readFileSync(stateFile, 'utf8')
+  assert.equal((await back()).version, '1.0.0')
+  // Admin already runs while the apps are checked, so nothing of it may be replaced after that.
+  assert.deepEqual(compose(place), ['up', 'stop', 'up', 'up'])
+  assert.deepEqual(volumes(place, '-xf'), apps.concat('objects').map(id => `blasto-stack_${id}-data`))
+  assert.deepEqual(databases(place), [['sh', '-c', 'exec mysql --host=mysql --user=blasto < /backup/mysql.sql']])
+  assert.equal(fs.readFileSync(file, 'utf8'), before)
+
+  // A backup of an earlier installer has the volume of Admin, and MySQL only as a whole volume.
+  const state = JSON.parse(done), { backup } = state.update
+  delete backup.databases
+  for (const id of ['admin', 'mysql']) {
+    backup.volumes.push(`blasto-stack_${id}-data`)
+    fs.writeFileSync(path.join(backup.dir, `blasto-stack_${id}-data.tar`), 'copy')
+  }
+  fs.writeFileSync(stateFile, JSON.stringify(state))
+  assert.equal((await back()).version, '1.0.0')
+  assert.deepEqual(volumes(place, '-xf'), apps.concat('objects', 'mysql').map(id => `blasto-stack_${id}-data`))
+  assert.deepEqual(databases(place), [])
 })
 
 test('a repair of an install from before Blasto was free keeps the owner ID and needs no license', async () => {
@@ -292,7 +335,7 @@ test('a repair of an install from before Blasto was free keeps the owner ID and 
 const keepsCopies = place => {
   const { run } = place.create().shared
   return async (command, args, options) => {
-    const copy = args.join(' ').match(/source=([^,]+),target=\/backup .*-cf \/backup\/(\S+)/)
+    const copy = args.join(' ').match(/source=([^,]+),target=\/backup .*(?:-cf |--result-file=)\/backup\/(\S+)/)
     if (copy) fs.writeFileSync(path.join(copy[1], copy[2]), 'copy')
     return run(command, args, options)
   }
@@ -303,9 +346,12 @@ test('a server stops, copies its data and starts the next release', async () => 
   const installer = place.create({ run: keepsCopies(place) })
   const before = fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8')
   assert.equal((await installer.update()).version, '1.1.0')
-  assert.deepEqual(compose(place), ['pull', 'stop', 'up'])
-  const names = ['mysql', 'core', 'bots', 'pulse', 'vibe', 'command-center', 'objects'].map(id => `blasto-stack_${id}-data`)
-  assert.deepEqual(volumes(place, '-cf'), names)
+  assert.deepEqual(compose(place), ['pull', 'stop', 'up', 'up'])
+  assert.deepEqual(volumes(place, '-cf'), apps.concat('objects').map(id => `blasto-stack_${id}-data`))
+  // Only MySQL runs for the copy of the databases. Its password reaches Docker through the environment.
+  assert.deepEqual(place.commands.find(({ args }) => args[3] === 'up').args.slice(3), ['up', '--detach', '--no-recreate', '--wait', 'mysql'])
+  assert.equal(databases(place).length, 1)
+  assert.ok(!place.commands.some(({ args }) => args.join(' ').includes(installer.store.secrets.mysql)))
   assert.match(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8'), /core@sha256:/)
   const { dir } = installer.store.state.update.backup
   if (process.platform !== 'win32') assert.equal(fs.statSync(dir).mode & 0o777, 0o700)
@@ -326,14 +372,13 @@ test('a server goes back to its copies when the old release cannot use the data'
   const place = await installed(server, { answer })
   const keep = keepsCopies(place)
   const run = async (command, args, options) => {
-    if (args.at(-1).includes('blasto-stack_mysql-data.tar') && args.at(-1).includes('-xf')) damaged = false
-    if (args[3] === 'up') damaged = true
-    if (damaged && args[3] === 'up' && place.commands.some(({ args }) => String(args.at(-1)).includes('-xf'))) damaged = false
+    if (args[3] === 'up' && args.at(-1) !== 'mysql') damaged = !databases(place).some(([program]) => program === 'sh')
     return keep(command, args, options)
   }
   await assert.rejects(place.create({ run }).update(), code('updateUndone'))
-  assert.deepEqual(compose(place), ['pull', 'stop', 'up', 'up', 'stop', 'up'])
-  assert.equal(volumes(place, '-xf').length, 7)
+  assert.deepEqual(compose(place), ['pull', 'stop', 'up', 'up', 'up', 'stop', 'up', 'up'])
+  assert.equal(volumes(place, '-xf').length, 6)
+  assert.deepEqual(databases(place).map(([program]) => program), ['mysqldump', 'sh'])
 })
 
 test('a server keeps running when the download or the backup fails', async () => {
@@ -350,10 +395,12 @@ test('a server keeps running when the download or the backup fails', async () =>
   }
   await assert.rejects(place.create({ run: failing('pull') }).update(), code('downloadFailed'))
   assert.ok(!compose(place).includes('stop'))
-  await assert.rejects(place.create({ run: failing('core-data') }).update(), code('toolFailed'))
-  assert.equal(compose(place).at(-1), 'up')
-  assert.equal(fs.readFileSync(file, 'utf8'), before)
-  assert.deepEqual(fs.readdirSync(place.installer.store.path('backups')), [])
+  for (const part of ['core-data', 'mysqldump']) {
+    await assert.rejects(place.create({ run: failing(part) }).update(), code('toolFailed'))
+    assert.equal(place.commands.at(-1).args.at(-1), '--remove-orphans')
+    assert.equal(fs.readFileSync(file, 'utf8'), before)
+    assert.deepEqual(fs.readdirSync(place.installer.store.path('backups')), [])
+  }
   assert.equal(place.create().updateStatus.interrupted, false)
 })
 
