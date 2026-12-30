@@ -329,19 +329,27 @@ class Updates {
     store.update({ result: { ...store.state.result, version: update.from }, update: { ...store.state.update, phase: 'undone' } })
   }
 
-  async programsBack({ dir, workers }) {
+  /** What a backup of Cloudflare may bring back. An earlier installer also saved Admin and the database of the website. */
+  returning({ d1, workers = {} }) {
+    const names = this.store.state.d1 ?? {}
+    const left = new Set(Object.keys(names).filter(name => untouched.has(name)).map(name => names[name]))
+    return { d1: Object.entries(d1).filter(([id]) => !left.has(id)), workers: Object.entries(workers).filter(([name]) => !untouched.has(name)) }
+  }
+
+  async programsBack({ dir, ...backup }) {
     const { install } = this.store.state
     if (!cloudTarget(install.target)) return this.onpremise.startSaved(dir)
     // The address goes back first. The Worker that had it before still runs.
     const { moved } = this.store.state.update
     if (moved) await this.cloudflare.attach(install.accountId, moved.from, moved.hostname, moved.zoneId)
     // Newest first, because the other apps rely on Core.
-    for (const [name, version] of Object.entries(workers).reverse())
+    for (const [name, version] of this.returning(backup).workers.reverse())
       if (await this.cloudflare.liveVersion(install.accountId, name) !== version) await this.cloudflare.rollBack(install.accountId, name, version)
   }
 
-  async dataBack({ dir, d1, volumes: saved, databases, mysql, workers }) {
+  async dataBack({ dir, volumes: saved, databases, mysql, ...backup }) {
     const { store, cloudflare } = this
+    const { d1, workers } = this.returning(backup)
     const { target, accountId } = store.state.install
     const cloud = cloudTarget(target)
     // An earlier installer also copied the volume of Admin.
@@ -350,7 +358,7 @@ class Updates {
     this.record({ data: true })
     if (!cloud) await this.onpremise.stop()
     if (mysql) await this.withMysql(connection => restoreMysql(connection, path.join(dir, mysql)))
-    for (const [id, bookmark] of Object.entries(d1))
+    for (const [id, bookmark] of d1)
       await cloudflare.restoreD1(cloud ? accountId : store.state.coreD1.accountId, id, bookmark, cloud ? {} : { token: store.secrets.d1Token })
     if (!cloud) {
       await this.onpremise.loadVolumes(dir, volumes)
@@ -358,7 +366,7 @@ class Updates {
       return this.onpremise.startSaved(dir)
     }
     // A new deployment restarts the apps, so none of them keeps what it had read before.
-    for (const [name, version] of Object.entries(workers)) await cloudflare.rollBack(accountId, name, version)
+    for (const [name, version] of workers) await cloudflare.rollBack(accountId, name, version)
   }
 
   /** Only the last backup stays. */

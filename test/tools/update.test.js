@@ -157,7 +157,8 @@ test('a whole server is updated and goes back with real containers, volumes and 
   const run = async (command, args, options) => {
     if (command !== 'docker' || ['info'].includes(args[0])) return place.create().shared.run(command, args, options)
     if (args.at(-2) === 'pull') return { code: 0, stdout: '', stderr: '' }
-    args = args.map(value => value.replaceAll('blasto-stack_', project + '_'))
+    // Only the volumes and the network. The installer looks for its copies under their own names.
+    args = args.map(value => value.replaceAll('source=blasto-stack_', `source=${project}_`).replace(/^blasto-stack_default$/, project + '_default'))
     if (args[1] === '--file') {
       const file = args[2], text = fs.readFileSync(file, 'utf8'), init = path.join(path.dirname(file), 'init.sql')
       // The database that an install from before Blasto was free also has.

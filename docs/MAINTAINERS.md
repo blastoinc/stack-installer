@@ -199,6 +199,8 @@ On-premise the new Compose file has no `admin` service. `docker compose up --rem
 
 `dataVolumes` in `blasto/update.blasto` keeps `admin-data` out of the backup and the way back. The volume `mysql-data` also holds the databases `admin` and `website`, and the way back starts the old release, with Admin, minutes before it knows whether the data has to return. Admin can save something in between. That is why `mysql-data` is never copied as a whole. MySQL starts without the apps, and only the databases in `databaseNames` are copied and replaced. A backup that an earlier installer made has no `mysql.sql`. MySQL then still returns as a whole volume, because that is the only copy.
 
+On Cloudflare and with MySQL outside the server, such a backup also holds the Worker, the D1 bookmarks and the tables of Admin and the website. The way back skips them.
+
 A release from before that asks for its license after a way back can answer with 402. That is not a problem with its data, so the update counts it as running.
 
 ### Updates from Core

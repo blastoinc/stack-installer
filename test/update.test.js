@@ -247,6 +247,48 @@ test('an install from before Blasto was free is updated without its license, and
   }
 })
 
+test('a backup of an earlier installer never brings back Admin or the database of the website', async () => {
+  let damaged = false
+  const answer = ({ url, live, app }) => {
+    if (app !== 'bots' || url.pathname !== '/api/health') return
+    if (live['blasto-bots'] === 'blasto-bots#2') { damaged = true; return json({}) }
+    return json({ safe_mode: damaged })
+  }
+  const place = await installed(cloud, { answer }, { old: { tenant: 'tenant-1', noted: 'tenant-1' } })
+  await place.installer.update()
+  const { stateFile } = place.installer.store, state = JSON.parse(fs.readFileSync(stateFile, 'utf8')), { backup } = state.update
+  // An earlier installer also saved these. Admin has changed since then.
+  Object.assign(backup.workers, { 'blasto-admin': 'blasto-admin#0' })
+  for (const name of ['admin', 'website']) {
+    state.d1['blasto-' + name] = 'd1-blasto-' + name
+    backup.d1['d1-blasto-' + name] = 'bookmark-d1-blasto-' + name
+  }
+  fs.writeFileSync(stateFile, JSON.stringify(state))
+  place.requests.length = 0
+  const fetch = async (input, options) => {
+    if (String(input).includes('time_travel/restore?bookmark=bookmark-d1-blasto-bots')) damaged = false
+    return place.create().shared.fetch(input, options)
+  }
+  assert.equal((await place.create({ fetch }).undo()).version, '1.0.0')
+  // The data of the apps did return, and nothing else.
+  assert.equal(place.requests.filter(({ url }) => url.includes('time_travel/restore')).length, apps.length)
+  assert.equal(place.live['blasto-admin'], 'blasto-admin#1')
+  assert.deepEqual(place.requests.filter(({ url }) => /blasto-(admin|website)/.test(url)), [])
+})
+
+test('a copy of MySQL from an earlier installer leaves the tables of Admin as they are', async () => {
+  const { restoreMysql } = require('../src/engine/mysql-backup')
+  const file = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'blasto-mysql-')), 'mysql.gz')
+  const lines = ['admin', 'bots'].flatMap(app => [{ app, table: app + '_state', columns: [{ name: 'id', type: 'int' }], create: 'CREATE ' + app },
+    { rows: [['31']] }, { end: app }])
+  fs.writeFileSync(file, Buffer.concat(lines.map(line => require('node:zlib').gzipSync(JSON.stringify(line) + '\n'))))
+  const queries = []
+  await restoreMysql({ query: async sql => { queries.push(sql); return [[{ 'Create Table': 'CREATE changed' }]] } }, file)
+  assert.ok(queries.includes('CREATE bots'))
+  assert.ok(queries.some(sql => sql.startsWith('INSERT INTO `bots_state`')))
+  assert.deepEqual(queries.filter(sql => sql.includes('admin')), [])
+})
+
 test('a server from before Blasto was free loses the container of Admin, keeps its data and can go back', async () => {
   const place = await installed(server, {}, { old: { tenant: 'ten$ant-1', noted: undefined } })
   const installer = place.create({ run: keepsCopies(place) }), file = installer.store.path('server', 'compose.json')

@@ -3,7 +3,7 @@ const readline = require('node:readline')
 const zlib = require('node:zlib')
 const { ask, constants } = require('../blasto-runtime')
 
-const { apps } = constants()
+const { apps, leftAlone } = constants()
 const rowsPerRead = 200
 const bytesPerWrite = 1 << 20
 const quoted = name => '`' + String(name).replaceAll('`', '``') + '`'
@@ -85,13 +85,14 @@ function linesOf(file) {
   return readline.createInterface({ input: unpacked, crlfDelay: Infinity })
 }
 
-/** Reads a copy to its end and returns its tables. A file that stops early must not change anything. */
+/** Reads a copy to its end and returns its tables. A file that stops early must not change anything. An earlier installer also
+ * copied parts that are left alone now. Their tables stay as they are. */
 async function tablesIn(file) {
   const tables = []
   let open = false
   for await (const line of linesOf(file)) {
-    const { table, create, end } = JSON.parse(line)
-    if (table) tables.push({ table, create })
+    const { app, table, create, end } = JSON.parse(line)
+    if (table && !leftAlone.includes(app)) tables.push({ table, create })
     open = !end
   }
   if (open) throw Error('The backup is incomplete')
@@ -125,7 +126,7 @@ async function restoreMysql(connection, file) {
   await restoreDefinitions(connection, await tablesIn(file))
   const lines = linesOf(file)
   let table, insert, values
-  let open = false, batch = [], size = 0
+  let open = false, skip = false, batch = [], size = 0
   const flush = async () => {
     if (batch.length) await connection.query(insert + batch.map(() => values).join(', '), batch.flat())
     batch = []
@@ -134,6 +135,8 @@ async function restoreMysql(connection, file) {
   try {
     for await (const line of lines) {
       const entry = JSON.parse(line)
+      if (entry.app) skip = leftAlone.includes(entry.app)
+      if (skip) continue
       if (entry.table) {
         await flush()
         if (!open) await connection.query('START TRANSACTION')
