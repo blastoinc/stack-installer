@@ -19,6 +19,11 @@ export function apps(): Apps {
 /// changes, copies or deletes that data. A backup leaves it out, and the way back therefore cannot replace it.
 export function leftAlone(): Names { return { items: ["admin", "website"] }; }
 
+/// The names out of `names` that a backup may hold and the way back may replace. A name is a part or its Worker or database.
+export function managed(names: string[]): Names {
+    return { items: names.filter(name => leftAlone().items.every(id => name !== id && name !== workerName(id))) };
+}
+
 export function appIds(): Names {
     return { items: apps().items.map(app => app.id) };
 }

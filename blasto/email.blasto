@@ -54,6 +54,19 @@ export function ownerEmail(typed: string): string {
     return record([textField("email", address)]);
 }
 
+/// The owner of an install. One that was noted when the install created something stays, then the one of a finished install.
+/// `chosen` only counts while there is neither.
+export function installOwner(noted: string, finished: string, chosen: string): string { return first(first(noted, finished), chosen); }
+
+/// Somebody types the address of the owner. It is only used while the install has none yet.
+export function newOwner(noted: string, finished: string, typed: string): string {
+    const kept = installOwner(noted, finished, "");
+    return kept === "" ? ownerEmail(typed) : record([textField("email", kept)]);
+}
+
+/// Nothing can be installed without an owner.
+export function ownerNeeded(owner: string): string { return owner === "" ? stop("ownerEmail") : "true"; }
+
 /// The first text that is not empty.
 export function first(value: string, other: string): string { return value === "" ? other : value; }
 

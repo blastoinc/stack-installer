@@ -1,8 +1,8 @@
 import { field, textField, record, stop } from "./json.blasto";
 import { Names, percent, units, hostLike, controlled, spaced } from "./text.blasto";
-import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady, appIds, databaseNames, leftAlone } from "./catalog.blasto";
+import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady, appIds, databaseNames, leftAlone, managed } from "./catalog.blasto";
 import { StorageIn, fileServerIds, storageChoice, objectVars, objectSecrets } from "./storage.blasto";
-import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress, ownerEmail } from "./email.blasto";
+import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress, ownerEmail, installOwner, newOwner, ownerNeeded } from "./email.blasto";
 import { Server, SettingsIn, secretNames, heartbeatTokens, workerVars, workerSettings, nodeSettings, nodeEnvironment, keptOwner } from "./settings.blasto";
 import { ComposeIn, GatewayIn, composeFile, caddyfile, initSql } from "./compose.blasto";
 import { WorkerIn, CompanionIn, AddressChange, workerConfig, companionConfig, reservedWorkers, zoneFor, addressesTaken, addressChange, ownAddress, addressRequest, hyperdriveConfig, d1Policy } from "./cloudflare.blasto";
@@ -14,7 +14,7 @@ import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccou
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { AgentIn, agentAction, requestDone, agentProblem, lookProblem, agentStop, versionRefused } from "./agent.blasto";
-import { Statement, ReleaseIn, VolumesIn, manifestUrl, packageUrl, manifestAnswer, mayInstall, mayUpdate, mayUndo, updateProblem, healthy, releaseKey, releaseSchema, releaseChecked, partsChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes } from "./update.blasto";
+import { Statement, ReleaseIn, VolumesIn, manifestUrl, packageUrl, manifestAnswer, mayInstall, mayUpdate, mayUndo, updateProblem, healthy, releaseKey, releaseSchema, releaseChecked, signatureNeeded, partsChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes } from "./update.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
 import { StatusIn, ConnectorIn, TokenPolicyIn } from "./connectors.blasto";
@@ -58,6 +58,15 @@ function plain(op: string, input: string): void {
         console.log(keptOwner(request));
     }
     if (op === "text.initSql") { console.log(initSql()); }
+    if (op === "text.installOwner") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(installOwner(part(request, "noted"), part(request, "finished"), part(request, "chosen")));
+    }
+    if (op === "text.newOwner") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(newOwner(part(request, "noted"), part(request, "finished"), part(request, "typed")));
+    }
+    if (op === "text.ownerNeeded") { console.log(ownerNeeded(input)); }
     if (op === "text.ownerEmail") { console.log(ownerEmail(input)); }
     if (op === "text.manifest") { console.log(manifestAnswer(input)); }
     if (op === "text.accountId") { console.log(cloudflareAccountId(input)); }
@@ -250,6 +259,14 @@ function judge(op: string, input: string): void {
         const release: ReleaseIn = JSON.parse(input);
         console.log(releaseChecked(release));
     }
+    if (op === "judge.signatureNeeded") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(signatureNeeded(part(request, "local") === "true", part(request, "update") === "true").toString());
+    }
+    if (op === "judge.managed") {
+        const listed: Names = JSON.parse(input);
+        console.log(JSON.stringify(managed(listed.items).items));
+    }
     if (op === "judge.parts") {
         const parts: Names = JSON.parse(input);
         console.log(partsChecked(parts.items));
@@ -370,6 +387,20 @@ test(emailAddress("me@example") === "");
 test(emailAddress("a@b@c.de") === "");
 test(emailAddress("a b@c.de") === "");
 test(ownerEmail(" Me+blasto@Example.com ") === "{\"email\":\"me+blasto@example.com\"}");
+test(installOwner("a@b.de", "c@d.de", "e@f.de") === "a@b.de");
+test(installOwner("", "c@d.de", "e@f.de") === "c@d.de");
+test(installOwner("", "", "e@f.de") === "e@f.de");
+test(installOwner("", "", "") === "");
+test(newOwner("a@b.de", "", "new@b.de") === "{\"email\":\"a@b.de\"}");
+test(newOwner("", "c@d.de", "wrong") === "{\"email\":\"c@d.de\"}");
+test(newOwner("", "", " New@b.de") === "{\"email\":\"new@b.de\"}");
+test(newOwner("", "", "wrong") === "{\"problem\":\"ownerEmail\"}");
+test(ownerNeeded("") === "{\"problem\":\"ownerEmail\"}");
+test(ownerNeeded("a@b.de") === "true");
+test(managed(["blasto-core", "blasto-admin", "blasto-website", "admin", "bots"]).items.join(",") === "blasto-core,bots");
+test(signatureNeeded(true, false) === false);
+test(signatureNeeded(true, true) === true);
+test(signatureNeeded(false, false) === true);
 test(ownerEmail("me") === "{\"problem\":\"ownerEmail\"}");
 test(ownerEmail("a{b@example.com") === "{\"problem\":\"ownerEmail\"}");
 test(ownerEmail("a\"b@example.com") === "{\"problem\":\"ownerEmail\"}");

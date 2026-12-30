@@ -140,12 +140,13 @@ class Installer {
   /** The address of the person who owns the install and signs in with it. Empty until somebody has given one. */
   get owner() {
     const { email, result } = this.store.state
-    return email ?? result?.email ?? this.chosenOwner ?? ''
+    return write('text.installOwner', strings({ noted: email, finished: result?.email, chosen: this.chosenOwner }))
   }
 
   /** Keeps the owner of a new install in memory. One that already created something keeps the owner that it has. */
   setOwner(email) {
-    if (!this.owner || this.chosenOwner) this.chosenOwner = ask('text.ownerEmail', String(email ?? '')).email
+    const { email: noted, result } = this.store.state
+    this.chosenOwner = ask('text.newOwner', strings({ noted, finished: result?.email, typed: email })).email
     return { email: this.owner }
   }
 
@@ -218,7 +219,7 @@ class Installer {
   }
 
   async install({ target, accountId, domain, database, storage, storageDir, fileServers, email: emailChoice, connectCore }) {
-    if (!this.owner) throw new Stop('ownerEmail')
+    ask('text.ownerNeeded', this.owner)
     database ??= this.defaults(target).database
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
     const files = normalizeStorage({ storage: this.chosenStorage(storage, target), storageDir, fileServers, target })
@@ -245,7 +246,7 @@ class Installer {
   /** The current release, with only what Blasto signed. An install from a local file is the one that needs no signature. */
   async release(target, { update = false } = {}) {
     const { release, local } = await currentRelease({ fetch: this.shared.fetch, env: this.env })
-    const checked = local && !update ? release : trustedRelease(release, target, this.releaseKey, { local })
+    const checked = ask('judge.signatureNeeded', strings({ local, update })) ? trustedRelease(release, target, this.releaseKey, { local }) : release
     const parts = target === 'cloudflare' ? checked.packages : checked.images
     ask('judge.parts', { items: Object.keys(parts ?? {}).filter(id => parts[id]) })
     return checked

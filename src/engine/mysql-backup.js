@@ -3,7 +3,8 @@ const readline = require('node:readline')
 const zlib = require('node:zlib')
 const { ask, constants } = require('../blasto-runtime')
 
-const { apps, leftAlone } = constants()
+const { apps } = constants()
+const managed = app => ask('judge.managed', { items: [app] }).length > 0
 const rowsPerRead = 200
 const bytesPerWrite = 1 << 20
 const quoted = name => '`' + String(name).replaceAll('`', '``') + '`'
@@ -92,7 +93,7 @@ async function tablesIn(file) {
   let open = false
   for await (const line of linesOf(file)) {
     const { app, table, create, end } = JSON.parse(line)
-    if (table && !leftAlone.includes(app)) tables.push({ table, create })
+    if (table && managed(app)) tables.push({ table, create })
     open = !end
   }
   if (open) throw Error('The backup is incomplete')
@@ -135,7 +136,7 @@ async function restoreMysql(connection, file) {
   try {
     for await (const line of lines) {
       const entry = JSON.parse(line)
-      if (entry.app) skip = leftAlone.includes(entry.app)
+      if (entry.app) skip = !managed(entry.app)
       if (skip) continue
       if (entry.table) {
         await flush()

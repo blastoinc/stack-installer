@@ -4,7 +4,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { ask, write, strings } = require('../blasto-runtime')
 const { Stop } = require('./stop')
-const { retired, untouched, services, ssoApps, workerName } = require('./services')
+const { retired, services, ssoApps, workerName } = require('./services')
 const { dumpMysql, restoreMysql } = require('./mysql-backup')
 
 const cloudTarget = target => target === 'cloudflare'
@@ -19,6 +19,8 @@ function lockIn(file) {
     if (error.code !== 'ENOENT') throw error
   }
 }
+/** The names of what a backup may hold. Blasto leaves out the parts that only earlier versions installed. */
+const managed = named => ask('judge.managed', { items: Object.keys(named) })
 const cancelled = error => error instanceof Stop && error.code === 'cancelled'
 
 /**
@@ -216,12 +218,12 @@ class Updates {
     const backup = { snapshots, d1: {} }
     if (cloudTarget(target)) {
       backup.workers = {}
-      for (const name of Object.keys(state.deployed)) if (name !== workerName(retired) && !untouched.has(name)) {
+      for (const name of managed(state.deployed)) if (name !== workerName(retired)) {
         const version = await cloudflare.liveVersion(accountId, name)
         if (!version) throw problem('backup')
         backup.workers[name] = version
       }
-      for (const [name, id] of Object.entries(database === 'd1' ? state.d1 : {})) if (!untouched.has(name)) backup.d1[id] = await cloudflare.bookmarkD1(accountId, id)
+      for (const name of managed(database === 'd1' ? state.d1 : {})) backup.d1[state.d1[name]] = await cloudflare.bookmarkD1(accountId, state.d1[name])
     } else {
       const { coreD1 } = state
       if (database === 'd1') backup.d1[coreD1.id] = await cloudflare.bookmarkD1(coreD1.accountId, coreD1.id, { token: store.secrets.d1Token })
@@ -332,8 +334,9 @@ class Updates {
   /** What a backup of Cloudflare may bring back. An earlier installer also saved Admin and the database of the website. */
   returning({ d1, workers = {} }) {
     const names = this.store.state.d1 ?? {}
-    const left = new Set(Object.keys(names).filter(name => untouched.has(name)).map(name => names[name]))
-    return { d1: Object.entries(d1).filter(([id]) => !left.has(id)), workers: Object.entries(workers).filter(([name]) => !untouched.has(name)) }
+    // Only the state knows which database an ID belongs to.
+    const kept = managed(names), left = Object.keys(names).filter(name => !kept.includes(name)).map(name => names[name])
+    return { d1: Object.entries(d1).filter(([id]) => !left.includes(id)), workers: managed(workers).map(name => [name, workers[name]]) }
   }
 
   async programsBack({ dir, ...backup }) {

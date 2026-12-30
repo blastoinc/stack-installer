@@ -60,6 +60,9 @@ export function releaseChecked(input: ReleaseIn): string {
     return record([textField("version", statement.version)]);
 }
 
+/// Only an install from a local file, by somebody who builds Blasto, may use a release without a signature. An update never may.
+export function signatureNeeded(local: boolean, update: boolean): boolean { return update || !local; }
+
 /// A release that nobody signed, as in a local file, must still hold every part. `parts` names what it has.
 export function partsChecked(parts: string[]): string {
     for (const id of requiredArtifacts().items) {

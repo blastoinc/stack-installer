@@ -1,5 +1,5 @@
 import { field, textField, record } from "./json.blasto";
-import { apps, leftAlone, targets, databaseChoices, companionsJson, d1TablesJson, databaseNames, mysqlCa, dockerHost, aiKeyNames, ignoredCredentials } from "./catalog.blasto";
+import { apps, targets, databaseChoices, companionsJson, d1TablesJson, databaseNames, mysqlCa, dockerHost, aiKeyNames, ignoredCredentials } from "./catalog.blasto";
 import { storages, fileServerPort, objectPath, r2Bucket, cloudNames } from "./storage.blasto";
 import { providers, microsoftModes, mailApps, mailSecretFields, presetsJson } from "./email.blasto";
 import { heartbeatServices } from "./settings.blasto";
@@ -17,7 +17,7 @@ export function names(name: string, items: string[]): string { return field(name
 /// Every fixed value that the bridge and the front ends need. The bridge reads it once.
 export function constants(): string {
     const catalog = [
-        field("apps", JSON.stringify(apps().items)), names("leftAlone", leftAlone().items), names("targets", targets().items), names("databases", databaseChoices().items),
+        field("apps", JSON.stringify(apps().items)), names("targets", targets().items), names("databases", databaseChoices().items),
         field("companions", companionsJson()), field("d1Tables", d1TablesJson()), names("databaseNames", databaseNames().items),
         textField("mysqlCa", mysqlCa()), textField("dockerHost", dockerHost()), names("aiKeyNames", aiKeyNames().items),
         names("ignoredCredentials", ignoredCredentials().items), names("artifacts", requiredArtifacts().items),
