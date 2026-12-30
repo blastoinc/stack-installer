@@ -3,7 +3,7 @@ import { Names, percent, units, hostLike, controlled, spaced } from "./text.blas
 import { hostnames, publicUrls, byApp, commandCenterClosed, ssoApps, tablesReady, appIds, databaseNames, leftAlone } from "./catalog.blasto";
 import { StorageIn, fileServerIds, storageChoice, objectVars, objectSecrets } from "./storage.blasto";
 import { Mail, MailIn, MailFor, mailDefaults, mailFields, mailCredential, mailChoice, appMail, mailTemplate, emailAddress, ownerEmail } from "./email.blasto";
-import { Server, SettingsIn, secretNames, heartbeatTokens, workerVars, workerSettings, nodeSettings, nodeEnvironment } from "./settings.blasto";
+import { Server, SettingsIn, secretNames, heartbeatTokens, workerVars, workerSettings, nodeSettings, nodeEnvironment, keptOwner } from "./settings.blasto";
 import { ComposeIn, GatewayIn, composeFile, caddyfile, initSql } from "./compose.blasto";
 import { WorkerIn, CompanionIn, AddressChange, workerConfig, companionConfig, reservedWorkers, zoneFor, addressesTaken, addressChange, ownAddress, addressRequest, hyperdriveConfig, d1Policy } from "./cloudflare.blasto";
 import { serverChoice, sameServer, connectionPlan, connectionFailure, versionSupported, loopback } from "./mysql.blasto";
@@ -52,6 +52,10 @@ function plain(op: string, input: string): void {
     if (op === "text.loopback") { console.log(loopback(input).toString()); }
     if (op === "text.fileServers") {
         if (const count = u32(input)) { console.log(JSON.stringify(fileServerIds(count).items)); } else { console.log("[]"); }
+    }
+    if (op === "text.keptOwner") {
+        const request: Map<string, string> = JSON.parse(input);
+        console.log(keptOwner(request));
     }
     if (op === "text.initSql") { console.log(initSql()); }
     if (op === "text.ownerEmail") { console.log(ownerEmail(input)); }
@@ -402,6 +406,23 @@ function cloudVar(id: string, name: string): string {
     return workerVars(id, settings("cloudflare", "https://core.example.com")).get(name) ?? "";
 }
 test(cloudVar("core", "LICENSE_TENANT_ID") === "tenant-1");
+function ownerFrom(places: string[]): string {
+    const known = new Map<string, string>();
+    for (const place of places) { known.set(place, place + "-id"); }
+    return keptOwner(known);
+}
+function ownerWithout(place: string): string {
+    const known = new Map<string, string>();
+    known.set("license", "license-id");
+    known.set(place, "");
+    return keptOwner(known);
+}
+test(ownerFrom(["license", "running", "noted"]) === "noted-id");
+test(ownerFrom(["license", "running"]) === "running-id");
+test(ownerFrom(["license"]) === "license-id");
+test(keptOwner(new Map<string, string>()) === "");
+test(ownerWithout("noted") === "");
+test(ownerWithout("running") === "");
 test(cloudVar("bots", "LICENSE_TENANT_ID") === "");
 test(cloudVar("command-center", "LICENSE_TENANT_ID") === "");
 test(node("core", "LICENSE_TENANT_ID") === "");

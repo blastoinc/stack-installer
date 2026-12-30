@@ -26,7 +26,7 @@ async function installed(choice, options = {}, next = {}) {
 const deploys = ({ commands }) => commands.filter(({ args }) => args[0] === 'deploy').map(({ config }) => config.name)
 const compose = ({ commands }) => commands.filter(({ name, args }) => name === 'docker' && args[0] === 'compose' && args[1] === '--file')
   .map(({ args }) => args[3])
-const volumes = ({ commands }, part) => commands.filter(({ args }) => args[0] === 'run' && args.join(' ').includes(part))
+const volumes = ({ commands }, part) => commands.filter(({ args }) => args[0] === 'run' && args.join(' ').includes(` ${part} `))
   .map(({ args }) => args.join(' ').match(/source=(blasto-stack_[\w-]+)/)[1])
 /** The programs of MySQL that ran next to the database of a server. */
 const databases = ({ commands }) => commands.filter(({ args }) => args.includes('blasto-stack_default')).map(({ args }) => args.slice(args.indexOf('mysql:8.4') + 1))

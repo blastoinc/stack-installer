@@ -1,5 +1,5 @@
 const fs = require('node:fs')
-const { ask, strings, constants } = require('../blasto-runtime')
+const { ask, write, strings, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 const { Store, readablePassword, writePrivate } = require('./store')
 const { createRunner, aiKeyNames } = require('./run')
@@ -253,14 +253,13 @@ class Installer {
 
   /**
    * The owner ID that an existing Core keeps its data under. It has to get exactly that one again, or it would not find the
-   * data. The Core that runs now knows best. The note of an earlier version is for one that cannot be read.
+   * data. Blasto chooses between the places that may know it. The running Core is only asked when there is no note.
    */
   async tenant(target, accountId) {
-    const { tenant, license } = this.store.state
-    if (tenant !== undefined) return tenant
-    const running = target === 'cloudflare' ? await this.cloudflare.setting(accountId, 'core', 'LICENSE_TENANT_ID')
-      : this.onpremise.setting('LICENSE_TENANT_ID')
-    return running ?? license?.tenant_id ?? ''
+    const { tenant: noted, license } = this.store.state
+    const running = noted !== undefined ? undefined
+      : target === 'cloudflare' ? await this.cloudflare.setting(accountId, 'core', 'LICENSE_TENANT_ID') : this.onpremise.setting('LICENSE_TENANT_ID')
+    return write('text.keptOwner', strings({ noted, running, license: license?.tenant_id }))
   }
 
   /** Sets up every app from a release. An update passes `steps` to prepare a backup and to check each app before the next one. */

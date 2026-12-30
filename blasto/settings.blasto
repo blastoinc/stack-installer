@@ -30,6 +30,13 @@ export function secretNames(target: string, core: string, storage: string, ownSe
 
 export function secret(input: SettingsIn, name: string): string { return input.secrets.get(name) ?? ""; }
 
+/// The owner ID that the data in an existing Core belongs to. `noted` is what this installer kept, `running` is what the Core
+/// that runs now has, and `license` is what an earlier version noted. A missing name stands for a value that nobody knows. An
+/// empty one stands for a Core without an ID, so a later source may not replace it.
+export function keptOwner(known: Map<string, string>): string {
+    return known.get("noted") ?? known.get("running") ?? known.get("license") ?? "";
+}
+
 /// Core finds its data under this ID. Another value, or a missing one, would hide everything that it has saved.
 export function dataOwner(id: string, input: SettingsIn): Map<string, string> {
     return filled(new Map<string, string>(), "LICENSE_TENANT_ID", id === "core" ? input.tenant : "");
