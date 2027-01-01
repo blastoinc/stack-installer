@@ -339,7 +339,8 @@ test('data that has to return never replaces what Admin saved', async () => {
   assert.deepEqual(databases(place), [['sh', '-c', 'exec mysql --host=mysql --user=blasto < /backup/mysql.sql']])
   assert.equal(fs.readFileSync(file, 'utf8'), before)
 
-  // A backup of an earlier installer has the volume of Admin, and MySQL only as a whole volume.
+  // A backup of an earlier installer has the volume of Admin, and MySQL only as a whole volume. That one also holds the
+  // databases of Admin and the website, so no data returns and the backup stays.
   const state = JSON.parse(done), { backup } = state.update
   delete backup.databases
   for (const id of ['admin', 'mysql']) {
@@ -347,9 +348,11 @@ test('data that has to return never replaces what Admin saved', async () => {
     fs.writeFileSync(path.join(backup.dir, `blasto-stack_${id}-data.tar`), 'copy')
   }
   fs.writeFileSync(stateFile, JSON.stringify(state))
-  assert.equal((await back()).version, '1.0.0')
-  assert.deepEqual(volumes(place, '-xf'), apps.concat('objects', 'mysql').map(id => `blasto-stack_${id}-data`))
+  await assert.rejects(back(), { code: 'undoIncomplete' })
+  assert.deepEqual(compose(place), ['up'])
+  assert.deepEqual(volumes(place, '-xf'), [])
   assert.deepEqual(databases(place), [])
+  assert.ok(fs.existsSync(backup.dir))
 })
 
 test('a repair of an install from before Blasto was free keeps the owner ID and needs no license', async () => {

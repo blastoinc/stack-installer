@@ -356,7 +356,9 @@ class Updates {
     const { target, accountId } = store.state.install
     const cloud = cloudTarget(target)
     // An earlier installer also copied the volume of Admin.
-    const volumes = cloud ? [] : ask('judge.volumes', { items: saved, databases: Boolean(databases) })
+    const listed = { items: cloud ? [] : saved, databases: Boolean(databases) }
+    if (!ask('judge.dataReturns', listed)) throw problem('backup')
+    const volumes = ask('judge.volumes', listed)
     if (!this.onpremise.hasVolumes(dir, volumes) || [databases, mysql].some(file => file && !fs.existsSync(path.join(dir, file)))) throw problem('backup')
     this.record({ data: true })
     if (!cloud) await this.onpremise.stop()

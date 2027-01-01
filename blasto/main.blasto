@@ -14,7 +14,7 @@ import { connectCoreWanted, connectorKeySource, connectorSecret, cloudflareAccou
 import { language, filledText, problemApp, taskText, databaseKey, storageKey, nodeCommand } from "./i18n.blasto";
 import { demoAsksPrice } from "./demo.blasto";
 import { AgentIn, agentAction, requestDone, agentProblem, lookProblem, agentStop, versionRefused } from "./agent.blasto";
-import { Statement, ReleaseIn, VolumesIn, manifestUrl, packageUrl, manifestAnswer, mayInstall, mayUpdate, mayUndo, updateProblem, healthy, releaseKey, releaseSchema, releaseChecked, signatureNeeded, partsChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes } from "./update.blasto";
+import { Statement, ReleaseIn, VolumesIn, manifestUrl, packageUrl, manifestAnswer, mayInstall, mayUpdate, mayUndo, updateProblem, healthy, releaseKey, releaseSchema, releaseChecked, signatureNeeded, partsChecked, versionOrder, versionValid, pinned, canGoBack, updateSteps, undoSteps, appTables, tablesUnclear, dataVolumes, dataReturns } from "./update.blasto";
 import { constants } from "./constants.blasto";
 import { Listed, Named, Pair, ObjectsIn, LoginIn, part } from "./requests.blasto";
 import { StatusIn, ConnectorIn, TokenPolicyIn } from "./connectors.blasto";
@@ -305,6 +305,10 @@ function judge(op: string, input: string): void {
     if (op === "judge.volumes") {
         const listed: VolumesIn = JSON.parse(input);
         console.log(JSON.stringify(dataVolumes(listed).items));
+    }
+    if (op === "judge.dataReturns") {
+        const listed: VolumesIn = JSON.parse(input);
+        console.log(dataReturns(listed).toString());
     }
     if (op === "judge.clients") {
         const listed: Names = JSON.parse(input);
@@ -695,7 +699,10 @@ test(versionRefused("updateUndone") === true);
 test(versionRefused("dockerStopped") === false);
 test(dataVolumes({ items: ["gateway-data", "mysql-data", "core-data", "command-center-data", "files-1-data"], databases: true }).items.join(",") === "core-data,command-center-data,files-1-data");
 test(dataVolumes({ items: ["admin-data", "website-data", "core-data"], databases: true }).items.join(",") === "core-data");
-test(dataVolumes({ items: ["blasto-stack_admin-data", "blasto-stack_gateway-data", "blasto-stack_mysql-data", "blasto-stack_bots-data"], databases: false }).items.join(",") === "blasto-stack_mysql-data,blasto-stack_bots-data");
+test(dataVolumes({ items: ["blasto-stack_admin-data", "blasto-stack_gateway-data", "blasto-stack_mysql-data", "blasto-stack_bots-data"], databases: false }).items.join(",") === "blasto-stack_bots-data");
+test(dataReturns({ items: ["blasto-stack_mysql-data", "blasto-stack_bots-data"], databases: false }) === false);
+test(dataReturns({ items: ["blasto-stack_mysql-data", "blasto-stack_bots-data"], databases: true }) === true);
+test(dataReturns({ items: ["blasto-stack_bots-data"], databases: false }) === true);
 test(databaseNames().items.every(name => !leftAlone().items.includes(name)) === true);
 
 // Sentences

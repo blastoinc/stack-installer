@@ -175,8 +175,12 @@ export function volumeOf(name: string, id: string): boolean { return name === id
 /// The volumes that a backup copies and the way back replaces. The gateway keeps only certificates, which it can request again.
 /// The volume of MySQL also holds the databases of the parts that are left alone. The way back starts the old Admin before it
 /// knows whether the data has to return, so replacing the whole volume could undo what Admin saved. The databases of the apps
-/// are copied one by one instead. Only a backup of an earlier installer has no such copy.
+/// are copied one by one instead.
 export function dataVolumes(listed: VolumesIn): Names {
-    return { items: listed.items.filter(name => !volumeOf(name, "gateway") && !(listed.databases && volumeOf(name, "mysql")) &&
+    return { items: listed.items.filter(name => !volumeOf(name, "gateway") && !volumeOf(name, "mysql") &&
         leftAlone().items.every(id => !volumeOf(name, id))) };
 }
+
+/// Whether the data of a backup may return. An earlier installer copied MySQL only as a whole volume, together with the
+/// databases that are left alone.
+export function dataReturns(listed: VolumesIn): boolean { return listed.databases || listed.items.every(name => !volumeOf(name, "mysql")); }
