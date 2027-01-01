@@ -1,12 +1,14 @@
 # Install Blasto
 
-## 1. Get an account
+Blasto is free. You need no Blasto account and no license. Cloudflare, a MySQL provider and the AI models that you connect can have their own prices.
 
-Go to [blasto.dev](https://blasto.dev). Request early access, or sign up with your invite code. You need this account once, to sign in to the installer.
+## 1. Download the installer
+
+Get the file for your computer from [blasto.dev/download](https://blasto.dev/download/) or from the [latest release](https://github.com/blastoinc/stack-installer/releases/latest) on GitHub.
 
 ## 2. Open the installer
 
-Start the **Blasto Stack** app or its command line. The [README](../README.md) shows how for each system. The window follows your computer appearance. Use **Theme** in the header to keep **System**, **Light** or **Dark**. The installer remembers that choice. Choose **Sign in and start**. Your browser opens. Check that the page shows the same code as the installer and enter the email of your Blasto account. You receive an email with a second code. Enter it on the page and choose **Connect**. The installer continues by itself and fetches your license.
+Start the **Blasto Stack** app or its command line. The [README](../README.md) shows how for each system. The window follows your computer appearance. Use **Theme** in the header to keep **System**, **Light** or **Dark**. The installer remembers that choice. Choose **Start** and type your email address. You will sign in to every app with it, and the installer creates the password for you. The address stays in your own install. On the command line, `--owner you@example.com` answers this question.
 
 ## 3. Choose where Blasto runs
 
@@ -48,7 +50,7 @@ They also need to know what Blasto expects:
 
 The installer tests the connection before it continues and says what to correct. It signs in and creates and removes a small test table called `blasto_installer_check`. The password is kept in a file on this computer that only your user can read, and never appears in the log. The installer also tells you whether the connection is encrypted.
 
-If the password changes later, open the installer again and sign in. It notices that the old password no longer works and asks for the new one. The server and database cannot be changed after the install has started, because your data is there. Backups and updates of this server remain your responsibility.
+If the password changes later, open the installer again. It notices that the old password no longer works and asks for the new one. The server and database cannot be changed after the install has started, because your data is there. Backups and updates of this server remain your responsibility.
 
 ## 5. Choose where files are kept
 
@@ -77,13 +79,13 @@ On your own computer or server you can also choose:
 
 The from address defaults to `noreply@` plus your domain. Passwords and secrets are typed without being shown, kept in a file that only your user can read, and written into the apps. The installer also writes `email.env.example` with the non-secret settings. That file never contains the password.
 
-Mail delivery depends on the app. On your own server, Admin, Bots and Pulse require implicit TLS for SMTP with a password. The installer selects port 465 for Gmail in those apps. They cannot use a server that only offers STARTTLS. Vibe runs without its account mailer on your own server. The current Command Center Worker cannot use Cloudflare Email Sending.
+Mail delivery depends on the app. On your own server, Bots and Pulse require implicit TLS for SMTP with a password. The installer selects port 465 for Gmail in those apps. They cannot use a server that only offers STARTTLS. Vibe runs without its account mailer on your own server. The current Command Center Worker cannot use Cloudflare Email Sending.
 
 ## 7. Install and sign in
 
-Choose **Install** and keep the window open. The apps are connected to each other for you. The last step, **Check every app**, confirms that each app is healthy, opens with your Blasto account and has finished its setup. Only then does the installer say that Blasto is ready.
+Choose **Install** and keep the window open. The apps are connected to each other for you. The last step, **Check every app**, confirms that each app is healthy, opens with your sign-in and has finished its setup. Only then does the installer say that Blasto is ready.
 
-At the end you see the address of each app and your account. One account opens every app: sign in once, and the other apps know you. When you sign out of one, you are signed out of all of them. The installer also registers the desktop and mobile apps of Vibe, Bots, Pulse and Command Center in Core for this shared sign-in. You do not need to set that up yourself. You add other people in Core and choose there which apps each person may open. Save the password in your password manager. You can open the installer again on the same computer to see it.
+At the end you see the address of each app and your sign-in. One account opens every app: sign in once, and the other apps know you. When you sign out of one, you are signed out of all of them. The installer also registers the desktop and mobile apps of Vibe, Bots, Pulse and Command Center in Core for this shared sign-in. You do not need to set that up yourself. You add other people in Core and choose there which apps each person may open. Save the password in your password manager. You can open the installer again on the same computer to see it.
 
 Two things are different on your own computer or server:
 
@@ -104,7 +106,18 @@ If an app does not work with the new version, the previous version comes back by
 
 Files that you keep in a folder you chose, or in R2, S3, Azure or Google storage, are not part of the backup.
 
+The installer reads the list of the newest packages from GitHub and installs only what Blasto signed. The request says nothing about you or your install. The programs for your own server come from the GitHub container registry, without a sign-in.
+
 Blasto never signs in to your Cloudflare account or your server for an update. Everything runs from your computer.
+
+### If you installed Blasto before it was free
+
+Download the newest installer and open it on the same computer. It finds your install and does not need your license any more. The update works as described above, and your sign-in, addresses and data stay.
+
+Blasto Admin is no longer part of the stack:
+
+- **On Cloudflare** the Admin app, its address and its database stay in your account as they are. The installer does not use, change or delete them. You can remove `blasto-admin` in the Cloudflare dashboard when you no longer need it.
+- **On your own server** the Admin container stops. Its data stays in the Docker volume `blasto-stack_admin-data` and in the MySQL database `admin`. The backups of the installer leave that data out, so an update or a way back never changes it. Going back to the previous version starts Admin again.
 
 ### Update from Blasto Core
 
@@ -118,8 +131,8 @@ On a Mac, the app must be in Applications. On Linux, use the `.deb` file. The Ap
 
 ## If something stops
 
-Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev. Passwords and keys the installer knows are removed from the log.
+Read the message and choose **Try again**. The installer continues where it stopped and keeps what it already created. If it stops again, open the technical log and send it to support@blasto.dev, or report the problem at [github.com/blastoinc/bugs](https://github.com/blastoinc/bugs). Passwords and keys the installer knows are removed from the log. Everybody can read a report on GitHub, so look through the log before you add it there.
 
-To repair an existing install, open the installer on the same computer, sign in and choose **Install** again. The last check signs in to Core with the password from this installer. If you changed that password, or turned on a second sign-in step, the check stops at Core. Undo that change before a repair and make it again afterwards.
+To repair an existing install, open the installer on the same computer, start it and choose **Install** again. The last check signs in to Core with the password from this installer. If you changed that password, or turned on a second sign-in step, the check stops at Core. Undo that change before a repair and make it again afterwards.
 
 If an older version of this installer set up your apps, a repair moves them to the shared account. Command Center loses its separate sign-in. A repair also registers the desktop and mobile apps in Core. Names and addresses that you changed there stay.

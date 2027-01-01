@@ -44,7 +44,7 @@ test('the bundled command line runs and the bundled window finds its files', () 
   execFileSync(process.execPath, [path.join(root, 'scripts/bundle-app.js')], { stdio: 'inherit' })
   const run = (...args) => execFileSync(process.execPath, [path.join(root, 'dist-app/cli.js'), ...args], { encoding: 'utf8' })
   assert.equal(run('--version').trim(), require('../package.json').version)
-  assert.match(run('--demo', '--yes', '--language', 'en', '--local', '--database', 'd1'), /Blasto is ready/)
+  assert.match(run('--demo', '--yes', '--language', 'en', '--local', '--database', 'd1', '--owner', 'owner@example.com'), /Blasto is ready/)
   const dir = path.join(root, 'dist-app/renderer')
   for (const name of ['index.html', 'styles.css']) {
     const files = [...fs.readFileSync(path.join(dir, name), 'utf8').matchAll(/(?:src=|href=|url\()"?([^")\s>]+)/g)].map(match => match[1])

@@ -19,6 +19,8 @@ function lockIn(file) {
     if (error.code !== 'ENOENT') throw error
   }
 }
+/** The names of what a backup may hold. Blasto leaves out the parts that only earlier versions installed. */
+const managed = named => ask('judge.managed', { items: Object.keys(named) })
 const cancelled = error => error instanceof Stop && error.code === 'cancelled'
 
 /**
@@ -41,23 +43,16 @@ class Updates {
       undo: undo ? { version: update.from, at: update.at } : null }
   }
 
-  /** The current release from the account service, with only what Blasto signed. */
-  async grant() {
-    const { result, license } = this.store.state
+  /** The current release, with only what Blasto signed. */
+  async release() {
+    const { result } = this.store.state
     ask('judge.mayUpdate', strings({ interrupted: false, version: result?.version ?? '', offered: '' }))
-    const { target, email } = result
-    const key = this.store.secrets.licenseKey
-    const { account } = this.installer
-    if (!key && !account.token && !account.grant) await this.installer.signIn(this.installer.language)
-    const grant = key && license ? { account: { email }, license: { key, ...license }, release: await account.updates(key, target) }
-      : await account.entitlements(target)
-    this.installer.remember(grant.license.key)
-    return this.installer.checked(grant, target, { signed: true })
+    return this.installer.release(result.target, { update: true })
   }
 
   /** Whether a newer release exists. */
   async check() {
-    const { release } = await this.grant()
+    const release = await this.release()
     const { version: installed } = this.store.state.result
     return { installed, offered: release.version, newer: this.order(installed, release.version) === 'newer' }
   }
@@ -134,11 +129,11 @@ class Updates {
       const may = offered => ask('judge.mayUpdate', strings({ interrupted: this.status?.interrupted === true, version: state.result?.version ?? '', offered }))
       may('')
       const { target, database } = state.install
-      const grant = await this.grant()
-      may(grant.release.version)
-      accept?.(grant.release.version)
+      const release = await this.release()
+      may(release.version)
+      accept?.(release.version)
       this.from = state.result.version
-      this.to = grant.release.version
+      this.to = release.version
       this.final = false
       if (cloudTarget(target)) await this.installer.connectCloudflare()
       if (database === 'own-mysql') await this.installer.connectMysql({ target })
@@ -150,7 +145,7 @@ class Updates {
         moving: moved => this.record({ moved }) }
       this.changing = true
       try {
-        const result = await this.installer.apply(this.installer.completed(state.install), grant, steps)
+        const result = await this.installer.apply(this.installer.completed(state.install), release, steps)
         this.record({ phase: 'done' })
         this.clean()
         return result
@@ -223,16 +218,20 @@ class Updates {
     const backup = { snapshots, d1: {} }
     if (cloudTarget(target)) {
       backup.workers = {}
-      for (const name of Object.keys(state.deployed)) if (name !== workerName(retired)) {
+      for (const name of managed(state.deployed)) if (name !== workerName(retired)) {
         const version = await cloudflare.liveVersion(accountId, name)
         if (!version) throw problem('backup')
         backup.workers[name] = version
       }
-      for (const id of Object.values(database === 'd1' ? state.d1 : {})) backup.d1[id] = await cloudflare.bookmarkD1(accountId, id)
+      for (const name of managed(database === 'd1' ? state.d1 : {})) backup.d1[state.d1[name]] = await cloudflare.bookmarkD1(accountId, state.d1[name])
     } else {
       const { coreD1 } = state
       if (database === 'd1') backup.d1[coreD1.id] = await cloudflare.bookmarkD1(coreD1.accountId, coreD1.id, { token: store.secrets.d1Token })
       backup.volumes = await this.onpremise.saveVolumes(dir)
+      if (!this.separateMysql) {
+        backup.databases = 'mysql.sql'
+        await this.onpremise.saveDatabases(dir, backup.databases)
+      }
     }
     if (this.separateMysql) {
       backup.mysql = 'mysql.jsonl.gz'
@@ -332,33 +331,47 @@ class Updates {
     store.update({ result: { ...store.state.result, version: update.from }, update: { ...store.state.update, phase: 'undone' } })
   }
 
-  async programsBack({ dir, workers }) {
+  /** What a backup of Cloudflare may bring back. An earlier installer also saved Admin and the database of the website. */
+  returning({ d1, workers = {} }) {
+    const names = this.store.state.d1 ?? {}
+    // Only the state knows which database an ID belongs to.
+    const kept = managed(names), left = Object.keys(names).filter(name => !kept.includes(name)).map(name => names[name])
+    return { d1: Object.entries(d1).filter(([id]) => !left.includes(id)), workers: managed(workers).map(name => [name, workers[name]]) }
+  }
+
+  async programsBack({ dir, ...backup }) {
     const { install } = this.store.state
     if (!cloudTarget(install.target)) return this.onpremise.startSaved(dir)
     // The address goes back first. The Worker that had it before still runs.
     const { moved } = this.store.state.update
     if (moved) await this.cloudflare.attach(install.accountId, moved.from, moved.hostname, moved.zoneId)
     // Newest first, because the other apps rely on Core.
-    for (const [name, version] of Object.entries(workers).reverse())
+    for (const [name, version] of this.returning(backup).workers.reverse())
       if (await this.cloudflare.liveVersion(install.accountId, name) !== version) await this.cloudflare.rollBack(install.accountId, name, version)
   }
 
-  async dataBack({ dir, d1, volumes, mysql, workers }) {
+  async dataBack({ dir, volumes: saved, databases, mysql, ...backup }) {
     const { store, cloudflare } = this
+    const { d1, workers } = this.returning(backup)
     const { target, accountId } = store.state.install
     const cloud = cloudTarget(target)
-    if (!cloud && !this.onpremise.hasVolumes(dir, volumes) || mysql && !fs.existsSync(path.join(dir, mysql))) throw problem('backup')
+    // An earlier installer also copied the volume of Admin.
+    const listed = { items: cloud ? [] : saved, databases: Boolean(databases) }
+    if (!ask('judge.dataReturns', listed)) throw problem('backup')
+    const volumes = ask('judge.volumes', listed)
+    if (!this.onpremise.hasVolumes(dir, volumes) || [databases, mysql].some(file => file && !fs.existsSync(path.join(dir, file)))) throw problem('backup')
     this.record({ data: true })
     if (!cloud) await this.onpremise.stop()
     if (mysql) await this.withMysql(connection => restoreMysql(connection, path.join(dir, mysql)))
-    for (const [id, bookmark] of Object.entries(d1))
+    for (const [id, bookmark] of d1)
       await cloudflare.restoreD1(cloud ? accountId : store.state.coreD1.accountId, id, bookmark, cloud ? {} : { token: store.secrets.d1Token })
     if (!cloud) {
       await this.onpremise.loadVolumes(dir, volumes)
+      if (databases) await this.onpremise.loadDatabases(dir, databases)
       return this.onpremise.startSaved(dir)
     }
     // A new deployment restarts the apps, so none of them keeps what it had read before.
-    for (const [name, version] of Object.entries(workers)) await cloudflare.rollBack(accountId, name, version)
+    for (const [name, version] of workers) await cloudflare.rollBack(accountId, name, version)
   }
 
   /** Only the last backup stays. */

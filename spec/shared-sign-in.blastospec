@@ -16,13 +16,14 @@
     "read": "GET /api/users/owner",
     "update": "PATCH /api/users/owner",
     "authorization": "CORE_API_TOKEN",
+    "setup": ["username", "email", "password", "setup_token"],
     "email": "use the original setup email when the Core user has none",
-    "display_name": "keep the current name, otherwise use the account name or the part of the email before @",
+    "display_name": "keep the current name, otherwise use the part of the email before @",
     "apps": {
       "core": { "role": "owner" }, "vibe": { "role": "admin" }, "pulse": { "role": "admin" },
-      "bots": { "role": "admin" }, "command_center": { "role": "owner" }, "admin": { "role": "admin" }
+      "bots": { "role": "admin" }, "command_center": { "role": "owner" }
     },
-    "scopes": { "command_center": { "tenant_id": "tenant of the license when present" } },
+    "scopes": { "command_center": { "tenant_id": "LICENSE_TENANT_ID of Core, only on an install that has one" } },
     "repeat": "fill missing grants for all installed apps on both targets, preserve roles, allow, deny, other scopes and custom apps, skip unchanged profiles",
     "mfa": "Core defaults to optional and the installer never changes the policy"
   },
@@ -30,7 +31,7 @@
     "register": "POST /api/admin/sso/clients",
     "authorization": "CORE_API_TOKEN",
     "type": "confidential",
-    "ids": ["admin", "bots", "pulse", "vibe", "command-center"],
+    "ids": ["bots", "pulse", "vibe", "command-center"],
     "redirectUri": "{app}/api/auth/sso/callback",
     "postLogoutRedirectUri": "{app}/",
     "backchannelLogoutUri": "{app}/api/auth/sso/backchannel-logout",
@@ -72,7 +73,6 @@
   },
   "checks": {
     "core": { "health": "GET /api/health", "page": "GET /api/setup/walkthrough" },
-    "admin": { "health": "GET /api/health", "page": "GET /api/auth/session" },
     "bots": { "health": "GET /api/health", "page": "GET /api/setup/walkthrough" },
     "pulse": { "health": "GET /api/health", "page": "GET /api/setup/walkthrough" },
     "vibe": { "health": "GET /api/capabilities", "page": "GET /api/setup/walkthrough" },

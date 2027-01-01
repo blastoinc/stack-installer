@@ -10,9 +10,10 @@
 | `src/engine` | Files, processes, network and database connections, and the order of the steps. No rules, no user interface and no wording. Problems are `Stop` errors with a code. |
 | `src/engine/workers` | Small Workers that the installer uploads itself. Each file is one module without imports. |
 | `blasto/storage.blasto` | The file storage choice: local disk, `file_server` nodes, or cloud backends. A new Cloudflare install uses R2 unless Change picks another store. |
-| `src/cli`, `src/gui` | Two front ends for the same engine. The window shows Account, Place and Install. A new install uses MySQL, R2 on Cloudflare or local disk on your own server, and leaves email for later. Change on the review screen can still pick another database, file store or mail provider. The window uses the locked 06 light and 03 dark themes. `theme_preference` is `system`, `light` or `dark`. |
+| `src/cli`, `src/gui` | Two front ends for the same engine. The window shows Owner, Place and Install. A new install uses MySQL, R2 on Cloudflare or local disk on your own server, and leaves email for later. Change on the review screen can still pick another database, file store or mail provider. The window uses the locked 06 light and 03 dark themes. `theme_preference` is `system`, `light` or `dark`. |
 | `src/shared` | English and Spanish text. |
 | `release.json`, `scripts/build-release.js` | Builds the app packages that customers download. |
+| `scripts/release-files.js`, `scripts/publish-stack.js` | Check the files of a GitHub Release before it is published. |
 | `scripts/bundle-app.js` | Bundles and minifies `src` into `dist-app`. With `program.wasm` it is the only code of Blasto in the installers. |
 | `scripts/build-blasto.mjs` | Compiles the rules. `--check` compares the checksums without a compiler, `--test-only` runs their tests. |
 | `scripts/verify-compiled.js` | Fails CI when a customer package contains raw source, source maps, tests or specs, lacks the compiled rules, or has a companion Worker that is not minified. |
@@ -27,12 +28,12 @@ Blasto takes only text, numbers and exact records, so the wrappers in `src/engin
 
 ## State
 
-State lives in `~/.blasto/stack`. `state.json` records what was created, `secrets.json` holds generated values and the password of a customer's own MySQL server, and is readable only by the user, and `install.log` is redacted. Deleting this folder makes the installer forget an existing install, so move it rather than delete it. The window theme lives in the Electron user data folder as `theme_preference.json` and in `localStorage` as `blasto.theme_preference`. A blocking `theme.js` script applies it before first paint.
+State lives in `~/.blasto/stack`. `state.json` records what was created, `secrets.json` holds generated values and the password of a customer's own MySQL server, and is readable only by the user, and `install.log` is redacted. An install from before Blasto was free also has a license, an invite code and a client secret for Admin there. Nothing uses them any more. They stay hidden in the log. Going back to an older release does not need them either, because Cloudflare and the saved Compose files keep the settings of that release. Deleting this folder makes the installer forget an existing install, so move it rather than delete it. The window theme lives in the Electron user data folder as `theme_preference.json` and in `localStorage` as `blasto.theme_preference`. A blocking `theme.js` script applies it before first paint.
 
 ## What happens on Cloudflare
 
 1. Wrangler signs in through the browser. Cloudflare variables already set in the environment are ignored.
-2. Packages are downloaded and checked against their SHA-256.
+2. Packages are downloaded from GitHub and checked against the SHA-256 in the signed manifest. See [Release manifest](RELEASE_MANIFEST.md).
 3. The database is created. For MySQL, `pscale` (a pinned download) signs in through the browser and creates a `PS_10` database billed to the Cloudflare account. Hyperdrive caching is off, because the apps must read their own writes. All apps share one database and one Hyperdrive configuration, since their table names differ. With **Use my own MySQL** there is no `pscale` step. Hyperdrive points at the customer's server, also without caching.
 4. Wrangler uploads each app and the installer connects its public address. Core goes first and receives the only owner account immediately. The installer registers the other apps there, and opens each one as the owner once it runs. See [Shared sign-in](#shared-sign-in). If the customer left **Also connect Cloudflare to Blasto Core** on, the installer then saves a lasting Cloudflare token in Core with `GET` and `POST /api/connectors/accounts`, authorized by `CORE_API_TOKEN`. A Wrangler browser sign-in expires, so the installer creates a Cloudflare API token for the permissions this sign-in can use. If that sign-in cannot create tokens, the installer signs in with the Cloudflare tool, which can. Core needs `BLASTO_CONNECTOR_KEY`, which the installer generates once and keeps. A repair of an install from before this key sends the value of `CORE_SECRET_KEY` instead, because Core sealed saved sign-ins with it. A repair never sends `BLASTO_CONNECTOR_KEY` again when the Core Worker already has one, because the customer may have changed it. The Account ID is sent only when it is 32 hexadecimal characters. The installer records which Cloudflare permissions the sign-in can use. A missing permission or a refused Core request is a warning. The stack install still finishes. A repair does not replace a lasting Cloudflare connection already in Core, does not replace a connection the customer added, and does not restore one the customer disconnected. A repair does replace a short-lived sign-in that this installer saved earlier, and only when Core still has the same connection ID.
 5. With D1, the installer reads the table names of each database and stops with `databaseIncomplete` if an app has not created its tables. Command Center creates them on its first signed-in request, so the installer opens `GET /api/home` as the owner first. A new app or table belongs in `d1Tables` in `blasto/catalog.blasto`.
@@ -59,16 +60,16 @@ Earlier versions also uploaded `blasto-command-center-identity`, with a route fo
 
 Each person has one account, in Core. Core is an OpenID Connect provider and decides who may open which app and with which role. The apps create no accounts. The full contract is in [spec/shared-sign-in.blastospec](../spec/shared-sign-in.blastospec).
 
-1. `Owners.claim` creates the owner with `POST /auth/setup` in Core. This needs `CORE_API_TOKEN` and an invite code. Admin cannot issue the code, because nobody can sign in to Admin before Core works. The installer therefore generates one code and gives it to Core as `BLASTO_INVITE_CODES`. Core describes that variable as an override for offline use and logs a warning about it. The code opens nothing by itself: setup also needs the token and is refused once there is an owner.
-2. `Owners.completeOwner` reads `GET /api/users/owner` with the Core service token. The login email can exist while this user record still has an empty email. It fills a missing email from the original setup and a missing display name from the account name or email local part. The default grants are owner in Core and Command Center and admin in Vibe, Pulse, Bots and Admin. Core replaces the whole `apps` map on PATCH, so the installer merges missing grants, retains existing roles, permissions and scopes, and skips unchanged profiles. It leaves MFA at Core's optional default or the customer's chosen policy.
-   Command Center compares the tenant of the license with `apps.command_center.scopes.tenant_id`. The installer keeps this scope aligned with the license on both targets. **Anyone else who gets access to Command Center needs the same scope in Core.**
+1. `Owners.claim` creates the owner with `POST /auth/setup` in Core. This needs `CORE_API_TOKEN` as `setup_token` and is refused once there is an owner. The email is the one that the owner typed. Bots and Pulse get a generated `BLASTO_SETUP_CODE` and Vibe a `VIBE_OWNER_KEY`, so nobody else could claim them if the shared sign-in were ever turned off.
+2. `Owners.completeOwner` reads `GET /api/users/owner` with the Core service token. The login email can exist while this user record still has an empty email. It fills a missing email from the original setup and a missing display name from the part of the email before @. The default grants are owner in Core and Command Center and admin in Vibe, Pulse and Bots. Core replaces the whole `apps` map on PATCH, so the installer merges missing grants, retains existing roles, permissions and scopes, and skips unchanged profiles. It leaves MFA at Core's optional default or the customer's chosen policy.
+   An install from before Blasto was free can have an owner ID, `LICENSE_TENANT_ID`. Core files its data under it, so the installer keeps giving Core exactly that value and keeps it as `apps.command_center.scopes.tenant_id`, where Command Center finds its own data. No other app gets the variable. The value comes from `tenant` in `state.json`. If that is missing, the running Core is asked first, then the old note of the license. New installs have none. **On such an install, anyone else who gets access to Command Center needs the same scope in Core.**
 3. `Owners.register` saves one confidential client per web app that uses Core sign-in with `POST /api/admin/sso/clients`, authorized by `CORE_API_TOKEN`. The client secrets are generated here and stay in `secrets.json`, so every run sends the same ones. Core updates a client that it already knows. Addresses and names that the customer added in Core stay. The same step registers the [desktop and mobile apps](#desktop-and-mobile-apps).
 4. `Owners.open` signs in to an app like a browser that knows only Core. This also makes the app create its tables.
 
 | Setting | Value |
 | --- | --- |
 | `CORE_SSO_URL` | The public address of Core, which is also the issuer |
-| `CORE_SSO_CLIENT_ID` | `admin`, `bots`, `pulse`, `vibe` or `command-center` |
+| `CORE_SSO_CLIENT_ID` | `bots`, `pulse`, `vibe` or `command-center` |
 | `CORE_SSO_CLIENT_SECRET` | `sso-<app>` in `secrets.json` |
 | `CORE` | Service binding to `blasto-core`, only on Cloudflare |
 
@@ -91,9 +92,9 @@ Newer versions of Core have these clients built in and list them from the start.
 
 Bots and Pulse get `CORE_URL`, `VIBE_URL` and `CORE_API_TOKEN` in their environment. After both run, the installer also creates a Core token for that owner and saves `core_url`, `core_token` and `vibe_url` with `PUT /api/settings` in Bots and `PATCH /api/settings` in Pulse. It does this once per app, so later changes by the customer stay.
 
-Vibe needs `CORE_URL` and `CORE_API_TOKEN` for schedules. Trust guardrails and walkthrough acknowledgements also use the token. Admin uses it for trust requests. Command Center uses its own SSO secret and the caller's credentials for Core requests. It receives no Core service token.
+Vibe needs `CORE_URL` and `CORE_API_TOKEN` for schedules. Trust guardrails and walkthrough acknowledgements also use the token. Command Center uses its own SSO secret and the caller's credentials for Core requests. It receives no Core service token.
 
-All six apps get `COMMAND_CENTER_URL`, `CORE_URL`, `VIBE_URL`, `PULSE_URL` and `BOTS_URL` as Worker variables or container environment values. Bots reads its own `PUBLIC_URL`. Vibe also uses `*_PUBLIC_URL` for the app switcher and `VIBE_URL` for links in emails. Its `ADMIN_PUBLIC_URL` points at the installed Admin, while `BLASTO_ADMIN_URL` remains the license server.
+All five apps get `COMMAND_CENTER_URL`, `CORE_URL`, `VIBE_URL`, `PULSE_URL` and `BOTS_URL` as Worker variables or container environment values. Bots reads its own `PUBLIC_URL`. Vibe also uses `*_PUBLIC_URL` for the app switcher and `VIBE_URL` for links in emails.
 
 ## Optional AI keys
 
@@ -113,7 +114,6 @@ Problems with the shared sign-in stop with `ssoFailed`, everything else with `ve
 
 | App | Must be complete |
 | --- | --- |
-| Admin | Signed-in session |
 | Core | `owner`, `storage` |
 | Bots | `owner`, `storage`, `services` |
 | Pulse | `owner`, `core`, `vibe` |
@@ -132,7 +132,7 @@ Vibe runs in workspace mode. Caddy asks for the password in front of it and sets
 
 The `vibe-heartbeat` container does the work of the Cron Worker with the Vibe image and the same three secrets. It sends the first heartbeats when it starts and logs only changes.
 
-The installer writes its own Compose file. The one in the Core repository passes database settings that the other apps do not read, and Admin refuses to start with them.
+The installer writes its own Compose file. The one in the Core repository passes database settings that the other apps do not read.
 
 Local disk is the default object store on your own server. Each app mounts `/data/objects`, or a folder the customer chose. No S3 or R2 account is required. On Cloudflare the default is R2. With the `node` backend the installer starts `file-server-1` and more nodes, and Caddy load balances `127.0.0.1:8090` across them. Apps receive `OBJECT_STORAGE_BACKEND`, and for local disk `OBJECT_STORAGE_PATH`.
 
@@ -146,15 +146,15 @@ Public settings live in `state.json` as `emailDelivery`. Passwords and secrets g
 | --- | --- | --- |
 | `later` | No mail settings | No mail settings |
 | `cloudflare` | `EMAIL_PROVIDER=cloudflare`, account ID and `CLOUDFLARE_EMAIL_API_TOKEN` | `EMAIL_PROVIDER=cloudflare` and the `EMAIL` `send_email` binding |
-| `gmail` | `smtp.gmail.com:587`, or port 465 for Admin, Bots and Pulse | `smtp.gmail.com:587` |
+| `gmail` | `smtp.gmail.com:587`, or port 465 for Bots and Pulse | `smtp.gmail.com:587` |
 | `microsoft` SMTP | `smtp.office365.com:587` | The same SMTP settings |
 | `microsoft` Graph | `GRAPH_TENANT_ID`, `GRAPH_CLIENT_ID`, `GRAPH_CLIENT_SECRET` | The same Graph settings |
 | `icloud` | `smtp.mail.me.com:587` | The same SMTP settings |
 | `smtp` | The host, port and TLS choice the customer entered | The same SMTP settings |
 
-Admin, Core, Bots, Pulse, Vibe and Command Center receive `EMAIL_FROM`, `EMAIL_FROM_NAME` and `EMAIL_REPLY_TO`. Cloudflare Email Sending adds the `EMAIL` binding to each app Worker. Self-hosted installs reuse the D1 account or discover the sending account at Cloudflare sign-in and remember it for repairs. Compose receives the secret values. The example file beside it contains no secrets.
+Core, Bots, Pulse, Vibe and Command Center receive `EMAIL_FROM`, `EMAIL_FROM_NAME` and `EMAIL_REPLY_TO`. Cloudflare Email Sending adds the `EMAIL` binding to each app Worker. Self-hosted installs reuse the D1 account or discover the sending account at Cloudflare sign-in and remember it for repairs. Compose receives the secret values. The example file beside it contains no secrets.
 
-Core expects `SMTP_USERNAME` and `APP_PASSWORD` for Gmail and Microsoft SMTP, and `SMTP_USERNAME` and `SMTP_PASSWORD` for custom SMTP. Its iCloud provider is `apple` and uses `APP_PASSWORD` with `EMAIL_USERNAME` on Workers or `EMAIL` on-premise. Other SMTP adapters use `SMTP_USER` and `SMTP_PASS`. Admin, Bots and Pulse require implicit TLS for authenticated SMTP on-premise. They use [Gmail port 465](https://developers.google.com/workspace/gmail/imap/imap-smtp) and omit incompatible STARTTLS settings so the apps can start. Command Center's Node adapter uses `EMAIL_FROM` and supports STARTTLS. Its current Worker has no mail adapter for the binding.
+Core expects `SMTP_USERNAME` and `APP_PASSWORD` for Gmail and Microsoft SMTP, and `SMTP_USERNAME` and `SMTP_PASSWORD` for custom SMTP. Its iCloud provider is `apple` and uses `APP_PASSWORD` with `EMAIL_USERNAME` on Workers or `EMAIL` on-premise. Other SMTP adapters use `SMTP_USER` and `SMTP_PASS`. Bots and Pulse require implicit TLS for authenticated SMTP on-premise. They use [Gmail port 465](https://developers.google.com/workspace/gmail/imap/imap-smtp) and omit incompatible STARTTLS settings so the apps can start. Command Center's Node adapter uses `EMAIL_FROM` and supports STARTTLS. Its current Worker has no mail adapter for the binding.
 
 ## The customer's own MySQL server
 
@@ -175,7 +175,7 @@ Host, port and database are fixed once an install has started. A changed user or
 `src/engine/update.js` moves a finished install to the next release and back. The rules are in `blasto/update.blasto`. An update is an install of the new release over the old one, with three additions: a signature check, a backup and a check of each app before the next one.
 
 1. **One release.** The apps are tested together, so they move together, in the install order. Core goes first because the others depend on it.
-2. **Signature.** Blasto signs the version, the package hashes and the image digests with Ed25519. The installer takes hashes and images only from the signed text. Without `releaseKey`, updates are refused and installs work as before. An older version is never installed, even when it is signed.
+2. **Signature.** Blasto signs the version, the package hashes and the image digests with Ed25519. The installer takes hashes and images only from the signed text. Nothing else vouches for a download, so new installs and repairs need the signature too. An older version is never installed over a newer one, even when it is signed.
 3. **Download first.** All packages or images are there before anything stops.
 4. **Backup.** See the table. `update.phase` in `state.json` is `preparing` while a server is stopped for its backup, and `running` only when the backup is complete. The Compose files of the new release replace the old ones after that.
 5. **Each app is checked** before the next one starts. An app gets three minutes to answer. The checks sign in once with the password from the install. Most owners change it or add a second step, and then each app only has to run and report no problem with its data.
@@ -186,10 +186,22 @@ Host, port and database are fixed once an install has started. A changed user or
 | Cloudflare Workers | The ID of the version that runs | A deployment of that version, with its own settings and secrets |
 | D1 | A Time Travel bookmark. Cloudflare keeps the history for 30 days, or 7 on the free plan | Restore to the bookmark |
 | MySQL outside the server | A copy of the tables of the apps in `backups/`. Other tables in the same database are never read | A table that the new version changed first gets its old definition back. Then the rows return in one transaction for each app |
-| Your own server | The apps stop, then every volume and the Compose files are copied to `backups/` | The Compose files return, and the volumes if needed |
-| Admin, Bots and Pulse | A note in the app itself, `POST /api/recovery/snapshots` | `POST /api/recovery/rollback` |
+| Your own server | The apps stop. The Compose files and the volumes of the apps are copied to `backups/`, and `mysqldump` writes the databases of the apps to `mysql.sql` there | The Compose files return. If needed, the volumes and each of those databases are replaced |
+| Bots and Pulse | A note in the app itself, `POST /api/recovery/snapshots` | `POST /api/recovery/rollback` |
 
 The way back keeps what people saved since the update when it can. First only the programs go back. If every app is healthy, that is all. Otherwise the apps that can go back to their own note. Only if an app still does not run or reports safe mode does the backup of the data return, and changes since then are lost. A refused sign-in or an open checklist never brings it back.
+
+### Installs from before Blasto was free
+
+The first update takes Admin out of the stack without touching its data. `leftAlone` in `blasto/catalog.blasto` lists what the installer does not read, change, copy or delete any more: the Worker, address and D1 database of `admin`, and the D1 database or table of the website.
+
+On-premise the new Compose file has no `admin` service. `docker compose up --remove-orphans` ends its container, and Compose never deletes a volume there. Going back returns the old Compose files, so Admin starts again with its own volume and database.
+
+`dataVolumes` in `blasto/update.blasto` keeps `admin-data` out of the backup and the way back. The volume `mysql-data` also holds the databases `admin` and `website`, and the way back starts the old release, with Admin, minutes before it knows whether the data has to return. Admin can save something in between. That is why `mysql-data` is never copied as a whole. MySQL starts without the apps, and only the databases in `databaseNames` are copied and replaced. A backup that an earlier installer made has no `mysql.sql`, only the whole volume. `dataReturns` refuses it before anything stops. The old programs run again, all data stays as it is, and the message names the folder of the backup.
+
+On Cloudflare and with MySQL outside the server, such a backup also holds the Worker, the D1 bookmarks and the tables of Admin and the website. The way back skips them.
+
+A release from before that asks for its license after a way back can answer with 402. That is not a problem with its data, so the update counts it as running.
 
 ### Updates from Core
 
@@ -214,12 +226,14 @@ Limits:
 
 ## Release the stack
 
-1. Merge the database choice pull requests of the apps. `release.json` builds from `main`, which needs their setup scripts.
-2. Add the repository secret `STACK_READ_TOKEN` with read access to all seven repositories listed in `release.json`.
-3. Once, create the release key with `npm run sign-release -- --new-key`. Put the public key into `releaseKey` in `blasto/update.blasto`, store the private key as the repository secret `RELEASE_ED25519_PRIVATE_KEY`, keep an offline copy and delete the file. Every installer has the public key built in. If the private key is lost, customers need a new installer before they can update again.
-4. Publish the container images for on-premise installs and note their digests. An image without `@sha256:` is refused.
-5. Run the **Build stack packages** workflow with the version and the images. It produces one `.tgz` per app and a signed `release.json`. The workflow signs every `.tgz`, writes `SHA256SUMS` and `SHA256SUMS.asc`, and stops if a signing setting is missing.
-6. Upload the packages and then `release.json` to the storage of Blasto Admin. The steps are in `docs/INSTALLER.md` in the Admin repository, added by [admin #9](https://github.com/blastoinc/admin/pull/9).
+1. While one of the repositories in `release.json` is private, add the repository secret `STACK_READ_TOKEN` with read access to all of them. Public ones need no secret.
+2. Once, create the release key with `npm run sign-release -- --new-key`. Put the public key into `releaseKey` in `blasto/update.blasto`, store the private key as the repository secret `RELEASE_ED25519_PRIVATE_KEY`, keep an offline copy and delete the file. Every installer has the public key built in. If the private key is lost, customers need a new installer before they can install or update again.
+3. Run the release workflow of each app, which publishes `ghcr.io/blastoinc/<app>`. Make each package public in GitHub once and note the digests. An image without `@sha256:` is refused.
+4. Run **Actions > Build stack packages** with the version and the images. It builds one `.tgz` per app and a signed `release.json`, signs every `.tgz`, writes `SHA256SUMS` and `SHA256SUMS.asc`, and saves everything as the draft prerelease `stack-v<version>`. It stops if a signing setting is missing or the version already has a release.
+5. Test the draft with `BLASTO_STACK_RELEASE`, as [Release manifest](RELEASE_MANIFEST.md#test-a-release-before-it-is-published) explains.
+6. Run **Actions > Publish stack packages** on `main` with the version. It checks the signatures and hashes again, that every image can be read without a sign-in, and that the version is not older than the current one. Then it publishes `stack-v<version>` and moves the manifest in the prerelease `stack`. New installs use it at once, and installed copies offer it.
+
+Never edit a published `stack-v` release, and never delete one that installed copies may still download. To correct a faulty release, publish a higher version. If the workflow stops after the packages are public, run it again. Do not turn on immutable releases for this repository, because the manifest in `stack` has to change.
 
 ## Release the installer
 
@@ -229,10 +243,10 @@ Update `pscale` by changing the version and all hashes in `src/engine/pscale.jso
 
 ## Known limits
 
-- Customers cannot update until a signed release is published. Installers built before `releaseKey` was set refuse every update, so those customers need a new installer.
-- Customers cannot finish an install until the [sign-in service in Admin](https://github.com/blastoinc/admin/pull/9) is deployed and configured and a release is published there.
-- A license must include every app. Blasto Complete on the website does not include Command Center, so its customers would be told that their plan is not enough.
-- Admin returns no registry login, so on-premise images must be readable without one.
+- Nobody can install or update until a signed release is published and this repository, its releases and the images are public. Until then the installer stops with `releaseUnavailable` and changes nothing.
+- Installers from before Blasto was free ask Blasto Admin for updates. Their owners need to download the newest installer once.
+- GitHub replaces a file by deleting and uploading it, so the manifest can be missing for a moment while a release is published. The installer then asks to try again later.
+- The release must contain app versions without a license check. With older ones an install stops, because their setup does not finish without a license.
 - Installs against live Cloudflare, PlanetScale and Docker registries have not been tested. CI checks the generated files with the real tools and the full flow with fakes.
 - The release must contain app versions with shared sign-in. With older ones the install stops with `ssoFailed`.
 - On one computer nobody can sign in to Command Center. On-premise, Vibe asks for the owner's password at the gateway, does not know the other accounts of Core and does not take part in signing out everywhere. A password changed in Core does not change it at the gateway.

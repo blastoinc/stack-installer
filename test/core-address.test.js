@@ -11,8 +11,8 @@ async function setup(options) {
   const context = await world(options)
   const { create } = context
   const installer = create()
-  await installer.signIn('en')
-  return { ...context, installer, release: installer.account.grant.release }
+  installer.setOwner('owner@example.com')
+  return { ...context, installer }
 }
 
 test('Core has its own address and every app is bound to it', async () => {
@@ -24,14 +24,14 @@ test('Core has its own address and every app is bound to it', async () => {
   assert.equal(core.config.workers_dev, false)
   assert.equal(core.config.preview_urls, false)
   assert.equal(core.config.services, undefined)
-  for (const id of ['admin', 'bots', 'pulse', 'vibe', 'command-center'])
+  for (const id of ['bots', 'pulse', 'vibe', 'command-center'])
     assert.deepEqual(deploys.find(({ config }) => config.name === 'blasto-' + id).config.services, [{ binding: 'CORE', service: 'blasto-core' }])
   // The owner and the app registrations reach Core only after it has its address.
   const attached = requests.findIndex(({ url }) => url.endsWith('/blasto-core/domains/records'))
   const first = requests.findIndex(({ url }) => url.startsWith('https://core.example.com/'))
   assert.ok(attached >= 0 && attached < first)
   const routes = requests.filter(({ url }) => url.endsWith('/domains/records'))
-  assert.equal(routes.length, 6)
+  assert.equal(routes.length, 5)
   assert.match(routes.find(({ body }) => body.origins[0].hostname === 'core.example.com').url, /blasto-core\/domains/)
   assert.ok(!fs.readdirSync(installer.store.path('deploy')).some(file => file.includes('secrets')))
 })
@@ -51,9 +51,11 @@ for (const domain of [undefined, 'example.com']) test('Docker publishes Core onl
 })
 
 test('missing artifacts and Worker conflicts stop before provisioning', async () => {
-  const { installer, requests, release } = await setup()
-  delete release.images.core
-  delete release.packages.core
+  const { installer, requests, releaseFile } = await setup()
+  const offered = JSON.parse(fs.readFileSync(releaseFile, 'utf8'))
+  delete offered.images.core
+  delete offered.packages.core
+  fs.writeFileSync(releaseFile, JSON.stringify(offered))
   for (const choice of [local, cloud]) await assert.rejects(installer.install(choice), { code: 'packageMissing', vars: { app: 'core' } })
   assert.ok(!requests.some(({ method }) => method === 'POST'))
   const conflict = await setup({ scripts: ['blasto-core'] })
@@ -106,13 +108,12 @@ test('an update that fails gives the address back before the older version of Co
   const answer = ({ url, live, app }) => app === 'pulse' && url.pathname === '/api/health' && live['blasto-pulse'] === 'blasto-pulse#2'
     ? json({ safe_mode: true }) : undefined
   const context = await setup({ coreDomain, answer })
-  const { installer, requests, live, create, grantFile, dir } = context
+  const { installer, requests, live, create, releaseFile, dir } = context
   await installer.install(cloud)
   coreDomain.service = 'blasto-front'
   live['blasto-front'] = 'blasto-front#1'
   installer.store.update({ deployed: { ...installer.store.state.deployed, 'blasto-front': true } })
-  const grant = JSON.parse(fs.readFileSync(grantFile, 'utf8'))
-  fs.writeFileSync(grantFile, JSON.stringify({ ...grant, release: await release(dir, '1.1.0') }))
+  fs.writeFileSync(releaseFile, JSON.stringify(await release(dir, '1.1.0')))
   requests.length = 0
   await assert.rejects(create().update(), { code: 'updateUndone' })
   const [away, back, ...rest] = moves(context)

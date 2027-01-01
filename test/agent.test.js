@@ -21,11 +21,10 @@ async function background({ hour = 12, target = 'on-premise', change, answer, ..
     return core.answer ? json(core.answer) : json({}, 404)
   } })
   const installer = place.create()
-  await installer.signIn('en')
+  installer.setOwner('owner@example.com')
   await installer.install(choices[target])
   assert.deepEqual(core.reports.at(-1), { installed: '1.0.0', target, undo: '' })
-  const grant = JSON.parse(fs.readFileSync(place.grantFile, 'utf8'))
-  fs.writeFileSync(place.grantFile, JSON.stringify({ ...grant, release: await release(place.dir, '1.1.0', { change }) }))
+  fs.writeFileSync(place.releaseFile, JSON.stringify(await release(place.dir, '1.1.0', { change })))
   const clock = { now: new Date(2026, 5, 1, hour) }
   const make = extra => new Agent({ ...place.options(extra), now: () => clock.now })
   const agent = make()
@@ -74,7 +73,7 @@ test('automatic updates run at night, only when they are on, and not after someb
 
 test('a version that does not work comes back by itself and is not tried again at night', async () => {
   let broken = false
-  const place = await background({ hour: 3, answer: ({ url }) => broken && url.port === '8081' ? json({}, 503) : undefined })
+  const place = await background({ hour: 3, answer: ({ url }) => broken && url.port === '8082' ? json({}, 503) : undefined })
   const { core, agent, clock } = place
   core.answer.automatic = true
   const start = agent.installer.apply.bind(agent.installer)
@@ -215,8 +214,7 @@ test('an automatic update never installs a newer release that somebody went back
   const { agent, core, clock } = place
   await agent.round()
   assert.equal(agent.memory.offered, '1.1.0')
-  const grant = JSON.parse(fs.readFileSync(place.grantFile, 'utf8'))
-  fs.writeFileSync(place.grantFile, JSON.stringify({ ...grant, release: await release(place.dir, '1.2.0') }))
+  fs.writeFileSync(place.releaseFile, JSON.stringify(await release(place.dir, '1.2.0')))
   await place.create().update()
   await place.create().undo()
   agent.background.keep({ look: clock.now.getTime() + 30 * 3600000 })
@@ -236,11 +234,11 @@ test('Core hears that a look for a release needs a person, until one works again
   const check = agent.installer.checkUpdate
   const fail = code => async () => { throw new Stop(code) }
   const next = async () => { clock.now = new Date(clock.now.getTime() + 11 * 60000); await agent.round(); return core.reports.at(-1).problem }
-  agent.installer.checkUpdate = fail('licenseRefused')
+  agent.installer.checkUpdate = fail('cloudflareSignIn')
   assert.equal(await next(), 'agentSignIn')
-  agent.installer.checkUpdate = fail('accountOffline')
+  agent.installer.checkUpdate = fail('releaseOffline')
   assert.equal(await next(), '')
-  agent.installer.checkUpdate = fail('licenseRefused')
+  agent.installer.checkUpdate = fail('cloudflareSignIn')
   assert.equal(await next(), 'agentSignIn')
   agent.installer.checkUpdate = check
   assert.equal(await next(), '')

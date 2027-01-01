@@ -1,10 +1,8 @@
 const fs = require('node:fs')
-const path = require('node:path')
-const { ask, strings, constants } = require('../blasto-runtime')
+const { ask, write, strings, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
 const { Store, readablePassword, writePrivate } = require('./store')
 const { createRunner, aiKeyNames } = require('./run')
-const { Account } = require('./account')
 const { Cloudflare } = require('./cloudflare')
 const { PlanetScale } = require('./planetscale')
 const { OwnMysql, cloudflareProblem } = require('./mysql')
@@ -13,12 +11,11 @@ const { Owners, basicAuth } = require('./owners')
 const { unpackPackage } = require('./packages')
 const { retired, services, publicUrls, workerSettings, workerName, ssoApps } = require('./services')
 const { storages, installDefaults, chosenStorage: storageFor, normalizeStorage, prepareLocalDir, r2Bucket, fileServerIds } = require('./storage')
-const { trustedRelease } = require('./release')
+const { currentRelease, trustedRelease } = require('./release')
 const { Updates } = require('./update')
 const { Email, providers, publicEmail, template } = require('./email')
 const { wantsConnectCore, prepareConnectorKey, connectCloudflareToCore } = require('./connectors')
 
-const billingD1 = fs.readFileSync(path.join(__dirname, 'sql/billing.d1.sql'), 'utf8')
 const { targets, databases, artifacts: workers, releaseKey: pinnedKey, cloudNames } = constants()
 const emailProviders = providers
 const ids = services.map(({ id }) => id)
@@ -74,7 +71,6 @@ class Installer {
     this.remember = remember
     const shared = { run: run ?? createRunner({ log, redact, signal: () => this.abort.signal }), fetch, store: this.store, remember }
     this.shared = shared
-    this.account = new Account({ env, fetch, sleep: pause, signal })
     this.cloudflare = new Cloudflare({ ...shared, resolverFor, sleep: pause, signal })
     this.planetscale = new PlanetScale({ ...shared, connect })
     this.onpremise = new OnPremise({ ...shared, resolver, busy, dial })
@@ -141,9 +137,17 @@ class Installer {
   updateSteps() { return ask('text.updateSteps', '') }
   undoSteps() { return ask('text.undoSteps', '') }
 
-  async signIn(language) {
-    this.user = await this.account.signIn(this.ui, language)
-    return this.user
+  /** The address of the person who owns the install and signs in with it. Empty until somebody has given one. */
+  get owner() {
+    const { email, result } = this.store.state
+    return write('text.installOwner', strings({ noted: email, finished: result?.email, chosen: this.chosenOwner }))
+  }
+
+  /** Keeps the owner of a new install in memory. One that already created something keeps the owner that it has. */
+  setOwner(email) {
+    const { email: noted, result } = this.store.state
+    this.chosenOwner = ask('text.newOwner', strings({ noted, finished: result?.email, typed: email })).email
+    return { email: this.owner }
   }
 
   connectCloudflare(options) { return this.cloudflare.signIn(this.ui, options) }
@@ -156,7 +160,7 @@ class Installer {
   connectEmail(details = {}) {
     const target = details.target ?? this.saved?.target ?? 'on-premise'
     return this.email.save(details, { target, domain: details.domain ?? this.store.state.domain,
-      ownerEmail: this.store.state.email ?? this.user?.email })
+      ownerEmail: this.owner })
   }
 
   async connectMysql({ target, host, port, database, user, password }) {
@@ -215,6 +219,7 @@ class Installer {
   }
 
   async install({ target, accountId, domain, database, storage, storageDir, fileServers, email: emailChoice, connectCore }) {
+    ask('text.ownerNeeded', this.owner)
     database ??= this.defaults(target).database
     if (!databases.includes(database)) throw new Stop('choiceInvalid')
     const files = normalizeStorage({ storage: this.chosenStorage(storage, target), storageDir, fileServers, target })
@@ -228,66 +233,81 @@ class Installer {
       throw new Stop('installDifferent')
     if (files.storage === 'local') prepareLocalDir(files.storageDir)
     choice.email = publicEmail(this.email.current) ?? { provider: 'later' }
-    const grant = this.checked(await this.account.entitlements(target), target)
-    const result = await this.updates.install(() => this.apply(choice, grant, undefined, plan))
+    const release = await this.release(target)
+    const result = await this.updates.install(() => {
+      // Asked under the lock, because another program may have updated the stack while this one waited or downloaded.
+      ask('judge.mayInstall', { version: this.store.state.result?.version ?? '', offered: String(release.version) })
+      return this.apply(choice, release, undefined, plan)
+    })
     await this.tellCore()
     return result
   }
 
-  /** Accepts a release only when Blasto signed it. Installs from a local file and builds without a key skip this. */
-  checked(grant, target, { signed = Boolean(this.releaseKey) && !this.account.grant } = {}) {
-    const release = signed ? trustedRelease(grant.release, target, this.releaseKey) : grant.release
-    const parts = target === 'cloudflare' ? release.packages : release.images
+  /** The current release, with only what Blasto signed. An install from a local file is the one that needs no signature. */
+  async release(target, { update = false } = {}) {
+    const { release, local } = await currentRelease({ fetch: this.shared.fetch, env: this.env })
+    const checked = ask('judge.signatureNeeded', strings({ local, update })) ? trustedRelease(release, target, this.releaseKey, { local }) : release
+    const parts = target === 'cloudflare' ? checked.packages : checked.images
     ask('judge.parts', { items: Object.keys(parts ?? {}).filter(id => parts[id]) })
-    return { ...grant, release }
+    return checked
+  }
+
+  /**
+   * The owner ID that an existing Core keeps its data under. It has to get exactly that one again, or it would not find the
+   * data. Blasto chooses between the places that may know it. The running Core is only asked when there is no note.
+   */
+  async tenant(target, accountId) {
+    const { tenant: noted, license } = this.store.state
+    const running = noted !== undefined ? undefined
+      : target === 'cloudflare' ? await this.cloudflare.setting(accountId, 'core', 'LICENSE_TENANT_ID') : this.onpremise.setting('LICENSE_TENANT_ID')
+    return write('text.keptOwner', strings({ noted, running, license: license?.tenant_id }))
   }
 
   /** Sets up every app from a release. An update passes `steps` to prepare a backup and to check each app before the next one. */
-  async apply(choice, grant, steps, plan) {
+  async apply(choice, release, steps, plan) {
     const { target, database } = choice
     plan ??= await this.check(choice)
-    this.remember(grant.license.key)
-    const email = this.store.state.email ?? grant.account.email
+    const email = this.owner
+    // Noted before anything changes, because a new Core only has what it gets now.
+    const tenant = await this.tenant(target, choice.accountId)
+    this.store.update({ tenant })
     const owner = { email, password: this.store.secret('password', readablePassword) }
     // Recorded with the first thing that is created, so a stopped attempt can still be changed.
     const begin = () => this.store.update({ install: choice, email, domain: plan.domain, hosts: plan.hosts ?? null })
     const apps = ssoApps(target, plan.urls)
 
-    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, grant, owner, begin, apps, steps })
+    if (target === 'cloudflare') await this.installCloudflare({ ...choice, ...plan, release, tenant, owner, begin, apps, steps })
     else {
       this.store.update({ cloudflareCore: { status: 'skipped', scopes: [] } })
-      await this.installOnPremise({ ...choice, ...plan, grant, owner, begin, apps, steps })
+      await this.installOnPremise({ ...choice, ...plan, release, tenant, owner, begin, apps, steps })
     }
     await this.step('verify', async () => {
       // On-premise the vibe-heartbeat container sends the first ones when it starts.
       if (target === 'cloudflare') await this.owners.heartbeat(plan.urls.vibe)
       await this.owners.verify(target, plan.urls, owner, apps, { setup: !steps })
     })
-    // The license lets this copy ask for later releases without a sign-in.
-    const { key, ...license } = grant.license
-    this.store.keep('licenseKey', key)
     // Reusing Hyperdrive can skip begin() on upgrades.
-    this.store.update({ install: choice, license,
-      result: { target, database, storage: choice.storage, email, version: grant.release.version, urls: plan.urls,
+    this.store.update({ install: choice,
+      result: { target, database, storage: choice.storage, email, version: release.version, urls: plan.urls,
         cloudflareCore: this.store.state.cloudflareCore ?? { status: 'skipped', scopes: [] } } })
     return this.result
   }
 
   /** Creates the owner in Core and registers the apps there. The other apps have no accounts of their own. */
-  async prepareCore({ urls, grant, owner, apps }) {
+  async prepareCore({ urls, tenant, owner, apps }) {
     await this.owners.claim(urls.core, owner)
-    await this.owners.completeOwner(urls, owner.email, { ...this.user, ...grant.account }, grant.license.tenant_id)
+    await this.owners.completeOwner(urls, owner.email, tenant)
     await this.owners.register(urls, apps)
   }
 
-  async installCloudflare({ accountId, database, zoneId, hosts, urls, grant, owner, begin, apps, storage, storageDir, fileServers, connectCore,
+  async installCloudflare({ accountId, database, zoneId, hosts, urls, release, tenant, owner, begin, apps, storage, storageDir, fileServers, connectCore,
     steps }) {
     const { cloudflare } = this
     const binding = database === 'd1' ? 'd1' : 'hyperdrive'
     const packs = await this.step('download', async () => {
       const list = {}
       for (const id of workers) {
-        const pack = await unpackPackage(this.shared, id, grant.release.packages[id])
+        const pack = await unpackPackage(this.shared, id, release.packages[id])
         if (!pack.manifest.variants?.[binding]) throw new Stop('packageMissing', { app: id })
         list[id] = pack
       }
@@ -308,9 +328,6 @@ class Installer {
       begin()
       const created = {}
       for (const id of ids) created[id] = await cloudflare.createD1(accountId, workerName(id))
-      const website = await cloudflare.createD1(accountId, 'blasto-website')
-      await cloudflare.queryD1(accountId, website, billingD1)
-      await cloudflare.verifyD1(accountId, 'website', website)
       return id => created[id]
     })
     const files = { storage, storageDir, fileServers, env: this.env }
@@ -326,7 +343,7 @@ class Installer {
     }
     const keySource = prepareConnectorKey(this.store, await cloudflare.secretNames(accountId, 'core'))
     const secret = name => name === 'connectorKey' && keySource === 'worker' ? '' : this.store.secret(name)
-    const settings = workerSettings({ grant, database: binding, urls, secret, storage: files,
+    const settings = workerSettings({ tenant, database: binding, urls, secret, storage: files,
       email: this.email.current, target: 'cloudflare', accountId, aiKeys: this.aiKeys })
     writePrivate(this.store.path('deploy', 'email.env.example'), template(this.email.current ?? { provider: 'later' }))
     for (const id of ids) await this.step(id, async () => {
@@ -334,7 +351,7 @@ class Installer {
         r2: storage === 'r2' ? bucket : undefined, fileServers: storage === 'node' })
       if (id === 'core') {
         await cloudflare.attach(accountId, id, hosts.core, zoneId, from => steps?.moving({ from, to: id, hostname: hosts.core, zoneId }))
-        await this.prepareCore({ urls, grant, owner, apps })
+        await this.prepareCore({ urls, tenant, owner, apps })
         // An update keeps the connection as it is, and never creates a token or asks for a sign-in.
         if (!steps) try {
           await connectCloudflareToCore({ owners: this.owners, cloudflare, store: this.store, urls, accountId,
@@ -370,11 +387,10 @@ class Installer {
       store.update({ hyperdriveId: id })
       ownMysql.save()
     }
-    await ownMysql.createBilling()
     return id
   }
 
-  async installOnPremise({ database, hosts, urls, grant, owner, begin, apps, storage, storageDir, fileServers, steps }) {
+  async installOnPremise({ database, hosts, urls, release, tenant, owner, begin, apps, storage, storageDir, fileServers, steps }) {
     const chooseAccount = accounts => accounts.length === 1 ? accounts[0].id
       : this.ui.choose('account', accounts.map(({ id, name }) => ({ value: id, label: name })))
     const step = steps ? (id, work) => work() : (id, work) => this.step(id, work)
@@ -382,8 +398,7 @@ class Installer {
       if (database === 'mysql') return
       if (database === 'own-mysql') {
         begin()
-        this.ownMysql.save()
-        return this.ownMysql.createBilling()
+        return this.ownMysql.save()
       }
       return this.onpremise.createD1(this.ui, chooseAccount)
     })
@@ -399,7 +414,7 @@ class Installer {
     const keys = steps ? this.onpremise.installedKeys(aiKeyNames) : {}
     const downloaded = steps && (() => this.ui.step('download', 'done'))
     if (steps) this.ui.step('download', 'active')
-    await step('start', () => this.onpremise.start({ grant, hosts, urls, d1, ...owner,
+    await step('start', () => this.onpremise.start({ images: release.images, tenant, hosts, urls, d1, ...owner,
       mysql: database === 'own-mysql' ? this.ownMysql.current : undefined,
       storage: { storage, storageDir, fileServers, env: Object.keys(files).length ? files : this.env }, delivery: this.email.current,
       accountId, aiKeys: { ...keys, ...this.aiKeys }, before: steps && (() => {
@@ -408,7 +423,7 @@ class Installer {
       }) }))
     for (const id of ids) await this.step(id, async () => {
       if (id === 'core') {
-        await this.prepareCore({ urls, grant, owner, apps })
+        await this.prepareCore({ urls, tenant, owner, apps })
         return steps?.passed(id)
       }
       // Here the gateway asks for the password of Vibe. See ssoApps for the apps without shared sign-in.

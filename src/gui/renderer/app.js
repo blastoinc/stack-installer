@@ -52,7 +52,7 @@ function show(draw, step) {
     languages.setAttribute('aria-label', t('app.language'))
     applyTheme()
     stepper.hidden = step === undefined
-    stepper.replaceChildren(...['account', 'place', 'install'].map((name, index) => {
+    stepper.replaceChildren(...['owner', 'place', 'install'].map((name, index) => {
       const item = el('li', { className: index < step ? 'past' : '' }, t('step.' + name))
       if (index === step) item.setAttribute('aria-current', 'step')
       return item
@@ -82,9 +82,8 @@ function failure(error, { step, back, retry, title = 'error.title' }) {
     el('div', { className: 'card error', role: 'alert' },
       el('span', { className: 'pill pill-danger' }, t('status.error')),
       el('p', {}, error.message)),
-    actions(retry && button('action.retry', error.code === 'signInFirst' ? signIn : retry, 'primary'), back && button('action.back', back),
+    actions(retry && button('action.retry', retry, 'primary'), back && button('action.back', back),
       error.code === 'dockerMissing' && button('action.getDocker', () => call('open', 'docker')),
-      error.code === 'noLicense' && button('action.signUp', () => call('open', 'signUp')),
       button('action.details', () => call('log'), 'quiet')),
   ], step)
 }
@@ -99,10 +98,10 @@ const picked = name => screen.querySelector(`input[name="${name}"]:checked`).val
 
 function welcome() {
   show(() => [
-    heading('welcome.title'), text('welcome.body'), text('welcome.need'),
-    actions(button('action.start', signIn, 'primary'),
+    heading('welcome.title'), text('welcome.body'), text('welcome.free'), text('welcome.need'),
+    actions(button('action.start', () => info.saved ? resume() : owner(), 'primary'),
       info.finished && button('action.showSignIn', async () => finish(await call('result')))),
-    info.update ? [updateCard(), remoteCard()] : el('div', { className: 'card' }, text('welcome.noAccount'), button('action.signUp', () => call('open', 'signUp'))),
+    info.update && [updateCard(), remoteCard()],
   ])
 }
 
@@ -174,31 +173,47 @@ const undone = version => show(() => [
   actions(button('action.back', welcome)),
 ])
 
-async function signIn() {
-  await attempt(async () => {
-    state.user = await call('signIn')
-    if (!info.saved) return place()
-    state.choice = { ...info.saved }
-    if (state.choice.target === 'cloudflare') await call('connectCloudflare')
-    if (state.choice.database !== 'own-mysql') return review()
-    state.mysql = info.saved.mysql
-    await testMysql({})
-  }, { step: 0, back: welcome, waiting: 'browser.blasto' })
+/** Continues an install that already created something, with the choices and the owner that it has. */
+const resume = () => attempt(async () => {
+  state.owner = info.owner
+  state.choice = { ...info.saved }
+  if (state.choice.target === 'cloudflare') await call('connectCloudflare')
+  if (state.choice.database !== 'own-mysql') return review()
+  state.mysql = info.saved.mysql
+  await testMysql({})
+}, { step: 1, back: welcome })
+
+/** The address that the owner signs in with. */
+function owner() {
+  show(() => {
+    const form = el('form', { noValidate: true },
+      el('label', { className: 'field' }, t('owner.label'), el('input', { name: 'owner', type: 'email', placeholder: 'name@example.com',
+        autocomplete: 'email', spellcheck: false, value: state.owner ?? '', oninput: event => { state.owner = event.target.value } })),
+      actions(el('button', { type: 'submit', className: 'primary' }, t('action.continue')), button('action.back', welcome)))
+    form.onsubmit = event => {
+      event.preventDefault()
+      if (!state.owner?.trim()) return form.querySelector('input').focus()
+      attempt(async () => {
+        state.owner = (await call('owner', state.owner)).email
+        place()
+      }, { step: 0, back: owner })
+    }
+    return [heading('owner.title'), text('owner.body'), form]
+  }, 0)
 }
 
-function browserScreen({ service, code, canOpen }) {
+function browserScreen({ service, canOpen }) {
   show(() => [
     heading('browser.' + service),
     service === 'planetscale' && text('browser.planetscaleHint'),
-    code && el('div', { className: 'card' }, text('browser.code'), el('p', { className: 'code' }, code)),
     text('browser.wait', {}, 'muted'),
     canOpen && actions(button('action.openAgain', () => call('open', 'browser'))),
-  ], service === 'blasto' ? 0 : state.installing ? 2 : 1)
+  ], state.installing ? 2 : 1)
 }
 
 function place() {
   show(() => [
-    heading('place.title'), text('place.signedIn', { email: state.user.email }, 'muted'),
+    heading('place.title'), text('place.owner', { email: state.owner }, 'muted'),
     options('target', [
       { value: 'cloudflare', label: t('place.cloudflare'), hint: t('place.cloudflareHint'), tag: t('place.recommended') },
       { value: 'on-premise', label: t('place.on-premise'), hint: t('place.on-premiseHint') },
@@ -206,7 +221,7 @@ function place() {
     actions(button('action.continue', () => {
       state.choice = { target: picked('target') }
       return state.choice.target === 'cloudflare' ? cloudflare() : audience()
-    }, 'primary')),
+    }, 'primary'), button('action.back', owner)),
   ], 1)
 }
 
@@ -319,7 +334,7 @@ function email() {
 
 function emailForm() {
   const provider = (state.emailDraft ?? state.choice.email).provider
-  state.emailDetails ??= { from: state.choice.domain ? 'noreply@' + state.choice.domain : state.user.email, port: '587', secure: 'false' }
+  state.emailDetails ??= { from: state.choice.domain ? 'noreply@' + state.choice.domain : state.owner, port: '587', secure: 'false' }
   const names = provider === 'cloudflare' ? ['from']
     : provider === 'gmail' || provider === 'icloud' ? ['user', 'password', 'from']
     : provider === 'smtp' ? ['host', 'port', 'secure', 'user', 'password', 'from']

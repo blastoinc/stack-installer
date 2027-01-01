@@ -1,5 +1,5 @@
-// Builds the ready-to-upload apps that customers download. Customers have no access to the
-// app repositories and no build tools, so every database choice is bundled here.
+// Builds the ready-to-upload apps that customers download. Customers have
+// no build tools, so every database choice is bundled here.
 // Usage: node scripts/build-release.js --version 1.0.0 [--only core] [--source DIR] [--out DIR]
 const fs = require('node:fs')
 const path = require('node:path')
@@ -26,7 +26,6 @@ const setup = (script, extra = []) => (dir, database) =>
 const install = dir => run('npm', [fs.existsSync(path.join(dir, 'package-lock.json')) ? 'ci' : 'install', '--no-audit', '--no-fund'], dir)
 
 const recipes = {
-  admin: { prepare: install, setup: setup('scripts/setup.mjs'), config: 'wrangler.jsonc' },
   // Core and Bots use one bundle for both databases.
   core: { prepare: dir => install(path.join(dir, 'cloudflare')), config: 'cloudflare/wrangler.jsonc' },
   bots: { prepare: install, config: 'wrangler.jsonc' },

@@ -1,7 +1,7 @@
 // Signs a release description, so that installed copies accept it as an update.
 // Usage: node scripts/sign-release.js out/release/release.json
 //        node scripts/sign-release.js --new-key
-// RELEASE_IMAGES may hold the container images as JSON, {"core": "registry/core@sha256:..."}, and adds them first.
+// RELEASE_IMAGES may hold the container images as JSON, {"core": "ghcr.io/blastoinc/core@sha256:..."}, and adds them first.
 // The private key comes from RELEASE_ED25519_PRIVATE_KEY, as base64 of its PKCS8 form, and is never written or printed.
 const crypto = require('node:crypto')
 const fs = require('node:fs')

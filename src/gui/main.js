@@ -11,7 +11,6 @@ const { catalogs, language, translator, explain, taskName, databaseKey, storageK
 const demo = process.argv.includes('--demo')
 const page = path.join(__dirname, 'renderer/index.html')
 const pages = {
-  signUp: 'https://blasto.dev/signup/',
   docker: 'https://www.docker.com/products/docker-desktop/',
   apps: 'https://blasto.dev/download/',
   node: 'https://blasto.dev/node/#add-machine',
@@ -80,7 +79,7 @@ const handlers = {
     // The program in the background may have updated the stack since this window opened.
     if (!installer.updating) installer.store?.reload()
     return {
-      demo, language: lang, catalogs, version: app.getVersion(), saved: installer.saved, finished: Boolean(installer.result),
+      demo, language: lang, catalogs, version: app.getVersion(), saved: installer.saved, owner: installer.owner, finished: Boolean(installer.result),
       themePreference, update: installer.updateStatus, remote: background.on,
     }
   },
@@ -97,7 +96,7 @@ const handlers = {
     return installer.updateStatus
   },
   theme: value => saveTheme(value),
-  signIn: () => installer.signIn(lang),
+  owner: email => installer.setOwner(email),
   connectCloudflare: change => installer.connectCloudflare({ change: change === true }),
   domains: accountId => installer.domains(String(accountId)),
   connectMysql: details => installer.connectMysql(details),

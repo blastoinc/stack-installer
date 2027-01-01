@@ -8,13 +8,19 @@
   "platforms": ["macOS", "Windows", "Linux"],
   "modes": ["gui", "cli"],
   "targets": ["cloudflare", "on-premise"],
-  "steps": ["account", "place", "install"],
+  "steps": ["owner", "place", "install"],
   "defaults": {
     "database": "mysql",
     "storage": { "cloudflare": "r2", "on-premise": "local" },
     "email": "later",
     "change": ["database", "storage", "email"],
     "gui": "Show effective defaults; collapse optional changes. On completion show the desktop Node link before the optional command line."
+  },
+  "owner": {
+    "asks": "the email address of the owner, once. It becomes the sign-in for Core and stays in the install.",
+    "gui": "screen owner", "cli": "question or --owner EMAIL, required with --yes for a new install",
+    "existing": "an install that has an owner keeps it and is not asked again",
+    "never": ["a Blasto account", "a license", "an invite"]
   },
   "databases": {
     "options": ["mysql", "d1", "own-mysql"],
@@ -33,13 +39,14 @@
     "asksForCloudSignIn": false
   },
   "email": "spec/email.blastospec",
-  "installs": ["core", "admin", "bots", "pulse", "vibe", "command-center"],
+  "installs": ["core", "bots", "pulse", "vibe", "command-center"],
   "signIn": "spec/shared-sign-in.blastospec",
   "appLinks": {
     "all": ["CORE_URL", "VIBE_URL", "BOTS_URL", "PULSE_URL", "COMMAND_CENTER_URL"],
     "bots": ["PUBLIC_URL"],
-    "vibe": ["CORE_PUBLIC_URL", "VIBE_PUBLIC_URL", "BOTS_PUBLIC_URL", "PULSE_PUBLIC_URL", "COMMAND_CENTER_PUBLIC_URL", "ADMIN_PUBLIC_URL"],
-    "coreToken": { "secret": "CORE_API_TOKEN", "apps": ["core", "admin", "bots", "pulse", "vibe"] },
+    "vibe": ["CORE_PUBLIC_URL", "VIBE_PUBLIC_URL", "BOTS_PUBLIC_URL", "PULSE_PUBLIC_URL", "COMMAND_CENTER_PUBLIC_URL"],
+    "coreToken": { "secret": "CORE_API_TOKEN", "apps": ["core", "bots", "pulse", "vibe"] },
+    "setupCode": { "secret": "BLASTO_SETUP_CODE", "apps": ["bots", "pulse"], "core": "CORE_API_TOKEN as setup_token", "vibe": "VIBE_OWNER_KEY" },
     "vibeHeartbeat": { "VIBE_CORE_TOKEN": "same value as CORE_API_TOKEN for Vibe, installer, scheduled Worker and Compose",
       "independentSecrets": ["VIBE_WORKER_TOKEN", "VIBE_BOTS_TOKEN"] }
   },
@@ -53,11 +60,24 @@
     "address": { "cloudflare": "Worker blasto-core", "on-premise": "Port 8765, published only by the gateway" },
     "addressMoves": "Only between the Workers of the same install. Undoing an update moves it back first."
   },
-  "account": {
-    "server": "https://admin.blasto.dev",
-    "routes": ["/api/v1/installer/device", "/api/v1/installer/device/token", "/api/v1/installer/grant", "/api/v1/installer/updates"],
-    "status": "in_review",
-    "implementation": "https://github.com/blastoinc/admin/pull/9"
+  "releases": {
+    "guide": "docs/RELEASE_MANIFEST.md",
+    "manifest": "https://github.com/blastoinc/stack-installer/releases/download/stack/release.json",
+    "packages": "https://github.com/blastoinc/stack-installer/releases/download/stack-v<version>/blasto-<app>-<version>.tgz",
+    "images": "ghcr.io/blastoinc/<app>@sha256:<digest>",
+    "tags": { "stack": "holds the current manifest and is never the latest release", "stack-v<version>": "holds the packages and never changes", "v<version>": "the installer app" },
+    "requests": "GET without an identifier, a token or a sign-in",
+    "trusted": "only the signed statement. Other fields of the manifest are ignored.",
+    "local": "BLASTO_STACK_RELEASE names a manifest on this computer for people who build Blasto. An install may use an unsigned one, an update may not."
+  },
+  "olderInstalls": {
+    "from": "before Blasto was free",
+    "ignored": ["license", "licenseKey", "inviteService", "coreInvite", "sso-admin"],
+    "dataOwner": "LICENSE_TENANT_ID is the owner ID of the data in Core. Core keeps exactly the value that it has, no other app gets it, and new installs leave it unset. The running Core has the last word, then the note of the installer.",
+    "leftAlone": { "admin": "Cloudflare: Worker, address and database stay as they are. On-premise: the container ends. Its volume and its database in the MySQL of the stack stay, are in no backup and are never replaced by one.",
+      "website": "the database or table of the website stays as it is" },
+    "undo": "brings the previous release back, on-premise with its Admin container, which finds its data as it left it",
+    "earlierBackup": "A backup that an installer from before made holds the MySQL of the stack only as one volume, so it returns as a whole. The volume of Admin in it is ignored."
   },
   "rules": {
     "language": "blasto",
@@ -73,11 +93,11 @@
     "commands": ["update", "update --check", "undo"],
     "unit": "One release with every app. Apps are never updated one at a time.",
     "release": { "schema": "blasto.stack.release.v1", "signature": "Ed25519", "publicKey": "releaseKey in blasto/update.blasto",
-      "withoutKey": "updates are refused, installs work as before", "images": "pinned by sha256 digest", "downgrade": "refused" },
-    "steps": ["download", "backup", "core", "admin", "bots", "pulse", "vibe", "command-center", "verify"],
+      "withoutKey": "every downloaded release is refused", "images": "pinned by sha256 digest", "downgrade": "refused for updates and repairs" },
+    "steps": ["download", "backup", "core", "bots", "pulse", "vibe", "command-center", "verify"],
     "backup": { "cloudflare": ["Worker version IDs", "D1 Time Travel bookmarks", "tables of the apps in MySQL"],
-      "on-premise": ["Compose files", "every data volume while the apps are stopped", "tables of the apps in an own MySQL server"],
-      "apps": "POST /api/recovery/snapshots in Admin, Bots and Pulse", "folder": "backups, readable by this user only", "kept": 1 },
+      "on-premise": ["Compose files", "the data volumes of the apps while they are stopped", "the databases of the apps in the MySQL of the stack, one by one", "tables of the apps in an own MySQL server"],
+      "apps": "POST /api/recovery/snapshots in Bots and Pulse", "folder": "backups, readable by this user only", "kept": 1 },
     "failure": "The previous release comes back by itself. An interrupted update can only go back.",
     "undo": ["programs", "the note of the app itself", "the backup of the data, only when an app cannot use what is saved now"],
     "fromCore": {
@@ -90,7 +110,7 @@
     "access": "Runs on the computer that installed the stack with the sign-in that is already there. Blasto gets no access."
   },
   "distribution": { "contents": "compiled-only", "check": "scripts/verify-compiled.js",
-    "downloads": {"address": "https://downloads.blasto.dev/stack-installer/", "source": "published GitHub Release, signature and checksums verified", "versions": "v<version>/ is immutable", "latest": ["latest/Blasto-Stack-mac-arm64.dmg", "latest/Blasto-Stack-mac-x64.dmg", "latest/Blasto-Stack-windows-x64.exe", "latest/Blasto-Stack-linux-x64.AppImage", "latest/Blasto-Stack-linux-x64.deb"], "rule": "blasto.dev links to the names under latest/. Never rename them."} },
+    "downloads": {"address": "https://github.com/blastoinc/stack-installer/releases/latest/download/", "source": "GitHub Release v<version>, signature and checksums verified before it is published", "latest": ["Blasto-Stack-mac-arm64.dmg", "Blasto-Stack-mac-x64.dmg", "Blasto-Stack-windows-x64.exe", "Blasto-Stack-linux-x64.AppImage", "Blasto-Stack-linux-x64.deb"], "copies": "Each package is in the release under its versioned name and under this fixed name. SHA256SUMS covers both.", "rule": "blasto.dev links to these names. Never rename them."} },
   "i18n": "spec/i18n.blastospec",
   "theme": "spec/theme.blastospec",
   "cloudflareCore": {

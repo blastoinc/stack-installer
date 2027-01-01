@@ -6,7 +6,6 @@ const { catalogs, explain, translator, databaseKey, taskName } = require('../src
 const { Installer, Stop, targets, databases, storages, emailProviders } = require('../src/engine')
 const { storageKey } = require('../src/shared/i18n')
 const { signInProblems, cloudflareProblems } = require('../src/engine/mysql')
-const { constants } = require('../src/blasto-runtime')
 
 const root = path.join(__dirname, '../src')
 const read = dir => fs.readdirSync(dir, { recursive: true }).filter(name => name.endsWith('.js'))
@@ -34,8 +33,8 @@ test('every error and text used in the code is translated', () => {
     assert.ok(catalogs.en[key], key)
 })
 
-test('every answer from a customer\'s MySQL server and from the account server is translated', () => {
-  for (const code of [...Object.values(signInProblems), ...Object.values(cloudflareProblems), ...constants().accountProblems])
+test('every answer from a customer\'s MySQL server is translated', () => {
+  for (const code of [...Object.values(signInProblems), ...Object.values(cloudflareProblems)])
     assert.ok(catalogs.en['error.' + code], 'error.' + code)
   for (const target of targets) for (const database of databases) for (const suffix of ['', 'Hint'])
     assert.ok(catalogs.en[databaseKey(target, database) + suffix])
@@ -53,7 +52,7 @@ test('every install step and app has a name', () => {
     const t = translator(language)
     for (const target of targets) for (const id of [...Installer.prototype.steps(target), 'backup', 'restore']) assert.doesNotMatch(taskName(t, id), /^task\./, id)
     assert.match(explain(t, new Stop('verifyFailed', { app: 'vibe' })), /^Blasto Vibe /)
-    assert.match(explain(t, new Stop('databaseIncomplete', { app: 'website' })), / Blasto /)
+    assert.match(explain(t, new Stop('databaseIncomplete', { app: 'core' })), / Blasto Core /)
   }
 })
 

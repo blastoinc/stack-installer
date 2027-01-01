@@ -11,15 +11,16 @@ export interface Server {
 }
 
 /// Everything the apps are told. `secrets` holds the names from secretNames, and `d1` is empty unless Core uses D1 on-premise.
+/// `tenant` is the owner ID that the data in an existing Core belongs to. New installs have none.
 export interface SettingsIn {
     target: string; database: string; local: boolean; accountId: string;
-    license: Map<string, string>; urls: Map<string, string>; secrets: Map<string, string>; aiKeys: Map<string, string>;
+    tenant: string; urls: Map<string, string>; secrets: Map<string, string>; aiKeys: Map<string, string>;
     storage: StorageIn; cloud: Map<string, string>; mail: Mail; mysql: Server; d1: Map<string, string>;
 }
 
 /// The values an install needs from secrets.json. The bridge creates the missing ones once.
 export function secretNames(target: string, core: string, storage: string, ownServer: boolean): Names {
-    let names = ["inviteService", "coreToken", "coreKey", "coreInvite", "connectorKey", "vibeWorkerToken", "vibeBotsToken"];
+    let names = ["coreToken", "coreKey", "setupCode", "connectorKey", "vibeWorkerToken", "vibeBotsToken"];
     if (target === "cloudflare") { names.push("vibeOwner"); }
     if (target === "on-premise" && !ownServer) { names.push("mysql"); }
     if (storage === "node") { names.push("fileServerToken"); }
@@ -29,13 +30,21 @@ export function secretNames(target: string, core: string, storage: string, ownSe
 
 export function secret(input: SettingsIn, name: string): string { return input.secrets.get(name) ?? ""; }
 
-export function licensed(id: string, input: SettingsIn): Map<string, string> {
-    const vars = new Map<string, string>();
-    const server = input.license.get("server") ?? "";
-    vars.set("ADMIN_PUBLIC_URL", server);
-    if (id === "bots" || id === "vibe") { vars.set("BLASTO_ADMIN_URL", server); }
-    vars.set("LICENSE_ED25519_PUBLIC_KEY", input.license.get("public_key") ?? "");
-    return filled(vars, "LICENSE_TENANT_ID", input.license.get("tenant_id") ?? "");
+/// The owner ID that the data in an existing Core belongs to. `noted` is what this installer kept, `running` is what the Core
+/// that runs now has, and `license` is what an earlier version noted. A missing name stands for a value that nobody knows. An
+/// empty one stands for a Core without an ID, so a later source may not replace it.
+export function keptOwner(known: Map<string, string>): string {
+    return known.get("noted") ?? known.get("running") ?? known.get("license") ?? "";
+}
+
+/// Core finds its data under this ID. Another value, or a missing one, would hide everything that it has saved.
+export function dataOwner(id: string, input: SettingsIn): Map<string, string> {
+    return filled(new Map<string, string>(), "LICENSE_TENANT_ID", id === "core" ? input.tenant : "");
+}
+
+/// Whoever creates the first account of these apps needs this code. With the shared sign-in nobody has to.
+export function setupCode(id: string, input: SettingsIn): Map<string, string> {
+    return filled(new Map<string, string>(), "BLASTO_SETUP_CODE", id === "bots" || id === "pulse" ? secret(input, "setupCode") : "");
 }
 
 /// The services that report to Vibe, in the order of their heartbeats. The value is the name in secrets.json.
@@ -57,12 +66,7 @@ export function heartbeatTokens(secrets: Map<string, string>): Map<string, strin
 /// The variables of one app on Cloudflare. `database` is "hyperdrive" or "d1".
 export function workerVars(id: string, input: SettingsIn): Map<string, string> {
     const urls = input.urls;
-    let vars = id === "admin" ? new Map<string, string>() : licensed(id, input);
-    if (id === "admin") {
-        vars.set("BLASTO_DATABASE", input.database);
-        vars.set("ADMIN_PUBLIC_URL", urls.get("admin") ?? "");
-    }
-    if (id !== "admin" && id !== "command-center") { vars.set("ADMIN_API_URL", urls.get("admin") ?? ""); }
+    const vars = dataOwner(id, input);
     if (id === "core") {
         vars.set("BLASTO_DATABASE", input.database === "d1" ? "d1" : "hyperdrive_mysql");
         vars.set("BLASTO_PUBLIC_URL", urls.get("core") ?? "");
@@ -75,16 +79,13 @@ export function workerVars(id: string, input: SettingsIn): Map<string, string> {
     return over(vars, linksFor(id, urls));
 }
 
-/// Admin issues licenses and needs none. Command Center gets nothing but its license.
+/// Command Center has no secret besides the one of the shared sign-in.
 export function workerSecrets(id: string, input: SettingsIn): Map<string, string> {
-    const values = new Map<string, string>();
-    if (id !== "admin") { values.set("BLASTO_LICENSE_KEY", input.license.get("key") ?? ""); }
+    const values = setupCode(id, input);
     if (id === "command-center") { return values; }
-    values.set("BLASTO_INVITE_SERVICE_SECRET", secret(input, "inviteService"));
     values.set("CORE_API_TOKEN", secret(input, "coreToken"));
     if (id === "core") {
         values.set("CORE_SECRET_KEY", secret(input, "coreKey"));
-        values.set("BLASTO_INVITE_CODES", secret(input, "coreInvite"));
         return over(over(values, connectorSecret(secret(input, "connectorKey"))), input.aiKeys);
     }
     if (id === "vibe") {
@@ -147,12 +148,12 @@ export function workerSettings(input: SettingsIn): string {
 /// Each app names its encryption settings differently.
 export function databaseOptions(id: string, mysql: Server): string {
     if (mysql.encryption === "verified") {
-        if (id === "admin" || id === "vibe") { return "ssl=" + percent("{\"verifyIdentity\":true}"); }
+        if (id === "vibe") { return "ssl=" + percent("{\"verifyIdentity\":true}"); }
         if (id === "bots") { return "ssl=true"; }
         if (id === "core") { return "ssl_ca=" + (mysql.ca ? mysqlCa() : "/etc/ssl/certs/ca-certificates.crt"); }
         return "sslmode=verify-full";
     }
-    if (id === "admin" || id === "vibe") { return "allowPublicKeyRetrieval=true"; }
+    if (id === "vibe") { return "allowPublicKeyRetrieval=true"; }
     if (id === "bots") { return "ssl=false"; }
     return id === "core" ? "" : "sslmode=disable";
 }
@@ -176,15 +177,10 @@ export function extraEnvironment(id: string, input: SettingsIn): Map<string, str
 /// The settings of one container. The Node servers use other names than the Workers.
 export function nodeEnvironment(id: string, input: SettingsIn): Map<string, string> {
     const urls = input.urls;
-    const license = input.license.get("key") ?? "";
     const address = mysqlUrl(id, input.mysql, secret(input, "mysql"));
-    let env = id === "admin" ? new Map<string, string>() : licensed(id, input);
+    const env = over(dataOwner(id, input), setupCode(id, input));
     env.set("BLASTO_LOCAL_MODE", input.local.toString());
-    if (id !== "admin") { env.set("BLASTO_LICENSE_KEY", license); }
     if (id !== "command-center") { env.set("CORE_API_TOKEN", secret(input, "coreToken")); }
-    if (id === "admin") { env.set("ADMIN_PUBLIC_URL", urls.get("admin") ?? ""); }
-    if (id === "core" || id === "bots" || id === "pulse") { env.set("ADMIN_API_URL", urls.get("admin") ?? ""); }
-    if (id !== "vibe" && id !== "command-center") { env.set("BLASTO_INVITE_SERVICE_SECRET", secret(input, "inviteService")); }
     if (id !== "core" && input.mysql.ca) { env.set("NODE_EXTRA_CA_CERTS", mysqlCa()); }
     if (id !== "core" && id !== "vibe") {
         env.set("PORT", appPort(id));
@@ -196,7 +192,6 @@ export function nodeEnvironment(id: string, input: SettingsIn): Map<string, stri
         env.set("CORE_SECRET_KEY", secret(input, "coreKey"));
         env.set("BLASTO_CONNECTOR_KEY", secret(input, "connectorKey"));
         env.set("BLASTO_ENABLE_LOCAL_WORKER", "false");
-        env.set("BLASTO_INVITE_CODES", secret(input, "coreInvite"));
         env.set("BLASTO_DATABASE", input.d1.size === 0 ? "hyperdrive_mysql" : "d1");
         if (input.d1.size === 0) { env.set("MYSQL_URL", address); } else {
             env.set("CF_ACCOUNT_ID", input.d1.get("accountId") ?? "");

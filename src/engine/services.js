@@ -17,12 +17,11 @@ const resolved = (names, secret) => Object.fromEntries(names.map(name => [name, 
 const heartbeatTokens = secret => ask('ask.heartbeats', resolved(['vibeWorkerToken', 'coreToken', 'vibeBotsToken'], secret))
 
 /** Everything that the settings of the apps depend on, in the shape of SettingsIn. */
-function settingsRequest({ target, grant, database, urls, secret, local, storage, email, accountId, aiKeys, d1, mysql }) {
-  const { key, public_key, tenant_id, server } = grant.license
+function settingsRequest({ target, tenant, database, urls, secret, local, storage, email, accountId, aiKeys, d1, mysql }) {
   const names = ask('ask.secrets', strings({ target, core: urls.core, storage: storage?.storage, server: mysql?.address }))
   return {
     target, database: database ?? '', local: local === true, accountId: accountId ?? '',
-    license: strings({ key, public_key, tenant_id, server: new URL(server).origin }),
+    tenant: tenant ?? '',
     urls: strings(urls), secrets: resolved(names, secret), aiKeys: strings(aiKeys), ...storageRequest(storage), mail: mailRequest(email),
     mysql: { ...strings(mysql, ['host', 'port', 'database', 'user', 'password', 'encryption', 'address']), ca: Boolean(mysql?.ca) },
     d1: strings(d1),

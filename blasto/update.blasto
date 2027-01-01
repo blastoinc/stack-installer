@@ -1,20 +1,38 @@
 import { textField, record, stop, missing } from "./json.blasto";
-import { Names, digits, only, word } from "./text.blasto";
-import { appIds, d1Tables } from "./catalog.blasto";
+import { Names, digits, only, sized, word } from "./text.blasto";
+import { appIds, d1Tables, leftAlone } from "./catalog.blasto";
 import { requiredArtifacts } from "./install.blasto";
-import { sha256 } from "./account.blasto";
 
 /// Updates of an installed stack. One release holds every app, because the apps are tested together.
 
 /// The release as Blasto signed it. `packages` maps an app to a SHA-256 and `images` to a pinned image.
 export interface Statement { schema: string; version: string; packages: Map<string, string>; images: Map<string, string>; }
-/// `signed` tells whether the signature belongs to the pinned key, and `offered` is the version that the account service named.
+/// `signed` tells whether the signature belongs to the pinned key, and `offered` is the version that the manifest names.
 export interface ReleaseIn { signed: boolean; offered: string; target: string; statement: Statement; }
 
 export function releaseSchema(): string { return "blasto.stack.release.v1"; }
 
-/// The public key that every release must be signed with, as base64 of its SPKI form. Without one, installs work as before
-/// and updates are refused, because an update runs without anybody looking at it.
+/// Everything is downloaded from the public releases of this repository. Nothing about the person or the computer is sent.
+export function releasePage(): string { return "https://github.com/blastoinc/stack-installer/releases/download/"; }
+
+/// The manifest of the current release. Its tag never becomes the latest release, because that one is the installer itself.
+export function manifestUrl(): string { return releasePage() + "stack/release.json"; }
+
+/// The address of a package. It follows from the signed version, so a manifest cannot send anybody somewhere else.
+export function packageUrl(version: string, id: string): string {
+    return releasePage() + `stack-v${version}/blasto-${id}-${version}.tgz`;
+}
+
+/// What the answer to a request for the manifest means. An empty status stands for no answer at all.
+export function manifestAnswer(status: string): string {
+    if (status === "") { return stop("releaseOffline"); }
+    return status === "200" ? "true" : stop("releaseUnavailable");
+}
+
+export function sha256(value: string): boolean { return sized(value, 64, 64) && only(value, "0123456789abcdef"); }
+
+/// The public key that every release must be signed with, as base64 of its SPKI form. Nothing else vouches for a download, so
+/// without a key every downloaded release is refused.
 export function releaseKey(): string { return "MCowBQYDK2VwAyEAGKgdVxPMCR6rFWLuPFp6K4sHW+fGlGzTUihsl26zz94="; }
 
 /// Three numbers, as in 1.12.0.
@@ -41,6 +59,9 @@ export function releaseChecked(input: ReleaseIn): string {
     }
     return record([textField("version", statement.version)]);
 }
+
+/// Only an install from a local file, by somebody who builds Blasto, may use a release without a signature. An update never may.
+export function signatureNeeded(local: boolean, update: boolean): boolean { return update || !local; }
 
 /// A release that nobody signed, as in a local file, must still hold every part. `parts` names what it has.
 export function partsChecked(parts: string[]): string {
@@ -83,6 +104,12 @@ export function mayUpdate(interrupted: boolean, version: string, offered: string
     return "true";
 }
 
+/// A repair may bring a newer release, but never an older one. Somebody could offer an old signed release again.
+/// `version` is empty when nothing is installed.
+export function mayInstall(version: string, offered: string): string {
+    return version !== "" && versionOrder(version, offered) === "older" ? stop("releaseOlder") : "true";
+}
+
 /// What a person is told when an update could not go on. The bridge names the event.
 export function updateProblem(event: string): string {
     if (event === "running") { return stop("updateBusy"); }
@@ -95,10 +122,11 @@ export function updateProblem(event: string): string {
 export function mayUndo(version: string): string { return version === "" ? stop("undoNothing") : "true"; }
 
 /// Whether an app runs and can use its data. An app that asks a stranger to sign in also runs. An app in safe mode found data
-/// that it cannot use.
+/// that it cannot use. After a way back, an app from before Blasto was free can answer 402. It runs, and older data would not
+/// change its answer.
 export function healthy(status: u32, safe: boolean, open: boolean): boolean {
     if (safe) { return false; }
-    return status >= 200 && status < 300 || open && (status === 401 || status === 403);
+    return status >= 200 && status < 300 || status === 402 || open && (status === 401 || status === 403);
 }
 
 /// The steps that the front ends show for an update.
@@ -138,5 +166,21 @@ export function tablesUnclear(app: string, names: string[]): boolean {
     return starts.filter(start => known.every(ending => names.includes(start + ending))).length > 1;
 }
 
-/// The volumes with data. The gateway keeps only certificates, which it can request again.
-export function dataVolumes(names: string[]): Names { return { items: names.filter(name => name !== "gateway-data") }; }
+/// `databases` tells whether the databases of the apps have a copy of their own.
+export interface VolumesIn { items: string[]; databases: boolean; }
+
+/// Whether a volume belongs to `id`. Compose puts the name of the stack in front of its volumes.
+export function volumeOf(name: string, id: string): boolean { return name === id + "-data" || name.endsWith("_" + id + "-data"); }
+
+/// The volumes that a backup copies and the way back replaces. The gateway keeps only certificates, which it can request again.
+/// The volume of MySQL also holds the databases of the parts that are left alone. The way back starts the old Admin before it
+/// knows whether the data has to return, so replacing the whole volume could undo what Admin saved. The databases of the apps
+/// are copied one by one instead.
+export function dataVolumes(listed: VolumesIn): Names {
+    return { items: listed.items.filter(name => !volumeOf(name, "gateway") && !volumeOf(name, "mysql") &&
+        leftAlone().items.every(id => !volumeOf(name, id))) };
+}
+
+/// Whether the data of a backup may return. An earlier installer copied MySQL only as a whole volume, together with the
+/// databases that are left alone.
+export function dataReturns(listed: VolumesIn): boolean { return listed.databases || listed.items.every(name => !volumeOf(name, "mysql")); }

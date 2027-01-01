@@ -7,9 +7,8 @@ import { d1Permission } from "./cloudflare.blasto";
 import { privateNetworks, signInProblems, cloudflareProblems, permissionChecks } from "./mysql.blasto";
 import { managedName, managedSize } from "./planetscale.blasto";
 import { ssoPath, nativeClientsJson, checksJson, signInPathsJson, recoverable } from "./owners.blasto";
-import { accountServer, answerProblems } from "./account.blasto";
 import { requiredArtifacts } from "./install.blasto";
-import { releaseKey, releaseSchema } from "./update.blasto";
+import { manifestUrl, releaseKey, releaseSchema } from "./update.blasto";
 import { reportSeconds, releaseSeconds, retrySeconds } from "./agent.blasto";
 import { demoJson } from "./demo.blasto";
 
@@ -22,9 +21,9 @@ export function constants(): string {
         field("companions", companionsJson()), field("d1Tables", d1TablesJson()), names("databaseNames", databaseNames().items),
         textField("mysqlCa", mysqlCa()), textField("dockerHost", dockerHost()), names("aiKeyNames", aiKeyNames().items),
         names("ignoredCredentials", ignoredCredentials().items), names("artifacts", requiredArtifacts().items),
-        textField("accountServer", accountServer()), textField("releaseKey", releaseKey()), textField("releaseSchema", releaseSchema()),
+        textField("manifestUrl", manifestUrl()), textField("releaseKey", releaseKey()), textField("releaseSchema", releaseSchema()),
         field("reportSeconds", reportSeconds().toString()), field("releaseSeconds", releaseSeconds().toString()),
-        field("retrySeconds", retrySeconds().toString()), names("accountProblems", answerProblems().items), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
+        field("retrySeconds", retrySeconds().toString()), names("heartbeats", heartbeatServices().items), field("demo", demoJson())
     ];
     const storage = [
         names("storages", storages().items), field("fileServerPort", fileServerPort().toString()),

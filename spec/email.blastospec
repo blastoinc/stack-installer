@@ -17,7 +17,7 @@
         "account": "reuse the D1 account or discover the Cloudflare account at sign-in and save it for repairs" }
     },
     "gmail": { "label": "Gmail", "smtp": { "host": "smtp.gmail.com", "port": 587, "secure": false },
-      "implicitTLS": { "onPremise": ["admin", "bots", "pulse"], "port": 465, "secure": true } },
+      "implicitTLS": { "onPremise": ["bots", "pulse"], "port": 465, "secure": true } },
     "microsoft": {
       "label": "Microsoft 365",
       "modes": ["smtp", "graph"],
@@ -29,14 +29,14 @@
   },
   "smtpVars": ["EMAIL_PROVIDER", "EMAIL_FROM", "EMAIL_FROM_NAME", "EMAIL_REPLY_TO", "SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER"],
   "smtpSecret": "SMTP_PASS",
-  "apps": ["admin", "core", "bots", "pulse", "vibe", "command-center"],
+  "apps": ["core", "bots", "pulse", "vibe", "command-center"],
   "coreSMTP": {
     "gmail": { "provider": "gmail", "user": "SMTP_USERNAME", "secret": "APP_PASSWORD" },
     "microsoft": { "provider": "microsoft", "user": "SMTP_USERNAME", "secret": "APP_PASSWORD" },
     "icloud": { "provider": "apple", "cloudflareUser": "EMAIL_USERNAME", "onPremiseUser": "EMAIL", "secret": "APP_PASSWORD" },
     "smtp": { "provider": "smtp", "user": "SMTP_USERNAME", "secret": "SMTP_PASSWORD" }
   },
-  "onPremiseSMTP": "Admin, Bots and Pulse only receive SMTP credentials for implicit TLS. Command Center also accepts STARTTLS.",
+  "onPremiseSMTP": "Bots and Pulse only receive SMTP credentials for implicit TLS. Command Center also accepts STARTTLS.",
   "templates": ["email.env.example"],
   "secrets": {
     "store": "secrets.json",

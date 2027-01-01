@@ -8,18 +8,16 @@ const { world, release, json } = require('./helpers')
 const cloud = { target: 'cloudflare', accountId: 'account-1', domain: 'example.com', database: 'd1' }
 const server = { target: 'on-premise', database: 'mysql' }
 const code = expected => error => error.code === expected
-const apps = ['core', 'admin', 'bots', 'pulse', 'vibe', 'command-center']
+const apps = ['core', 'bots', 'pulse', 'vibe', 'command-center']
 
-/** A finished install of version 1.0.0 with the given release on offer. */
+/** A finished install of version 1.0.0 with the given release on offer. With `old` it is from before Blasto was free. */
 async function installed(choice, options = {}, next = {}) {
   const place = await world(options)
   const installer = place.create(next.extra)
-  await installer.signIn('en')
+  installer.setOwner('owner@example.com')
   await installer.install(choice)
-  const offer = async (version, more) => {
-    const grant = JSON.parse(fs.readFileSync(place.grantFile, 'utf8'))
-    fs.writeFileSync(place.grantFile, JSON.stringify({ ...grant, release: await release(place.dir, version, more) }))
-  }
+  const offer = async (version, more) => fs.writeFileSync(place.releaseFile, JSON.stringify(await release(place.dir, version, more)))
+  if (next.old) place.licensed(installer, next.old)
   if (next.version !== null) await offer(next.version ?? '1.1.0', next)
   for (const list of [place.steps, place.commands, place.requests]) list.length = 0
   // A new program, as when the person opens the installer again later.
@@ -28,8 +26,10 @@ async function installed(choice, options = {}, next = {}) {
 const deploys = ({ commands }) => commands.filter(({ args }) => args[0] === 'deploy').map(({ config }) => config.name)
 const compose = ({ commands }) => commands.filter(({ name, args }) => name === 'docker' && args[0] === 'compose' && args[1] === '--file')
   .map(({ args }) => args[3])
-const volumes = ({ commands }, part) => commands.filter(({ args }) => args[0] === 'run' && args.join(' ').includes(part))
+const volumes = ({ commands }, part) => commands.filter(({ args }) => args[0] === 'run' && args.join(' ').includes(` ${part} `))
   .map(({ args }) => args.join(' ').match(/source=(blasto-stack_[\w-]+)/)[1])
+/** The programs of MySQL that ran next to the database of a server. */
+const databases = ({ commands }) => commands.filter(({ args }) => args.includes('blasto-stack_default')).map(({ args }) => args.slice(args.indexOf('mysql:8.4') + 1))
 
 test('Cloudflare moves to the next release after a backup, one app at a time', async () => {
   const place = await installed(cloud)
@@ -39,14 +39,14 @@ test('Cloudflare moves to the next release after a backup, one app at a time', a
   const result = await installer.update()
   assert.equal(result.version, '1.1.0')
   assert.deepEqual(steps.filter(step => step.endsWith(':active')).map(step => step.split(':')[0]), installer.updateSteps())
-  assert.deepEqual(deploys(place), ['blasto-core', 'blasto-admin', 'blasto-bots', 'blasto-pulse', 'blasto-vibe',
+  assert.deepEqual(deploys(place), ['blasto-core', 'blasto-bots', 'blasto-pulse', 'blasto-vibe',
     'blasto-vibe-heartbeat', 'blasto-command-center'])
   // Each app passes its check before the next one is uploaded, and the databases were noted before the first upload.
   const { backup, phase } = installer.store.state.update
   assert.equal(phase, 'done')
   assert.equal(backup.workers['blasto-core'], 'blasto-core#1')
   assert.equal(backup.d1['d1-blasto-core'], 'bookmark-d1-blasto-core')
-  assert.equal(Object.keys(backup.d1).length, 7)
+  assert.equal(Object.keys(backup.d1).length, 5)
   assert.equal(requests.filter(({ url }) => url.includes('restore')).length, 0)
   assert.equal(place.live['blasto-core'], 'blasto-core#2')
   assert.deepEqual(installer.updateStatus.undo.version, '1.0.0')
@@ -93,14 +93,14 @@ test('the backup of the data returns only when the previous version cannot use w
   }
   const place = await installed(cloud, { answer })
   await place.installer.update()
-  assert.deepEqual(place.installer.store.state.update.backup.snapshots, { admin: 'note-admin', bots: 'note-bots', pulse: 'note-pulse' })
+  assert.deepEqual(place.installer.store.state.update.backup.snapshots, { bots: 'note-bots', pulse: 'note-pulse' })
   const fetch = async (input, options) => {
     if (String(input).includes('time_travel/restore?bookmark=bookmark-d1-blasto-bots')) damaged = false
     return place.create().shared.fetch(input, options)
   }
   assert.equal((await place.create({ fetch }).undo()).version, '1.0.0')
   assert.equal(recovered, 1)
-  assert.equal(place.requests.filter(({ url }) => url.includes('time_travel/restore')).length, 7)
+  assert.equal(place.requests.filter(({ url }) => url.includes('time_travel/restore')).length, 5)
   assert.equal(place.create().store.state.update.data, true)
 })
 
@@ -109,8 +109,8 @@ test('an app that can go back by itself keeps the newer data', async () => {
   const answer = ({ url, app, live }) => {
     if (url.pathname === '/api/recovery/snapshots') return json({ snapshot_id: 'note-' + app })
     if (url.pathname === '/api/recovery/rollback') { ahead = false; return json({}) }
-    if (app !== 'admin' || url.pathname !== '/api/health') return
-    if (live['blasto-admin'] === 'blasto-admin#2') { ahead = true; return json({}) }
+    if (app !== 'pulse' || url.pathname !== '/api/health') return
+    if (live['blasto-pulse'] === 'blasto-pulse#2') { ahead = true; return json({}) }
     return json({ safe_mode: ahead })
   }
   const place = await installed(cloud, { answer })
@@ -123,9 +123,9 @@ test('releases without the right signature, and older ones, are refused before a
   const place = await installed(cloud, {}, { version: null })
   const refused = async (change, expected) => {
     await place.offer('1.1.0')
-    const grant = JSON.parse(fs.readFileSync(place.grantFile, 'utf8'))
-    change(grant.release)
-    fs.writeFileSync(place.grantFile, JSON.stringify(grant))
+    const offer = JSON.parse(fs.readFileSync(place.releaseFile, 'utf8'))
+    change(offer)
+    fs.writeFileSync(place.releaseFile, JSON.stringify(offer))
     await assert.rejects(place.create().update(), code(expected))
   }
   await refused(offer => delete offer.signed, 'releaseUnsigned')
@@ -164,7 +164,7 @@ test('an update that removes the sign-in Worker of the oldest version needs a cl
   assert.deepEqual([place.questions.length, place.deployed.includes(name), name in place.create().store.state.update.backup.workers], [1, false, false])
 })
 
-test('an expired license does not bring back older data', async () => {
+test('an older release that asks for its license after the way back does not bring back older data', async () => {
   let expired = false
   const place = await installed(cloud, { answer: ({ app, url }) => expired && app === 'bots' && url.pathname === '/api/health' ? json({}, 402) : undefined })
   await place.installer.update()
@@ -217,27 +217,170 @@ test('two programs never update at the same time', async () => {
   assert.equal(create().result.version, '1.1.0')
 })
 
-test('an installed copy asks the account service with its license and without a sign-in', async () => {
-  const place = await installed(cloud)
-  const offered = JSON.parse(fs.readFileSync(place.grantFile, 'utf8')).release
-  const asked = []
-  const fetch = async (input, options) => {
-    if (!String(input).startsWith('https://admin.blasto.dev/')) return place.create().shared.fetch(input, options)
-    asked.push([String(input), JSON.parse(options.body), options.headers.Authorization])
-    return json({ ok: true, data: { release: offered } })
+test('an install from before Blasto was free is updated without its license, and Admin stays as it is', async () => {
+  // The Core that runs now has the last word about its owner ID, also when the note of the installer is missing.
+  for (const [tenant, noted] of [['tenant-1', 'tenant-1'], ['tenant-1', undefined], [undefined, undefined]]) {
+    const place = await installed(cloud, {}, { old: { tenant, noted } })
+    const old = place.create()
+    assert.equal(old.owner, 'owner@example.com')
+    assert.equal((await old.update()).version, '1.1.0')
+    const uploads = place.commands.filter(({ config }) => config)
+    for (const { config, secrets } of uploads) {
+      const names = Object.keys({ ...config.vars, ...secrets }).filter(name => /LICENSE|ADMIN|INVITE/.test(name))
+      assert.deepEqual(names, tenant && config.name === 'blasto-core' ? ['LICENSE_TENANT_ID'] : [], config.name)
+    }
+    assert.equal(uploads.find(({ config }) => config.name === 'blasto-core').config.vars.LICENSE_TENANT_ID, tenant)
+    assert.equal(old.store.state.tenant, tenant ?? '')
+    const { backup } = old.store.state.update
+    assert.equal('blasto-admin' in backup.workers, false)
+    assert.deepEqual(Object.keys(backup.d1), apps.map(id => 'd1-blasto-' + id))
+    assert.equal((await place.create().undo()).version, '1.0.0')
+    for (const id of apps) assert.equal(place.live['blasto-' + id], `blasto-${id}#1`)
+    // Nothing was read from, written to or removed from Admin and the database of the website.
+    assert.equal(place.live['blasto-admin'], 'blasto-admin#1')
+    assert.ok(place.deployed.includes('blasto-admin'))
+    assert.deepEqual(place.requests.filter(({ url, method }) => /admin\.|blasto-(admin|website)/.test(url) || method === 'DELETE'), [])
+    assert.deepEqual(place.create().store.state.d1['blasto-website'], 'd1-blasto-website')
+    // Another update still knows the owner ID, although the Core that came back has other settings.
+    assert.equal((await place.create().update()).version, '1.1.0')
+    assert.equal(place.commands.findLast(({ config }) => config?.name === 'blasto-core').config.vars.LICENSE_TENANT_ID, tenant)
   }
-  assert.equal((await place.create({ env: {}, fetch }).checkUpdate()).offered, '1.1.0')
-  assert.deepEqual(asked, [['https://admin.blasto.dev/api/v1/installer/updates',
-    { license_key: 'license-key-value', target: 'cloudflare' }, undefined]])
-  const suspended = async () => json({ ok: false, error: 'no_license' }, 403)
-  await assert.rejects(place.create({ env: {}, fetch: suspended }).checkUpdate(), code('noLicense'))
+})
+
+test('a backup of an earlier installer never brings back Admin or the database of the website', async () => {
+  let damaged = false
+  const answer = ({ url, live, app }) => {
+    if (app !== 'bots' || url.pathname !== '/api/health') return
+    if (live['blasto-bots'] === 'blasto-bots#2') { damaged = true; return json({}) }
+    return json({ safe_mode: damaged })
+  }
+  const place = await installed(cloud, { answer }, { old: { tenant: 'tenant-1', noted: 'tenant-1' } })
+  await place.installer.update()
+  const { stateFile } = place.installer.store, state = JSON.parse(fs.readFileSync(stateFile, 'utf8')), { backup } = state.update
+  // An earlier installer also saved these. Admin has changed since then.
+  Object.assign(backup.workers, { 'blasto-admin': 'blasto-admin#0' })
+  for (const name of ['admin', 'website']) {
+    state.d1['blasto-' + name] = 'd1-blasto-' + name
+    backup.d1['d1-blasto-' + name] = 'bookmark-d1-blasto-' + name
+  }
+  fs.writeFileSync(stateFile, JSON.stringify(state))
+  place.requests.length = 0
+  const fetch = async (input, options) => {
+    if (String(input).includes('time_travel/restore?bookmark=bookmark-d1-blasto-bots')) damaged = false
+    return place.create().shared.fetch(input, options)
+  }
+  assert.equal((await place.create({ fetch }).undo()).version, '1.0.0')
+  // The data of the apps did return, and nothing else.
+  assert.equal(place.requests.filter(({ url }) => url.includes('time_travel/restore')).length, apps.length)
+  assert.equal(place.live['blasto-admin'], 'blasto-admin#1')
+  assert.deepEqual(place.requests.filter(({ url }) => /blasto-(admin|website)/.test(url)), [])
+})
+
+test('a copy of MySQL from an earlier installer leaves the tables of Admin as they are', async () => {
+  const { restoreMysql } = require('../src/engine/mysql-backup')
+  const file = path.join(fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'blasto-mysql-')), 'mysql.gz')
+  const lines = ['admin', 'bots'].flatMap(app => [{ app, table: app + '_state', columns: [{ name: 'id', type: 'int' }], create: 'CREATE ' + app },
+    { rows: [['31']] }, { end: app }])
+  fs.writeFileSync(file, Buffer.concat(lines.map(line => require('node:zlib').gzipSync(JSON.stringify(line) + '\n'))))
+  const queries = []
+  await restoreMysql({ query: async sql => { queries.push(sql); return [[{ 'Create Table': 'CREATE changed' }]] } }, file)
+  assert.ok(queries.includes('CREATE bots'))
+  assert.ok(queries.some(sql => sql.startsWith('INSERT INTO `bots_state`')))
+  assert.deepEqual(queries.filter(sql => sql.includes('admin')), [])
+})
+
+test('a server from before Blasto was free loses the container of Admin, keeps its data and can go back', async () => {
+  const place = await installed(server, {}, { old: { tenant: 'ten$ant-1', noted: undefined } })
+  const installer = place.create({ run: keepsCopies(place) }), file = installer.store.path('server', 'compose.json')
+  // Compose files write every $ twice.
+  fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('ten$ant-1', 'ten$$$$ant-1'))
+  const before = fs.readFileSync(file, 'utf8')
+  assert.equal(JSON.parse(before).services.core.environment.LICENSE_TENANT_ID, 'ten$$ant-1')
+  assert.equal((await installer.update()).version, '1.1.0')
+  const { services } = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(services.admin, undefined)
+  for (const [id, { environment = {} }] of Object.entries(services)) {
+    assert.equal(environment.LICENSE_TENANT_ID, id === 'core' ? 'ten$$ant-1' : undefined, id)
+    assert.deepEqual(Object.keys(environment).filter(name => /BLASTO_LICENSE|LICENSE_ED|ADMIN|INVITE/.test(name)), [], id)
+  }
+  // `up --remove-orphans` ends its container. Only `down --volumes` or `volume rm` would delete data.
+  assert.ok(!place.commands.some(({ args }) => args.includes('down') || args.includes('rm') || args.includes('--volumes')))
+  // Its data is in no copy, neither as a volume nor as a database.
+  assert.deepEqual(volumes(place, '-cf'), apps.concat('objects').map(id => `blasto-stack_${id}-data`))
+  assert.deepEqual(databases(place).map(args => args.slice(args.indexOf('--databases') + 1)), [['core', 'bots', 'pulse', 'command_center', 'vibe']])
+  assert.equal((await place.create().undo()).version, '1.0.0')
+  // The old Compose file starts Admin again with the volume that nobody touched.
+  assert.equal(fs.readFileSync(file, 'utf8'), before)
+  assert.deepEqual(JSON.parse(before).services.admin.volumes, ['admin-data:/data'])
+  assert.equal(compose(place).at(-1), 'up')
+  assert.deepEqual(volumes(place, '-xf'), [])
+})
+
+test('data that has to return never replaces what Admin saved', async () => {
+  let damaged = false
+  const answer = ({ url, app }) => app === 'bots' && url.pathname === '/api/health' ? json({ safe_mode: damaged }) : undefined
+  const place = await installed(server, { answer }, { old: { tenant: 'tenant-1' } })
+  const file = place.installer.store.path('server', 'compose.json'), before = fs.readFileSync(file, 'utf8')
+  await place.create({ run: keepsCopies(place) }).update()
+  const back = () => {
+    damaged = true
+    place.commands.length = 0
+    const { run } = place.create().shared
+    return place.create({ run: (command, args, options) => {
+      if (args.join(' ').includes('blasto-stack_objects-data.tar')) damaged = false
+      return run(command, args, options)
+    } }).undo()
+  }
+  const { stateFile } = place.installer.store, done = fs.readFileSync(stateFile, 'utf8')
+  assert.equal((await back()).version, '1.0.0')
+  // Admin already runs while the apps are checked, so nothing of it may be replaced after that.
+  assert.deepEqual(compose(place), ['up', 'stop', 'up', 'up'])
+  assert.deepEqual(volumes(place, '-xf'), apps.concat('objects').map(id => `blasto-stack_${id}-data`))
+  assert.deepEqual(databases(place), [['sh', '-c', 'exec mysql --host=mysql --user=blasto < /backup/mysql.sql']])
+  assert.equal(fs.readFileSync(file, 'utf8'), before)
+
+  // A backup of an earlier installer has the volume of Admin, and MySQL only as a whole volume. That one also holds the
+  // databases of Admin and the website, so no data returns and the backup stays.
+  const state = JSON.parse(done), { backup } = state.update
+  delete backup.databases
+  for (const id of ['admin', 'mysql']) {
+    backup.volumes.push(`blasto-stack_${id}-data`)
+    fs.writeFileSync(path.join(backup.dir, `blasto-stack_${id}-data.tar`), 'copy')
+  }
+  fs.writeFileSync(stateFile, JSON.stringify(state))
+  await assert.rejects(back(), { code: 'undoIncomplete' })
+  assert.deepEqual(compose(place), ['up'])
+  assert.deepEqual(volumes(place, '-xf'), [])
+  assert.deepEqual(databases(place), [])
+  assert.ok(fs.existsSync(backup.dir))
+})
+
+test('a repair of an install from before Blasto was free keeps the owner ID and needs no license', async () => {
+  for (const choice of [cloud, server]) {
+    const place = await installed(choice, {}, { version: null, old: { tenant: 'tenant-1' } })
+    const installer = place.create()
+    await installer.install(installer.saved)
+    const core = choice === cloud ? place.commands.find(({ config }) => config?.name === 'blasto-core').config.vars
+      : JSON.parse(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8')).services.core.environment
+    assert.equal(core.LICENSE_TENANT_ID, 'tenant-1')
+    assert.equal(place.core.profile.apps.command_center.scopes.tenant_id, 'tenant-1')
+    // A Core that ran without an owner ID keeps its data under the default one, whatever the old license said.
+    const other = await installed(choice, {}, { version: null, old: { noted: 'tenant-1' } }), again = other.create()
+    await again.install(again.saved)
+    assert.equal(again.store.state.tenant, '')
+    const env = choice === cloud ? other.commands.find(({ config }) => config?.name === 'blasto-core').config.vars
+      : JSON.parse(fs.readFileSync(again.store.path('server', 'compose.json'), 'utf8')).services.core.environment
+    assert.equal(env.LICENSE_TENANT_ID, undefined)
+    installer.log('license-key-value')
+    assert.equal(fs.readFileSync(installer.logFile, 'utf8').trim().split('\n').at(-1), '[hidden]')
+  }
 })
 
 /** Docker that keeps copies like the real one. Command line and mounts are the ones that Docker gets. */
 const keepsCopies = place => {
   const { run } = place.create().shared
   return async (command, args, options) => {
-    const copy = args.join(' ').match(/source=([^,]+),target=\/backup .*-cf \/backup\/(\S+)/)
+    const copy = args.join(' ').match(/source=([^,]+),target=\/backup .*(?:-cf |--result-file=)\/backup\/(\S+)/)
     if (copy) fs.writeFileSync(path.join(copy[1], copy[2]), 'copy')
     return run(command, args, options)
   }
@@ -248,9 +391,12 @@ test('a server stops, copies its data and starts the next release', async () => 
   const installer = place.create({ run: keepsCopies(place) })
   const before = fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8')
   assert.equal((await installer.update()).version, '1.1.0')
-  assert.deepEqual(compose(place), ['pull', 'stop', 'up'])
-  const names = ['mysql', 'core', 'admin', 'bots', 'pulse', 'vibe', 'command-center', 'objects'].map(id => `blasto-stack_${id}-data`)
-  assert.deepEqual(volumes(place, '-cf'), names)
+  assert.deepEqual(compose(place), ['pull', 'stop', 'up', 'up'])
+  assert.deepEqual(volumes(place, '-cf'), apps.concat('objects').map(id => `blasto-stack_${id}-data`))
+  // Only MySQL runs for the copy of the databases. Its password reaches Docker through the environment.
+  assert.deepEqual(place.commands.find(({ args }) => args[3] === 'up').args.slice(3), ['up', '--detach', '--no-recreate', '--wait', 'mysql'])
+  assert.equal(databases(place).length, 1)
+  assert.ok(!place.commands.some(({ args }) => args.join(' ').includes(installer.store.secrets.mysql)))
   assert.match(fs.readFileSync(installer.store.path('server', 'compose.json'), 'utf8'), /core@sha256:/)
   const { dir } = installer.store.state.update.backup
   if (process.platform !== 'win32') assert.equal(fs.statSync(dir).mode & 0o777, 0o700)
@@ -267,18 +413,17 @@ test('a server stops, copies its data and starts the next release', async () => 
 
 test('a server goes back to its copies when the old release cannot use the data', async () => {
   let damaged = false
-  const answer = ({ url, app }) => app === 'admin' && url.pathname === '/api/health' ? json({ safe_mode: damaged }) : undefined
+  const answer = ({ url, app }) => app === 'bots' && url.pathname === '/api/health' ? json({ safe_mode: damaged }) : undefined
   const place = await installed(server, { answer })
   const keep = keepsCopies(place)
   const run = async (command, args, options) => {
-    if (args.at(-1).includes('blasto-stack_mysql-data.tar') && args.at(-1).includes('-xf')) damaged = false
-    if (args[3] === 'up') damaged = true
-    if (damaged && args[3] === 'up' && place.commands.some(({ args }) => String(args.at(-1)).includes('-xf'))) damaged = false
+    if (args[3] === 'up' && args.at(-1) !== 'mysql') damaged = !databases(place).some(([program]) => program === 'sh')
     return keep(command, args, options)
   }
   await assert.rejects(place.create({ run }).update(), code('updateUndone'))
-  assert.deepEqual(compose(place), ['pull', 'stop', 'up', 'up', 'stop', 'up'])
-  assert.equal(volumes(place, '-xf').length, 8)
+  assert.deepEqual(compose(place), ['pull', 'stop', 'up', 'up', 'up', 'stop', 'up', 'up'])
+  assert.equal(volumes(place, '-xf').length, 6)
+  assert.deepEqual(databases(place).map(([program]) => program), ['mysqldump', 'sh'])
 })
 
 test('a server keeps running when the download or the backup fails', async () => {
@@ -295,10 +440,12 @@ test('a server keeps running when the download or the backup fails', async () =>
   }
   await assert.rejects(place.create({ run: failing('pull') }).update(), code('downloadFailed'))
   assert.ok(!compose(place).includes('stop'))
-  await assert.rejects(place.create({ run: failing('core-data') }).update(), code('toolFailed'))
-  assert.equal(compose(place).at(-1), 'up')
-  assert.equal(fs.readFileSync(file, 'utf8'), before)
-  assert.deepEqual(fs.readdirSync(place.installer.store.path('backups')), [])
+  for (const part of ['core-data', 'mysqldump']) {
+    await assert.rejects(place.create({ run: failing(part) }).update(), code('toolFailed'))
+    assert.equal(place.commands.at(-1).args.at(-1), '--remove-orphans')
+    assert.equal(fs.readFileSync(file, 'utf8'), before)
+    assert.deepEqual(fs.readdirSync(place.installer.store.path('backups')), [])
+  }
   assert.equal(place.create().updateStatus.interrupted, false)
 })
 
@@ -375,14 +522,14 @@ test('data that returned only in part returns completely on the next try', async
   assert.equal(place.create().updateStatus.interrupted, true)
   // Every app reports that it works now, and still nothing may stay from the newer version.
   assert.equal((await place.create({ fetch }).undo()).version, '1.0.0')
-  assert.equal(restored.length, 2 + 7)
+  assert.equal(restored.length, 2 + 5)
 })
 
 test('a repair waits for an update, refuses an interrupted one and forgets the way back of another version', async () => {
   const place = await installed(server)
   const lock = place.installer.store.path('update.lock')
   fs.writeFileSync(lock, String(process.ppid))
-  const repair = async () => { const it = place.create(); await it.signIn('en'); return it.install(it.saved) }
+  const repair = async () => { const it = place.create(); it.setOwner('owner@example.com'); return it.install(it.saved) }
   await assert.rejects(repair(), code('updateBusy'))
   fs.rmSync(lock)
   await place.create({ run: keepsCopies(place) }).update()
@@ -399,12 +546,12 @@ test('a repair waits for an update, refuses an interrupted one and forgets the w
 test('an update of a server keeps keys that only the environment of the install had', async () => {
   const keys = { S3_ACCESS_KEY_ID: 'access-1', S3_SECRET_ACCESS_KEY: 'pa$$word$1', S3_BUCKET: 'files', OPENAI_API_KEY: 'sk-kept-1' }
   const place = await world()
-  const first = place.create({ env: { BLASTO_STACK_GRANT: place.grantFile, ...keys } })
-  await first.signIn('en')
+  const first = place.create({ env: { BLASTO_STACK_RELEASE: place.releaseFile, ...keys } })
+  first.setOwner('owner@example.com')
   await first.install({ ...server, storage: 's3' })
   const running = () => JSON.parse(fs.readFileSync(first.store.path('server', 'compose.json'), 'utf8')).services
   const before = running()
-  fs.writeFileSync(place.grantFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(place.grantFile, 'utf8')), release: await release(place.dir, '1.1.0') }))
+  fs.writeFileSync(place.releaseFile, JSON.stringify(await release(place.dir, '1.1.0')))
   const later = place.create({ run: keepsCopies(place) })
   assert.equal((await later.update()).version, '1.1.0')
   for (const app of apps) assert.deepEqual(running()[app].environment, before[app].environment, app)

@@ -43,7 +43,7 @@ export function retrySeconds(): i64 { return 600; }
 export function agentProblem(code: string): string {
     if (code === "") { return ""; }
     if (["updateUndone", "updateNoUndo", "undoIncomplete", "updateBusy", "dockerMissing", "dockerStopped"].includes(code)) { return code; }
-    if (["agentSignIn", "cloudflareSignIn", "cloudflareNoAccount", "mysqlLogin", "signInFirst", "licenseRefused", "noLicense"].includes(code)) {
+    if (["agentSignIn", "cloudflareSignIn", "cloudflareNoAccount", "mysqlLogin"].includes(code)) {
         return "agentSignIn";
     }
     return "failed";

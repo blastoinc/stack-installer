@@ -1,13 +1,9 @@
 const dns = require('node:dns/promises')
-const fs = require('node:fs')
 const net = require('node:net')
-const path = require('node:path')
 const tls = require('node:tls')
 const { ca: amazon } = require('aws-ssl-profiles')
 const { ask, strings, whole, constants } = require('../blasto-runtime')
 const { Stop } = require('./stop')
-
-const billing = fs.readFileSync(path.join(__dirname, 'sql/billing.mysql.sql'), 'utf8')
 
 // The rules are in blasto/mysql.blasto. This file looks up addresses and speaks to the server.
 const { signInProblems, cloudflareProblems, privateNetworks, permissionChecks } = constants()
@@ -121,16 +117,6 @@ class OwnMysql {
     const { host, port, database, user, password } = this.current
     this.store.keep('mysqlServer', password)
     this.store.update({ mysqlServer: { host, port, database, user } })
-  }
-
-  // The website keeps billing records in this table. It is created with the stack and stays empty until used.
-  async createBilling() {
-    let connection
-    try {
-      connection = await this.open(this.current, this.current.options)
-      await connection.query(billing)
-    } catch (error) { throw this.queryProblem(error) }
-    finally { await connection?.end().catch(() => {}) }
   }
 }
 

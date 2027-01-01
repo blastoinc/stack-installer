@@ -5,7 +5,6 @@ const { Stop } = require('./stop')
 const { download, sha256 } = require('./packages')
 const pinned = require('./pscale.json')
 
-const billing = fs.readFileSync(path.join(__dirname, 'sql/billing.mysql.sql'), 'utf8')
 // blasto/planetscale.blasto has the commands for PlanetScale's own tool.
 const { managedName: name, managedSize: size } = constants()
 
@@ -93,7 +92,6 @@ class PlanetScale {
     }
     await this.ready(org)
     const access = await this.access(org)
-    await this.createBilling(access)
     const id = await cloudflare.saveHyperdrive(accountId, 'blasto-stack', access)
     this.store.update({ hyperdriveId: id })
     return id
@@ -126,16 +124,6 @@ class PlanetScale {
   }
 
   sleep(ms) { return new Promise(resolve => setTimeout(resolve, ms)) }
-
-  // The website keeps billing records in this table. It is created with the stack and stays empty until used.
-  async createBilling(access) {
-    let connection
-    try {
-      connection = await this.connect({ ...access, ssl: { minVersion: 'TLSv1.2', verifyIdentity: true } })
-      await connection.query(billing)
-    } catch { throw new Stop('databaseProvider') }
-    finally { await connection?.end().catch(() => {}) }
-  }
 }
 
 module.exports = { PlanetScale }

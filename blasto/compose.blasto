@@ -106,7 +106,7 @@ export function volumes(input: ComposeIn): string {
     return record(names.map(name => field(name, "{}")));
 }
 
-/// All apps share the gateway's network, so http://localhost:8081 means the same app to a browser on this computer and to
+/// All apps share the gateway's network, so http://localhost:8082 means the same app to a browser on this computer and to
 /// the other apps. The database stays outside and is never published.
 export function composeFile(input: ComposeIn): string {
     let services: string[] = [];
@@ -154,11 +154,11 @@ export function caddyfile(input: GatewayIn): string {
     return "{\n	email " + input.email + "\n	admin off\n}\n" + sites.join("") + files;
 }
 
-/// Creates one database per app and the billing table of the website.
-export function initSql(billing: string): string {
+/// Creates one database per app.
+export function initSql(): string {
     let lines: string[] = [];
     for (const name of databaseNames().items) {
         lines.push(`CREATE DATABASE IF NOT EXISTS ${name};\nGRANT ALL PRIVILEGES ON ${name}.* TO 'blasto'@'%';\n`);
     }
-    return lines.join("") + "USE website;\n" + billing;
+    return lines.join("");
 }

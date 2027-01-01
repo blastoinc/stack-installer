@@ -1,0 +1,68 @@
+name: Publish stack packages
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version of a draft from "Build stack packages", such as 1.0.0. Installed copies are offered it right away.
+        required: true
+permissions:
+  contents: write
+concurrency:
+  group: publish-stack
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo '::error::Stack packages are published from main only.'
+          exit 1
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Download the draft and the current manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          gh release download "stack-v$VERSION" --repo "$GITHUB_REPOSITORY" --dir release
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[] | select(.tag_name == "stack") | .assets[].name')
+          if grep -qxF release.json <<< "$existing"; then
+            gh release download stack --repo "$GITHUB_REPOSITORY" --pattern release.json --dir current
+          fi
+      - name: Verify the signatures, every file and the order of versions
+        env:
+          LINUX_GPG_FINGERPRINT: ${{ secrets.LINUX_GPG_FINGERPRINT || vars.LINUX_GPG_FINGERPRINT }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          current=()
+          if [[ -f current/release.json ]]; then current=(current/release.json); fi
+          node scripts/publish-stack.js release "$VERSION" "${current[@]}" > images.txt
+      # This job never signs in to the registry, so it sees what customers see.
+      - name: Check that everybody can get the images
+        run: |
+          while read -r image; do
+            docker manifest inspect "$image" > /dev/null || { echo "::error::$image is not public."; exit 1; }
+          done < images.txt
+      # The packages come first. The manifest is the last step, because installed copies follow it.
+      - name: Publish the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: gh release edit "stack-v$VERSION" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease --latest=false
+      - name: Move the manifest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          existing=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if ! grep -qxF stack <<< "$existing"; then
+            gh release create stack --repo "$GITHUB_REPOSITORY" --prerelease --latest=false --target "$GITHUB_SHA" \
+              --title "Current Blasto packages" --notes "Blasto Stack reads release.json here to find the current packages."
+          fi
+          gh release upload stack release/release.json --repo "$GITHUB_REPOSITORY" --clobber

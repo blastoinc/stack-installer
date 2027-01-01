@@ -17,11 +17,11 @@ class DemoInstaller {
     this.wait = ms => new Promise(resolve => setTimeout(resolve, ms * speed))
   }
 
-  async signIn() {
-    this.ui.browser({ service: 'blasto', url: demo.page, code: demo.code, demo: true })
-    await this.wait(1500)
-    this.user = { email: demo.email }
-    return this.user
+  owner = ''
+
+  setOwner(email) {
+    this.owner = ask('text.ownerEmail', String(email ?? '')).email
+    return { email: this.owner }
   }
 
   async connectCloudflare() {
@@ -33,7 +33,7 @@ class DemoInstaller {
   async domains() { return demo.domains }
 
   connectEmail(details = {}) {
-    return publicEmail(normalize(details, { target: details.target, domain: details.domain, ownerEmail: this.user?.email }))
+    return publicEmail(normalize(details, { target: details.target, domain: details.domain, ownerEmail: this.owner }))
   }
 
   async connectMysql(details) {
@@ -68,7 +68,7 @@ class DemoInstaller {
       await this.wait(900)
       this.ui.step(id, 'done')
     }
-    this.result = { target, database, storage, email: this.user.email, password: demo.password, version: demo.version, urls,
+    this.result = { target, database, storage, email: this.owner || demo.email, password: demo.password, version: demo.version, urls,
       cloudflareCore: { status: wantsConnectCore(target, connectCore) ? 'connected' : 'skipped', scopes: [] } }
     return this.result
   }

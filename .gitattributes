@@ -3,4 +3,5 @@ build/cli/blasto-stack text eol=lf
 build/cli/linux-command text eol=lf
 *.blasto text eol=lf
 generated/blasto/SHA256SUMS text eol=lf
+.github/workflows/*.yml text eol=lf
 *.wasm binary
